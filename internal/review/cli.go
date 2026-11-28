@@ -34,7 +34,7 @@ type Env struct {
 	UserData string
 	PID      int
 	Getwd    func() (string, error)
-	Launch   func(requestPath string) error
+	Launch   func(sessionID string) error
 	Stdin    io.Reader
 	Stdout   io.Writer
 	Stderr   io.Writer
@@ -98,7 +98,7 @@ func runSession(req Request, env Env) (Result, error) {
 	if err := s.Write(req); err != nil {
 		return Result{}, err
 	}
-	if err := env.Launch(s.RequestPath()); err != nil {
+	if err := env.Launch(s.ID()); err != nil {
 		return Result{}, fmt.Errorf("open the editor: %w", err)
 	}
 	return s.Wait(env.Ctx, pollInterval)

@@ -20,7 +20,7 @@ func TestSessionRoundTrip(t *testing.T) {
 	if err := s.Write(req); err != nil {
 		t.Fatal(err)
 	}
-	opened, got, err := OpenRequest(userData, s.RequestPath())
+	opened, got, err := OpenRequest(userData, s.ID())
 	if err != nil || got != req || opened.Dir != s.Dir {
 		t.Fatalf("OpenRequest = %+v, %+v, %v", opened, got, err)
 	}
@@ -40,16 +40,22 @@ func TestSessionRoundTrip(t *testing.T) {
 	}
 }
 
-func TestOpenRequestRejectsFilesOutsideTheSessions(t *testing.T) {
+func TestOpenRequestRejectsIDsOutsideTheSessions(t *testing.T) {
 	t.Parallel()
 	userData := t.TempDir()
-	other := filepath.Join(t.TempDir(), requestName)
-	if err := os.WriteFile(other, []byte("{}"), filePerm); err != nil {
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, requestName), []byte("{}"), filePerm); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{other, filepath.Join(userData, DirName, "x", "other.json"), filepath.Join(userData, DirName, "..", requestName)} {
-		if _, _, err := OpenRequest(userData, p); err == nil {
-			t.Errorf("OpenRequest(%s) accepted the file", p)
+	if err := os.MkdirAll(filepath.Join(userData, DirName), dirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userData, DirName, requestName), []byte("{}"), filePerm); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", ".", "..", other, "../" + filepath.Base(other), "x/y", "missing"} {
+		if _, _, err := OpenRequest(userData, id); err == nil {
+			t.Errorf("OpenRequest(%q) accepted the session", id)
 		}
 	}
 }

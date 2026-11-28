@@ -9,13 +9,13 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func (a *App) openReview(path string) bool {
+func (a *App) openReview(sessionID string) bool {
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		log.Printf("review request: %v", err)
 		return false
 	}
-	s, req, err := review.OpenRequest(dir, path)
+	s, req, err := review.OpenRequest(dir, sessionID)
 	if err != nil {
 		log.Printf("review request: %v", err)
 		return false

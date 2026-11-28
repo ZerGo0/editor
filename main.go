@@ -47,13 +47,13 @@ func runReview(name string, args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return review.Run(name, args, review.Env{
-		Ctx: ctx, UserData: dir, PID: os.Getpid(), Getwd: os.Getwd, Launch: func(path string) error { return launchApp(exe, path) },
+		Ctx: ctx, UserData: dir, PID: os.Getpid(), Getwd: os.Getwd, Launch: func(id string) error { return launchApp(exe, id) },
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 	})
 }
 
-func launchApp(exe, requestPath string) error {
-	cmd := exec.Command(exe, review.RequestFlag, requestPath)
+func launchApp(exe, sessionID string) error {
+	cmd := exec.Command(exe, review.RequestFlag, sessionID)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err

@@ -3,6 +3,7 @@ package review
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,8 +25,11 @@ func runCLI(t *testing.T, name string, args []string, wd, stdin string, decide f
 	env := Env{
 		Ctx: context.Background(), UserData: userData, PID: os.Getpid(),
 		Getwd: func() (string, error) { return wd, nil },
-		Launch: func(path string) error {
-			s, req, err := OpenRequest(userData, path)
+		Launch: func(id string) error {
+			if filepath.Ext(id) != "" {
+				return fmt.Errorf("session ID %q has a file extension, so the app could open it as a file", id)
+			}
+			s, req, err := OpenRequest(userData, id)
 			if err != nil {
 				return err
 			}

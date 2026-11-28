@@ -117,7 +117,7 @@ func pruneSessions(root string, now time.Time) {
 			continue
 		}
 		s := Session{Dir: filepath.Join(root, e.Name())}
-		req, err := readJSON[Request](s.RequestPath())
+		req, err := readJSON[Request](s.requestPath())
 		if err == nil && Alive(req.PID) {
 			continue
 		}
@@ -128,25 +128,26 @@ func pruneSessions(root string, now time.Time) {
 	}
 }
 
-func (s Session) RequestPath() string { return filepath.Join(s.Dir, requestName) }
+func (s Session) ID() string { return filepath.Base(s.Dir) }
+
+func (s Session) requestPath() string { return filepath.Join(s.Dir, requestName) }
 
 func (s Session) resultPath() string { return filepath.Join(s.Dir, resultName) }
 
 func (s Session) Write(r Request) error {
-	return writeJSON(s.RequestPath(), r)
+	return writeJSON(s.requestPath(), r)
 }
 
-func OpenRequest(userData, path string) (Session, Request, error) {
-	root := filepath.Join(userData, DirName)
-	path = filepath.Clean(path)
-	if filepath.Base(path) != requestName || !fsutil.Within(root, path) {
-		return Session{}, Request{}, fmt.Errorf("review request: %q is not a review session file", path)
+func OpenRequest(userData, id string) (Session, Request, error) {
+	if id == "." || filepath.Base(id) != id || !filepath.IsLocal(id) {
+		return Session{}, Request{}, fmt.Errorf("review request: %q is not a review session", id)
 	}
-	req, err := readJSON[Request](path)
+	s := Session{Dir: filepath.Join(userData, DirName, id)}
+	req, err := readJSON[Request](s.requestPath())
 	if err != nil {
 		return Session{}, Request{}, err
 	}
-	return Session{Dir: filepath.Dir(path)}, req, req.Validate()
+	return s, req, req.Validate()
 }
 
 func (s Session) Decide(req Request, res Result) error {
