@@ -157,9 +157,8 @@ func (g *Git) shelfDialog(c *ui.Context) {
 		default:
 			items := s.items
 			s.list.Key = func(i int) any { return items[i].ID }
-			s.list.Label = func(i int) string { return items[i].Name }
 			s.list.Selected = &s.selected
-			l := boxedList(c, "Shelved Changes", &s.list, len(items), func(i int) list.Item { return shelfItem(items[i], g.showShelf) })
+			l := boxedList(c, list.ViewOptions{Label: "Shelved Changes", RowLabel: func(i int) string { return items[i].Name }}, &s.list, len(items), func(i int) list.Item { return shelfItem(items[i], g.showShelf) })
 			if l.Submitted() {
 				g.showShelf(s.selectedEntry())
 			}

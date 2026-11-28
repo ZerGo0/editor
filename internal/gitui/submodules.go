@@ -68,9 +68,8 @@ func (g *Git) submodulesDialog(c *ui.Context) {
 		default:
 			items := s.items
 			s.list.Key = func(i int) any { return items[i].Path }
-			s.list.Label = func(i int) string { return items[i].Path }
 			s.list.Selected = &s.selected
-			boxedList(c, "Submodules", &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
+			boxedList(c, list.ViewOptions{Label: "Submodules", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
 		}
 		busy := g.busy != ""
 		dialog.Actions(c, func() {

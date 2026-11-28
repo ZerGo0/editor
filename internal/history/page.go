@@ -51,11 +51,12 @@ func newPage(path string) *page {
 	p := &page{path: path, selected: -1}
 	p.list.Selected = &p.selected
 	p.list.Key = func(i int) any { return p.versions[i].Hash + p.versions[i].Time.String() }
-	p.list.Label = func(i int) string {
-		v := p.versions[i]
-		return strings.TrimSpace(v.Time.Local().Format(absoluteFmt) + " " + v.Label)
-	}
 	return p
+}
+
+func (p *page) rowLabel(i int) string {
+	v := p.versions[i]
+	return strings.TrimSpace(v.Time.Local().Format(absoluteFmt) + " " + v.Label)
 }
 
 func (p *page) selectedVersion() (Version, bool) {
@@ -188,7 +189,7 @@ func (u *UI) versionList(c *ui.Context, p *page) {
 	now := u.now()
 	ui.Column(c).Fill().Background(pal.Layer.SideBar).Children(func() {
 		pane.ViewTitle(c, "Versions", pane.TitleOptions{})
-		list.View(c, &p.list, len(p.versions), list.ViewOptions{Label: "Versions"}, func(i int) list.Item {
+		list.View(c, &p.list, len(p.versions), list.ViewOptions{Label: "Versions", RowLabel: p.rowLabel}, func(i int) list.Item {
 			v := p.versions[i]
 			it := list.Item{
 				Label:       absoluteTime(now, v.Time),

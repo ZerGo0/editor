@@ -426,13 +426,12 @@ func (p *PRs) fileList(c *ui.Context, d *prData, v fileListView) {
 		return
 	}
 	v.state.Key = func(i int) any { return v.files[i].Path }
-	v.state.Label = func(i int) string { return v.files[i].Path }
 	v.state.Selected = v.row
 	rows := min(len(v.files), token.ListRowsMax)
 	spec := diffSpec{mode: v.mode, oldRef: d.sinceSHA}
 	var el ui.Element
 	ui.Column(c).FillWidth().Height(float32(rows) * token.RowHeight.Px()).Shrink(0).Children(func() {
-		el = list.View(c, v.state, len(v.files), list.ViewOptions{Label: v.label}, func(i int) list.Item {
+		el = list.View(c, v.state, len(v.files), list.ViewOptions{Label: v.label, RowLabel: func(i int) string { return v.files[i].Path }}, func(i int) list.Item {
 			f := v.files[i]
 			it := list.Item{
 				Label:       f.Path,

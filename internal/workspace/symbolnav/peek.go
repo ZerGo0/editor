@@ -82,13 +82,14 @@ func New(env Env) *Peek {
 	}
 	p.list.Selected = &p.selected
 	p.list.Header = func(i int) bool { return i >= 0 && i < len(p.rows) && p.rows[i].match < 0 }
-	p.list.Label = func(i int) string {
-		if i < 0 || i >= len(p.rows) || p.rows[i].match < 0 {
-			return ""
-		}
-		return lineText(p.rows[i].file.Matches[p.rows[i].match].Preview)
-	}
 	return p
+}
+
+func (p *Peek) rowLabel(i int) string {
+	if i < 0 || i >= len(p.rows) || p.rows[i].match < 0 {
+		return ""
+	}
+	return lineText(p.rows[i].file.Matches[p.rows[i].match].Preview)
 }
 
 func (p *Peek) Visible() bool { return p.open }
@@ -350,7 +351,7 @@ func (p *Peek) previewSkeleton(c *ui.Context) {
 }
 
 func (p *Peek) results(c *ui.Context, pal *token.Palette) {
-	l := list.View(c, &p.list, len(p.rows), list.ViewOptions{Label: resultsLabel, Tree: true}, func(i int) list.Item { return p.item(pal, i) })
+	l := list.View(c, &p.list, len(p.rows), list.ViewOptions{Label: resultsLabel, Tree: true, RowLabel: p.rowLabel}, func(i int) list.Item { return p.item(pal, i) })
 	if l.Submitted() {
 		p.openCurrent(false)
 	} else if p.list.Shortcut(c, ui.Cmd, ui.KeyEnter) {

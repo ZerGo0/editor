@@ -114,9 +114,8 @@ func (g *Git) stashesDialog(c *ui.Context) {
 		default:
 			items := s.items
 			s.list.Key = func(i int) any { return items[i].OID }
-			s.list.Label = func(i int) string { return items[i].Message }
 			s.list.Selected = &s.selected
-			l := boxedList(c, "Stashes", &s.list, len(items), func(i int) list.Item { return stashItem(items[i], g.showStash) })
+			l := boxedList(c, list.ViewOptions{Label: "Stashes", RowLabel: func(i int) string { return items[i].Message }}, &s.list, len(items), func(i int) list.Item { return stashItem(items[i], g.showStash) })
 			if l.Submitted() {
 				g.showStash(s.selectedStash())
 			}

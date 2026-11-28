@@ -100,8 +100,7 @@ func (w *Workspace) openEditorsView(c *ui.Context) {
 	entries := w.openEditors()
 	labels := w.tabLabels()
 	w.tools.openList.Selected = &w.tools.openRow
-	w.tools.openList.Label = func(i int) string { return w.tabTitle(entries[i].tab.Path) }
-	l := list.View(c, &w.tools.openList, len(entries), list.ViewOptions{Label: openEditorsTitle, Empty: func(c *ui.Context) {
+	l := list.View(c, &w.tools.openList, len(entries), list.ViewOptions{Label: openEditorsTitle, RowLabel: func(i int) string { return w.tabTitle(entries[i].tab.Path) }, Empty: func(c *ui.Context) {
 		feedback.Empty(c, feedback.EmptyOptions{Message: watermarkLabel})
 	}}, func(i int) list.Item {
 		e := entries[i]

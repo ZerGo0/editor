@@ -39,6 +39,35 @@ func TestViewKeepsFixedHeight(t *testing.T) {
 	}
 }
 
+func TestViewLabelsTheRowsOfTheLatestFrameAfterTheListComesBack(t *testing.T) {
+	var state ui.ListState
+	names := []string{"a.go"}
+	shown := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		rows := names
+		if shown {
+			View(c, &state, len(rows), ViewOptions{Label: "Changes"}, func(i int) Item { return Item{Label: rows[i]} })
+		}
+	}, testWidth, testHeight)
+	shown = false
+	tt.Frame()
+	shown, names = true, []string{"a.go", "b.go", "c.go"}
+	tt.Frame()
+	if got := state.Label(len(names) - 1); got != "c.go" {
+		t.Fatalf("label of the last row = %q; want c.go", got)
+	}
+}
+
+func TestViewUsesTheRowLabelOption(t *testing.T) {
+	var state ui.ListState
+	ui.NewTester(func(c *ui.Context) {
+		View(c, &state, 1, ViewOptions{Label: "Files", RowLabel: func(int) string { return "custom" }}, func(int) Item { return Item{Label: "a.go"} })
+	}, testWidth, testHeight)
+	if got := state.Label(0); got != "custom" {
+		t.Fatalf("label = %q; want custom", got)
+	}
+}
+
 func TestRowActionsShowOnKeyboardFocus(t *testing.T) {
 	selected := -1
 	state := &ui.ListState{Selected: &selected}

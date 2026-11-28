@@ -279,8 +279,7 @@ func (i *Issues) SideView(c *ui.Context) {
 		rows := i.sideRows()
 		s.rows = rows
 		s.list.Key = func(n int) any { return rows[n].key() }
-		s.list.Label = func(n int) string { return rows[n].label() }
-		list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Issues", Tree: true}, func(n int) list.Item { return i.sideItem(c, rows[n]) })
+		list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Issues", Tree: true, RowLabel: func(n int) string { return rows[n].label() }}, func(n int) list.Item { return i.sideItem(c, rows[n]) })
 		if s.list.Shortcut(c, 0, ui.KeyEnter) && s.row >= 0 && s.row < len(rows) {
 			i.activate(rows[s.row])
 		}

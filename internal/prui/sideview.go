@@ -376,8 +376,7 @@ func (p *PRs) SideView(c *ui.Context) {
 		p.sideSearch(c)
 		rows := p.sideRows()
 		s.list.Key = func(i int) any { return rows[i].key() }
-		s.list.Label = func(i int) string { return p.rowLabel(rows[i]) }
-		el := list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Pull requests", Tree: true}, func(i int) list.Item { return p.sideItem(c, rows[i]) })
+		el := list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Pull requests", Tree: true, RowLabel: func(i int) string { return p.rowLabel(rows[i]) }}, func(i int) list.Item { return p.sideItem(c, rows[i]) })
 		if el.Submitted() && s.row >= 0 && s.row < len(rows) {
 			r := rows[s.row]
 			if r.kind != rowHeader || c.Now().Sub(s.toggledAt) > doubleClickWindow {

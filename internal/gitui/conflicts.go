@@ -114,14 +114,13 @@ func (g *Git) conflictList(c *ui.Context) {
 	s := &g.conflicts
 	items := s.items
 	s.list.Key = func(i int) any { return items[i].Path }
-	s.list.Label = func(i int) string { return items[i].Path }
 	s.list.Selected = &s.selected
 	conflictHeader(c)
 	merge := func(f git.ConflictFile) {
 		s.open = false
 		g.openMergeTool(f.Path)
 	}
-	l := boxedList(c, "Conflicted Files", &s.list, len(items), func(i int) list.Item {
+	l := boxedList(c, list.ViewOptions{Label: "Conflicted Files", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item {
 		f := items[i]
 		return conflictItem(f, func() { merge(f) })
 	})

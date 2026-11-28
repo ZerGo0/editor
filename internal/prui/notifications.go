@@ -171,10 +171,10 @@ func (p *PRs) NotificationsView(c *ui.Context) {
 		default:
 			ns.list.Selected = &ns.row
 			ns.list.Key = func(i int) any { return ns.items[i].ID }
-			ns.list.Label = func(i int) string {
+			label := func(i int) string {
 				return fmt.Sprintf("%s, #%d, %s", ns.items[i].Title, ns.items[i].Number, ns.items[i].Reason)
 			}
-			el := list.View(c, &ns.list, len(ns.items), list.ViewOptions{Label: "Notifications"}, func(i int) list.Item { return p.notificationItem(c, ns.items[i]) })
+			el := list.View(c, &ns.list, len(ns.items), list.ViewOptions{Label: "Notifications", RowLabel: label}, func(i int) list.Item { return p.notificationItem(c, ns.items[i]) })
 			if el.Submitted() && ns.row >= 0 && ns.row < len(ns.items) {
 				p.openNotification(ns.items[ns.row])
 			}

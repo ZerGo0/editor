@@ -3,13 +3,9 @@ package list
 import (
 	"strconv"
 	"strings"
-
-	"github.com/egoist/mygo/ui"
 )
 
 const accessSeparator = ", "
-
-type accessLabelID struct{}
 
 func AccessName(it Item) string {
 	parts := make([]string, 0, 5)
@@ -25,11 +21,4 @@ func AccessName(it Item) string {
 		parts = append(parts, strconv.Itoa(it.Count))
 	}
 	return strings.Join(parts, accessSeparator)
-}
-
-func defaultAccessLabels(l ui.Element, s *ui.ListState, item func(i int) Item) {
-	owned := ui.Local(l, accessLabelID{}, func() bool { return s.Label == nil })
-	if *owned {
-		s.Label = func(i int) string { return AccessName(item(i)) }
-	}
 }

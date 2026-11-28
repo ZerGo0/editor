@@ -25,7 +25,7 @@ func TestLongNameTruncatesBeforeTrailing(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		natural, _ = c.MeasureText(0, ui.Span{Text: longName, Size: token.TextBody.Px()})
 		selected := -1
-		View(c, &ui.ListState{Selected: &selected, Label: fixedName}, 1, ViewOptions{Label: "Changes"}, func(int) Item {
+		View(c, &ui.ListState{Selected: &selected}, 1, ViewOptions{Label: "Changes", RowLabel: fixedName}, func(int) Item {
 			return Item{Label: longName, Trailing: func(c *ui.Context) { ui.Text(c, trailingText) }}
 		})
 	}, narrowWidth, testHeight)
@@ -53,7 +53,7 @@ func asideRow(t *testing.T, label, aside string) (name, side ui.Rect) {
 	t.Helper()
 	tt := ui.NewTester(func(c *ui.Context) {
 		selected := -1
-		View(c, &ui.ListState{Selected: &selected, Label: fixedName}, 1, ViewOptions{Label: "Matches"}, func(int) Item { return Item{Label: label, Aside: aside} })
+		View(c, &ui.ListState{Selected: &selected}, 1, ViewOptions{Label: "Matches", RowLabel: fixedName}, func(int) Item { return Item{Label: label, Aside: aside} })
 	}, asideWidth, testHeight)
 	tt.Frame()
 	var ok bool

@@ -235,7 +235,7 @@ if action.Button(c, "Commit", action.ButtonOptions{Variant: action.Primary, Keys
 
 - `View(c, &state, n, ViewOptions{Label, Empty}, func(i) Item)` and `Tree(c, &outline, roots, children, ViewOptions{}, func(k) Item)`.
 - `Item{Label, Matches, Description, Aside, Icon, Leading, Git, Count, Strike, Muted, Tooltip, Actions, Menu, OnClick, OnDoubleClick, Drop}`.
-- `ViewOptions{Label, Empty, Tree, Height}`: `View` and `Tree` grow to fill the column; set `Height` for a fixed height (MyGo grows an element with `Grow` past a `Height` set on it).
+- `ViewOptions{Label, RowLabel, Empty, Tree, Height}`: `View` and `Tree` grow to fill the column; set `Height` for a fixed height (MyGo grows an element with `Grow` past a `Height` set on it). `View` sets the state's `Label` in each frame, for VoiceOver and type-to-select: `RowLabel` when set, else the label, Git status, description, aside and count of the item. Set `RowLabel`, not `ListState.Label`, for a `View`.
 - `Aside` is a muted text at the right end of the row, at most `AsideMaxPercent` (40 %) of the row width, so the label keeps about 60 %.
 - Selection, focus outline, hover, indent guides (on hover and focus), twistie, highlight ranges, git decoration, count and drop target come for free. Actions show on hover and on the focused row.
 - `Spans(label, matches, color, highlight)` for match highlighting elsewhere.

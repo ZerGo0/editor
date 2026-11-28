@@ -50,9 +50,8 @@ func (g *Git) remotesDialog(c *ui.Context) {
 			}})
 		} else {
 			s.list.Key = func(i int) any { return remotes[i].Name }
-			s.list.Label = func(i int) string { return remotes[i].Name }
 			s.list.Selected = &s.selected
-			boxedList(c, "Remotes", &s.list, len(remotes), func(i int) list.Item { return g.remoteItem(remotes[i]) })
+			boxedList(c, list.ViewOptions{Label: "Remotes", RowLabel: func(i int) string { return remotes[i].Name }}, &s.list, len(remotes), func(i int) list.Item { return g.remoteItem(remotes[i]) })
 		}
 		dialog.Actions(c, func() {
 			if button(c, "Add Remote...", false) {

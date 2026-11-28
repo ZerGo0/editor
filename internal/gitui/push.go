@@ -164,10 +164,9 @@ func (g *Git) pushPreview(c *ui.Context) {
 	}
 	pushColumns(c, func() {
 		s.list.Key = func(i int) any { return commits[i].OID }
-		s.list.Label = func(i int) string { return commits[i].Subject }
 		s.list.Selected = &s.selected
 		pushColumn(c, func() {
-			list.View(c.Key("push-commits"), &s.list, len(commits), list.ViewOptions{Label: "Outgoing Commits"}, func(i int) list.Item {
+			list.View(c.Key("push-commits"), &s.list, len(commits), list.ViewOptions{Label: "Outgoing Commits", RowLabel: func(i int) string { return commits[i].Subject }}, func(i int) list.Item {
 				return pushCommitItem(c, commits[i])
 			})
 		})
@@ -179,8 +178,7 @@ func (g *Git) pushPreview(c *ui.Context) {
 				filesSkeleton(c, "Loading files")
 			default:
 				files := s.files
-				s.fileList.Label = func(i int) string { return files[i].Path }
-				list.View(c.Key("push-files"), &s.fileList, len(files), list.ViewOptions{Label: "Commit Files"}, func(i int) list.Item {
+				list.View(c.Key("push-files"), &s.fileList, len(files), list.ViewOptions{Label: "Commit Files", RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
 					f := files[i]
 					cm := commits[s.selected]
 					return changedFileItem(f.Path, f.Status, func(preview, focus bool) { g.openDiffWith(commitSource(cm, f), preview, focus) })

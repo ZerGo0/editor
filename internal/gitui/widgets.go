@@ -70,9 +70,9 @@ func modal(c *ui.Context, open *bool, title string, width token.Size, body func(
 	dialog.Modal(c, open, title, dialog.Options{Width: width}, body)
 }
 
-func boxedList(c *ui.Context, label string, s *ui.ListState, n int, item func(i int) list.Item) ui.Element {
+func boxedList(c *ui.Context, o list.ViewOptions, s *ui.ListState, n int, item func(i int) list.Item) ui.Element {
 	var l ui.Element
-	boxFrame(c, func() { l = list.View(c, s, n, list.ViewOptions{Label: label}, item) })
+	boxFrame(c, func() { l = list.View(c, s, n, o, item) })
 	return l
 }
 

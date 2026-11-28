@@ -92,9 +92,8 @@ func (s *logState) filesView(c *ui.Context, cm git.Commit) {
 	}
 	files := d.files
 	d.list.Key = func(i int) any { return files[i].Path }
-	d.list.Label = func(i int) string { return files[i].Path }
 	d.list.Selected = &d.selected
-	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: "Changed Files"}, func(i int) list.Item {
+	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: "Changed Files", RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
 		f := files[i]
 		it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
 		it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(c, m, cm, f) }

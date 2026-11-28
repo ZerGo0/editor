@@ -119,9 +119,8 @@ func (g *Git) worktreeList(c *ui.Context) {
 		return
 	}
 	s.list.Key = func(i int) any { return items[i].Path }
-	s.list.Label = func(i int) string { return items[i].Path }
 	s.list.Selected = &s.selected
-	boxedList(c, "Worktrees", &s.list, len(items), func(i int) list.Item { return worktreeItem(items[i], i == 0) })
+	boxedList(c, list.ViewOptions{Label: "Worktrees", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return worktreeItem(items[i], i == 0) })
 }
 
 func worktreeItem(w git.Worktree, main bool) list.Item {

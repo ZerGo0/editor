@@ -5,11 +5,12 @@ import (
 )
 
 type ViewOptions struct {
-	Label  string
-	Empty  func(c *ui.Context)
-	Tree   bool
-	Guides bool
-	Height float32
+	Label    string
+	RowLabel func(i int) string
+	Empty    func(c *ui.Context)
+	Tree     bool
+	Guides   bool
+	Height   float32
 }
 
 func (o ViewOptions) size(el ui.Element) ui.Element {
@@ -22,7 +23,10 @@ func (o ViewOptions) size(el ui.Element) ui.Element {
 func View(c *ui.Context, s *ui.ListState, n int, o ViewOptions, item func(i int) Item) ui.Element {
 	l := o.size(ui.List(c, s, n)).FillWidth().Label(o.Label).Background(ui.Transparent)
 	width := ObserveWidth(c, l)
-	defaultAccessLabels(l, s, item)
+	s.Label = o.RowLabel
+	if s.Label == nil {
+		s.Label = func(i int) string { return AccessName(item(i)) }
+	}
 	l.Rows(func(r ui.ListRow) {
 		it := item(r.Index)
 		Row(r.Context, State{Selected: r.Selected(), Focused: r.ListFocused(), Hovered: r.Hovered(), Depth: it.Depth, Branch: it.Branch, Open: it.Open, Width: width, Guides: o.Guides, flat: o.Tree}, it)
