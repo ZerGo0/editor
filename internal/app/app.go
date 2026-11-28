@@ -80,6 +80,7 @@ func New(options Options) *App {
 
 func (a *App) Run(args []string) error {
 	extendPath()
+	applog.Go(refreshCommand)
 	wd, err := os.Getwd()
 	if err != nil {
 		wd = "/"

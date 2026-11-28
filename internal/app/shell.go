@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -10,11 +11,26 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func (a *App) installCommand(*mygo.MenuItem, *mygo.Window) {
+func executable() (string, error) {
 	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", err
 	}
+	return filepath.EvalSymlinks(exe)
+}
+
+func refreshCommand() {
+	exe, err := executable()
+	if err == nil {
+		err = shellcmd.Refresh(exe)
+	}
+	if err != nil {
+		log.Printf("refresh the '%s' command: %v", shellcmd.Name, err)
+	}
+}
+
+func (a *App) installCommand(*mygo.MenuItem, *mygo.Window) {
+	exe, err := executable()
 	path := ""
 	if err == nil {
 		path, err = shellcmd.Install(exe)

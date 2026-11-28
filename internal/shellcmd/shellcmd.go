@@ -58,6 +58,25 @@ func Uninstall() (string, error) {
 	return path, err
 }
 
+func Refresh(executable string) error {
+	path, err := Path()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	current, want := string(data), script(executable)
+	if current == want || !strings.Contains(current, marker) || !strings.Contains(current, Quote(executable)) {
+		return nil
+	}
+	return fsutil.WriteFileAtomic(path, []byte(want), scriptPerm)
+}
+
 func Installed() bool {
 	path, err := Path()
 	if err != nil {

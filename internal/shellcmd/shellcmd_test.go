@@ -192,3 +192,58 @@ func TestUninstallRefusesForeign(t *testing.T) {
 		t.Fatal("foreign file changed")
 	}
 }
+
+func writeScript(t *testing.T, p, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func oldScript(exe string) string {
+	return "#!/bin/sh\n" + marker + "\nnohup " + Quote(exe) + " \"$@\" >/dev/null 2>&1 &\n"
+}
+
+func TestRefreshUpdatesOldScriptOfThisApp(t *testing.T) {
+	p := setupHome(t)
+	exe := "/Applications/Editor.app/Contents/MacOS/Editor"
+	writeScript(t, p, oldScript(exe))
+	if err := Refresh(exe); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != script(exe) {
+		t.Fatalf("script not refreshed:\n%s", got)
+	}
+}
+
+func TestRefreshKeepsOtherScripts(t *testing.T) {
+	exe := "/Applications/Editor.app/Contents/MacOS/Editor"
+	for name, content := range map[string]string{
+		"other app": oldScript("/Applications/Editor Dev.app/Contents/MacOS/Editor Dev"),
+		"foreign":   "#!/bin/sh\nnohup " + Quote(exe) + " \"$@\" &\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := setupHome(t)
+			writeScript(t, p, content)
+			if err := Refresh(exe); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(p); string(got) != content {
+				t.Fatalf("script changed:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestRefreshNothingInstalled(t *testing.T) {
+	p := setupHome(t)
+	if err := Refresh("/Applications/Editor.app/Contents/MacOS/Editor"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Refresh created %s: %v", p, err)
+	}
+}

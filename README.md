@@ -25,7 +25,7 @@ A coding agent can ask you to review its work in the editor. The agent runs one 
 
 The command prints the result for the agent and exits with 0. It exits with 1 when the review cannot start, and with 2 for wrong arguments.
 
-The commands come from the `editor` shell command. Run **Install 'editor' Command in PATH** from the Command Palette. If you installed the command before, install it again to get these commands.
+The commands come from the `editor` shell command. Run **Install 'editor' Command in PATH** from the Command Palette. When the app starts, it updates a command that an older version of the app installed.
 
 - `editor review [-json] [-diff <mode>] [-base <ref>] [folder]` reviews local changes. Modes: `uncommitted` (the default: the working tree against HEAD, with new files), `staged`, `unstaged`, `last-commit` and `branch` (the working tree against the merge base of `-base`, by default the default branch). You can change the mode in the review tab.
 - `editor review <pull request URL>` reviews a GitHub pull request. Your feedback goes to the agent, not to GitHub.
