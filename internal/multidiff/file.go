@@ -37,7 +37,7 @@ func (f *File) drop() {
 	}
 	f.gen++
 	f.state, f.engine, f.src, f.liveBuf = nil, nil, nil, nil
-	f.loading, f.ready, f.err = false, false, nil
+	f.loading, f.ready, f.err, f.stale = false, false, nil, false
 }
 
 func (f *File) reload() {

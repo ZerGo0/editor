@@ -571,3 +571,27 @@ func TestChangedFileKeepsItsDiffWhileItReloads(t *testing.T) {
 	}
 	t.Error("the new diff did not show")
 }
+
+func TestReloadingFileThatIsDroppedLoadsAgain(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	defer close(gate)
+	entry := Entry{Key: testFileName, Path: testFileName, Status: token.GitModified, Adds: 1, Dels: 1, Fingerprint: "v1", Load: func(context.Context, bool) (string, string, error) {
+		return "old\n", "first\n", nil
+	}}
+	r := newRig(t, []Entry{entry})
+	r.settle()
+	if r.v.File(testFileName).State() == nil {
+		t.Fatal("the first diff did not show")
+	}
+	entry.Fingerprint, entry.Load = "v2", func(context.Context, bool) (string, string, error) {
+		<-gate
+		return "old\n", "second\n", nil
+	}
+	r.v.SetEntries([]Entry{entry})
+	r.v.File(testFileName).drop()
+	r.settle()
+	if _, loading := r.tt.AccessByRole(ui.RoleProgress, loadingLabel); !loading {
+		t.Error("a dropped file that reloads does not show the loading state")
+	}
+}
