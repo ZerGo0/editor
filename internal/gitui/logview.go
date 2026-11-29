@@ -3,6 +3,7 @@ package gitui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ const (
 	focusPageLimit  = 20
 	allBranches     = "All Branches"
 	currentBranch   = "Current Branch"
+	branchLabel     = "Filter by Branch"
 	minHashFilter   = 4
 	maxHashFilter   = 40
 )
@@ -49,6 +51,8 @@ type logState struct {
 	applied    logFilter
 	timer      *time.Timer
 	commits    []git.Commit
+	logged     int
+	pinned     string
 	graph      []git.GraphRow
 	loading    bool
 	done       bool
@@ -126,6 +130,7 @@ func isHashLike(s string) bool {
 func (s *logState) reload() {
 	s.gen++
 	s.commits, s.graph, s.done, s.err, s.loading = nil, nil, false, nil, false
+	s.logged, s.pinned = 0, ""
 	s.selected = -1
 	s.details = commitDetails{selected: -1}
 	s.loadPage()
@@ -137,14 +142,18 @@ func (s *logState) loadPage() {
 		return
 	}
 	s.loading = true
-	gen, skip, r, text := s.gen, len(s.commits), g.repo, s.applied.text
+	gen, skip, r, text := s.gen, s.logged, g.repo, s.applied.text
 	opts := s.options(skip)
 	applog.Go(func() {
 		page, err := r.Log(g.ctx, opts)
-		full := len(page) == opts.Max
+		logged := len(page)
+		full := logged == opts.Max
+		pinned := ""
 		if err == nil && skip == 0 && isHashLike(text) {
 			if hit, herr := r.Log(g.ctx, git.LogOptions{Revs: []string{text}, Max: 1}); herr == nil {
-				page = prependMissing(hit, page)
+				if page = prependMissing(hit, page); len(page) > logged {
+					pinned = page[0].OID
+				}
 			}
 		}
 		g.post(func() {
@@ -157,6 +166,12 @@ func (s *logState) loadPage() {
 				return
 			}
 			s.err = nil
+			s.logged += logged
+			if skip == 0 {
+				s.pinned = pinned
+			} else if s.pinned != "" {
+				page = slices.DeleteFunc(page, func(c git.Commit) bool { return c.OID == s.pinned })
+			}
 			s.commits = append(s.commits, page...)
 			s.done = !full
 			s.graph = nil
@@ -274,7 +289,7 @@ func (s *logState) view(c *ui.Context) {
 }
 
 func (s *logState) filterBar(c *ui.Context) {
-	sizedToolbarRow(c, "Log Filters", token.ToolbarHeight.Px(), func() {
+	sizedToolbarRow(c, "Log Filters", token.ViewTitleHeight.Px()-token.BorderWidth.Px(), func() {
 		changed := false
 		filterField := func(label, placeholder, id string, value *string) {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Role(ui.RoleGroup).Label(label + " Field").Children(func() {
@@ -284,10 +299,8 @@ func (s *logState) filterBar(c *ui.Context) {
 			})
 		}
 		filterField("Filter by Text", "Text or hash", "text", &s.filter.text)
-		branch := s.filter.branch
-		action.Select(c, "Filter by Branch", &s.filter.branch, s.g.branchOptions(), action.SelectOptions{ID: "branch"}).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px())
-		if s.filter.branch != branch {
-			s.applyFilter()
+		if action.SelectButton(c, branchLabel, s.filter.branch, action.SelectOptions{ID: "branch"}).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Clicked() {
+			s.g.openBranchPicker(branchLabel, s.filterBranch, allBranches, currentBranch)
 		}
 		filterField("Filter by User", "User", "author", &s.filter.author)
 		if s.fixedPath == "" {
@@ -310,12 +323,9 @@ func (s *logState) filterBar(c *ui.Context) {
 	})
 }
 
-func (g *Git) branchOptions() []action.Option[string] {
-	opts := []action.Option[string]{{Value: allBranches, Label: allBranches}, {Value: currentBranch, Label: currentBranch}}
-	for _, b := range g.branchNames() {
-		opts = append(opts, action.Option[string]{Value: b, Label: b})
-	}
-	return opts
+func (s *logState) filterBranch(ref string) {
+	s.filter.branch = ref
+	s.applyFilter()
 }
 
 func (g *Git) remoteSet() map[string]bool {
@@ -444,7 +454,7 @@ func (s *logState) columns(gw float32, refs int) logColumns {
 	}
 	room := s.rowRoom(gw)
 	budget := room - subjectMin()
-	gap := token.GapInline.Px()
+	gap := columnGap()
 	widths := s.widths()
 	var cols logColumns
 	for col := range logColumnCount {
@@ -467,13 +477,6 @@ func (s *logState) item(c *ui.Context, i int, cm git.Commit, lanes logLanes, rem
 	graph, gw := lanes.rows, lanes.width
 	merge := len(cm.Parents) > 1
 	p := token.Of(c)
-	color := p.Text.Primary
-	switch {
-	case active:
-		color = p.List.ActiveSelectionText
-	case merge:
-		color = p.Git.Ignored
-	}
 	return list.Item{
 		Label: cm.Subject,
 		Leading: func(c *ui.Context) {
@@ -486,14 +489,25 @@ func (s *logState) item(c *ui.Context, i int, cm git.Commit, lanes logLanes, rem
 			})
 		},
 		Content: func(c *ui.Context) {
-			s.rowContent(c, cm, gw, s.columns(gw, len(refBadges(cm.Refs, remotes))), color, remotes)
+			s.rowContent(c, cm, gw, s.columns(gw, len(refBadges(cm.Refs, remotes))), active, remotes)
 		},
 		Menu: func(m *ui.Menu) { s.commitMenu(c, m, cm) },
 	}
 }
 
-func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols logColumns, color ui.Color, remotes map[string]bool) {
-	row := ui.Row(c).Grow(1).MinWidth(0).Gap(token.GapInline.Px()).AlignItems(ui.Center)
+func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols logColumns, active bool, remotes map[string]bool) {
+	p := token.Of(c)
+	color, muted := p.Text.Primary, p.Text.Secondary
+	switch {
+	case active:
+		color, muted = p.List.ActiveSelectionText, p.List.ActiveSelectionSecondary
+	case len(cm.Parents) > 1:
+		color = p.Git.Ignored
+	}
+	cell := func(text string, col logColumn) {
+		token.TextLabel.Apply(ui.Text(c, text)).TextColor(muted).SingleLine().Width(s.widths().of(col)).Shrink(0)
+	}
+	row := ui.Row(c).Grow(1).MinWidth(0).Gap(columnGap()).AlignItems(ui.Center)
 	if room := s.rowRoom(gw); s.listWidth > 0 && room > 0 {
 		row.MaxWidth(float32(math.Floor(float64(room))))
 	}
@@ -502,15 +516,14 @@ func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols log
 		if cols.tags > 0 {
 			ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { refTags(c, cm.Refs, remotes, cols.tags) })
 		}
-		widths := s.widths()
 		if cols.author {
-			secondary(c, cm.Author).SingleLine().Width(widths.of(colAuthor)).Shrink(0)
+			cell(cm.Author, colAuthor)
 		}
 		if cols.date {
-			secondary(c, formatTime(cm.AuthorTime, c.Now())).SingleLine().Width(widths.of(colDate)).Shrink(0)
+			cell(formatTime(cm.AuthorTime, c.Now()), colDate)
 		}
 		if cols.hash {
-			secondary(c, shortHash(cm.OID)).SingleLine().Width(widths.of(colHash)).Shrink(0)
+			cell(shortHash(cm.OID), colHash)
 		}
 	})
 }

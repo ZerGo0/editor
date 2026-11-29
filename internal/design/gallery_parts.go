@@ -59,6 +59,7 @@ func galleryInputs(c *ui.Context, g *gallery) {
 		field.TextArea(c, "Description", &g.notes, field.AreaOptions{MinLines: 2})
 		Inline(c, token.GapSection, func() {
 			action.Select(c, "Color Theme", &g.choice, []action.Option[string]{{Value: "dark", Label: "Dark Modern"}, {Value: "light", Label: "Light Modern"}}, action.SelectOptions{})
+			action.SelectButton(c, "Branch", "All Branches", action.SelectOptions{})
 			action.Checkbox(c, "Auto Save", &g.checked, action.ChoiceOptions{})
 			action.Checkbox(c, "Word Wrap", &g.unchecked, action.ChoiceOptions{})
 			action.Checkbox(c, "Locked", &g.checked, action.ChoiceOptions{Disabled: true, ID: "locked"})

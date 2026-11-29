@@ -225,6 +225,36 @@ func TestLogPanel(t *testing.T) {
 	}
 }
 
+func TestLogBranchFilterPicksFromAQuickPick(t *testing.T) {
+	r := &fakeRepo{
+		status:   &git.Status{Branch: "main", OID: "c1"},
+		branches: []git.Branch{{Name: "main", Current: true}, {Name: "feature"}, {Name: "origin/feature", Remote: true}},
+		commits:  []git.Commit{{OID: "c1", Author: "Ada", Subject: "First change"}},
+	}
+	g, h := newFakeGit(t, r)
+	tt := newTester(g, g.LogPanel)
+	h.drain(t, func() bool { tt.Frame(); return tt.HasText("First change") })
+	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, branchLabel)
+	if !ok || trigger.Value != allBranches {
+		t.Fatalf("branch filter = %+v, %v", trigger, ok)
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(currentBranch) || !tt.HasText("origin/feature") {
+		t.Fatalf("picker = %v", tt.Texts())
+	}
+	tt.Type("origin/feat")
+	tt.Frame()
+	if tt.HasText(currentBranch) {
+		t.Fatalf("the query does not filter the choices: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if g.branches.open || g.log.applied.branch != "origin/feature" {
+		t.Fatalf("picker open %v, applied branch %q", g.branches.open, g.log.applied.branch)
+	}
+}
+
 func TestRunActions(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}}
 	g, _ := newFakeGit(t, r)

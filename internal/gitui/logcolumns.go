@@ -38,6 +38,8 @@ func defaultColumnWidth(col logColumn) float32 {
 
 func minColumnWidth() float32 { return token.ColumnSmall.Px() / half }
 
+func columnGap() float32 { return token.GapControl.Px() }
+
 func maxColumnWidth() float32 { return maxColumnFactor * token.ColumnMedium.Px() }
 
 func (w logWidths) of(col logColumn) float32 {
@@ -64,19 +66,22 @@ func (s *logState) columnHeader(c *ui.Context, gw float32) {
 	if !cols.author && !cols.date && !cols.hash {
 		return
 	}
-	p := token.Of(c)
 	room := s.rowRoom(gw)
 	end := token.PadRow.Px() + room - float32(math.Floor(float64(room)))
-	ui.Row(c.Key("log-columns")).FillWidth().Height(token.HeaderHeight.Px()).Shrink(0).Padding(token.Space0.Px(), end, token.Space0.Px(), token.PadRow.Px()).
-		Gap(token.GapInline.Px()).AlignItems(ui.Center).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).
-		Role(ui.RoleGroup).Label("Log Columns").Children(func() {
-		columnTitle(c, subjectColumnTitle).Grow(1).Shrink(1).MinWidth(0)
+	headerRow(c, "Log Columns").Padding(token.Space0.Px(), end, token.Space0.Px(), token.PadRow.Px()).Children(func() {
+		columnTitle(c, subjectColumnTitle).Grow(1).Shrink(1).MinWidth(0).Margin(0, 0, 0, gw+token.GapRowIcon.Px())
 		for col := range logColumnCount {
 			if *cols.shown(col) {
 				s.columnCell(c, col, cols.slack)
 			}
 		}
 	})
+}
+
+func headerRow(c *ui.Context, label string) ui.Element {
+	p := token.Of(c)
+	return ui.Row(c.Key(label)).FillWidth().Height(token.HeaderHeight.Px()).Shrink(0).Gap(columnGap()).AlignItems(ui.Center).
+		BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).Role(ui.RoleGroup).Label(label)
 }
 
 func columnTitle(c *ui.Context, title string) ui.Element {
@@ -87,7 +92,7 @@ func (s *logState) columnCell(c *ui.Context, col logColumn, slack float32) {
 	widths := &s.g.layout.Columns
 	w := widths.of(col)
 	title := logColumnTitles[col]
-	offset := -token.SashSize.Px() / half
+	offset := -(columnGap() + token.SashSize.Px()) / half
 	ui.Row(c.Key(col)).Width(w).FillHeight().Shrink(0).AlignItems(ui.Center).Children(func() {
 		columnTitle(c, title).Shrink(1).MinWidth(0)
 		sash, r := pane.Sash(c.Key("sash"), pane.SashOptions{Label: "Resize " + title + " Column"})

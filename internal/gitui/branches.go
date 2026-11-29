@@ -21,24 +21,25 @@ type branchesState struct {
 	gen       int
 	pick      func(ref string)
 	pickTitle string
+	choices   []string
 }
 
 func (g *Git) openBranches() {
-	g.openBranchPopup("Branches", nil)
+	g.openBranchPopup("Branches", nil, nil)
 }
 
-func (g *Git) openBranchPicker(title string, pick func(ref string)) {
-	g.openBranchPopup(title, pick)
+func (g *Git) openBranchPicker(title string, pick func(ref string), choices ...string) {
+	g.openBranchPopup(title, pick, choices)
 }
 
-func (g *Git) openBranchPopup(title string, pick func(ref string)) {
+func (g *Git) openBranchPopup(title string, pick func(ref string), choices []string) {
 	if !g.ready() {
 		return
 	}
 	s := &g.branches
 	s.open, s.query, s.page = true, "", nil
 	s.input, s.actions = quickinput.State{}, quickinput.State{}
-	s.pick, s.pickTitle = pick, title
+	s.pick, s.pickTitle, s.choices = pick, title, choices
 	g.refreshNow()
 	g.loadTags()
 }
@@ -65,7 +66,10 @@ type popupCommand struct {
 
 func (g *Git) popupCommands() []popupCommand {
 	s := &g.branches
-	if s.pick != nil || strings.TrimSpace(s.query) != "" {
+	if s.pick != nil {
+		return g.pickChoices()
+	}
+	if strings.TrimSpace(s.query) != "" {
 		return nil
 	}
 	return []popupCommand{
@@ -74,6 +78,16 @@ func (g *Git) popupCommands() []popupCommand {
 		{label: "Manage Remotes...", icon: icons.Settings, run: g.openRemotes},
 		{label: "Fetch", icon: icons.Fetch, run: g.fetch},
 	}
+}
+
+func (g *Git) pickChoices() []popupCommand {
+	s := &g.branches
+	var cmds []popupCommand
+	for _, i := range matchOrder(strings.TrimSpace(s.query), len(s.choices), func(i int) string { return s.choices[i] }) {
+		choice, pick := s.choices[i], s.pick
+		cmds = append(cmds, popupCommand{label: choice, icon: icons.History, run: func() { pick(choice) }})
+	}
+	return cmds
 }
 
 func (g *Git) branchesPopup(c *ui.Context) {

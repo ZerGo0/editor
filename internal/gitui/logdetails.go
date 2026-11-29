@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
@@ -17,7 +18,8 @@ const (
 	containsShown = 6
 	filesSplit    = 55
 
-	selectCommitHint = "Select a commit to see its files and details"
+	selectCommitHint  = "Select a commit to see its files and details"
+	changedFilesTitle = "Changed Files"
 )
 
 type commitDetails struct {
@@ -72,7 +74,17 @@ func (s *logState) detailsView(c *ui.Context) {
 		return
 	}
 	d := &s.details
-	ui.SplitVerticalPercent(c, &d.split, func() { s.filesView(c, cm) }, func() {
+	ui.SplitVerticalPercent(c, &d.split, func() {
+		ui.Column(c).Fill().Children(func() {
+			headerRow(c, changedFilesTitle).Padding(0, token.PadRow.Px()).Children(func() {
+				columnTitle(c, changedFilesTitle).Grow(1).Shrink(1).MinWidth(0)
+				if len(d.files) > 0 {
+					badge.Count(c, len(d.files), badge.CountOptions{})
+				}
+			})
+			s.filesView(c, cm)
+		})
+	}, func() {
 		ui.Scroll(c).Fill().Children(func() { s.g.commitInfo(c, cm, d.contains, s.focusCommit) })
 	}).SplitReset(filesSplit).Fill()
 }
@@ -93,7 +105,7 @@ func (s *logState) filesView(c *ui.Context, cm git.Commit) {
 	files := d.files
 	d.list.Key = func(i int) any { return files[i].Path }
 	d.list.Selected = &d.selected
-	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: "Changed Files", RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
+	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: changedFilesTitle, RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
 		f := files[i]
 		it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
 		it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(c, m, cm, f) }

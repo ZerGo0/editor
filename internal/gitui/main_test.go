@@ -143,6 +143,10 @@ func (f *fakeRepo) DiffWorkTree(context.Context, ...string) ([]git.FileDiff, err
 
 func (f *fakeRepo) DiffStaged(context.Context, ...string) ([]git.FileDiff, error) { return nil, nil }
 
+func (f *fakeRepo) DiffCommits(context.Context, string, string, ...string) ([]git.FileDiff, error) {
+	return nil, nil
+}
+
 type fakeRepo struct {
 	repo
 	dir      string
@@ -197,10 +201,21 @@ func (r *fakeRepo) Remotes(context.Context) ([]git.Remote, error) { return r.rem
 func (r *fakeRepo) Tags(context.Context) ([]git.Tag, error) { return r.tags, nil }
 
 func (r *fakeRepo) Log(_ context.Context, o git.LogOptions) ([]git.Commit, error) {
+	if len(o.Revs) == 1 {
+		for _, c := range r.commits {
+			if strings.HasPrefix(c.OID, o.Revs[0]) {
+				return []git.Commit{c}, nil
+			}
+		}
+	}
 	if o.Skip >= len(r.commits) {
 		return nil, nil
 	}
-	return r.commits[o.Skip:], nil
+	end := len(r.commits)
+	if o.Max > 0 {
+		end = min(end, o.Skip+o.Max)
+	}
+	return r.commits[o.Skip:end], nil
 }
 
 func (r *fakeRepo) CommitFiles(context.Context, string) ([]git.ChangedFile, error) {

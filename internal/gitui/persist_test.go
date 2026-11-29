@@ -264,6 +264,8 @@ func TestMergePanesResizeAndReset(t *testing.T) {
 	}
 }
 
+const authorDrag = 10
+
 func TestLogColumnsResizeFromTheHeader(t *testing.T) {
 	g, h := logFixture(t)
 	tt := ui.NewTester(g.LogPanel, widePanelW, panelHeightPx)
@@ -281,10 +283,10 @@ func TestLogColumnsResizeFromTheHeader(t *testing.T) {
 	b := sash.Bounds
 	x, y := b.X+b.W/2, b.Y+b.H/2
 	tt.Press(x, y)
-	tt.Move(x-20, y)
-	tt.Release(x-20, y)
+	tt.Move(x-authorDrag, y)
+	tt.Release(x-authorDrag, y)
 	tt.Frame()
-	want := authorWidth() + 20
+	want := authorWidth() + authorDrag
 	if got := g.layout.Columns.of(colAuthor); got != want {
 		t.Fatalf("author width = %v, want %v", got, want)
 	}

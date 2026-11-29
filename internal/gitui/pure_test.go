@@ -2,6 +2,8 @@ package gitui
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,6 +310,29 @@ func TestShelfRoom(t *testing.T) {
 	var full errShelfFull
 	if !errors.As(err, &full) || !strings.Contains(err.Error(), "200 MB") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHashHitDoesNotShiftLaterPages(t *testing.T) {
+	r := &fakeRepo{status: &git.Status{}}
+	for i := range 5 {
+		r.commits = append(r.commits, git.Commit{OID: fmt.Sprintf("abcd%d", i)})
+	}
+	g, h := newFakeGit(t, r)
+	g.SetSettings(Settings{LogPageSize: 2})
+	s := newLogState(g, "")
+	s.applied.text = "abcd3"
+	s.reload()
+	for !s.done {
+		h.drain(t, func() bool { return !s.loading })
+		s.loadPage()
+	}
+	var got []string
+	for _, c := range s.commits {
+		got = append(got, c.OID)
+	}
+	if want := []string{"abcd3", "abcd0", "abcd1", "abcd2", "abcd4"}; !slices.Equal(got, want) {
+		t.Errorf("commits = %v, want %v", got, want)
 	}
 }
 
