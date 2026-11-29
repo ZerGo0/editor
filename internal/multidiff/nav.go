@@ -101,10 +101,10 @@ func (v *View) aim(entry, hunk, delta int) {
 	}
 	header := v.headerRow[e.Key]
 	if body := header + 1; body < len(v.rows) && v.rows[body].entry == entry && v.rows[body].kind == rowBody {
-		v.list.ScrollTo(body, ui.Start)
+		v.stack.scrollTo(body)
 		return
 	}
-	v.list.ScrollTo(header, ui.Start)
+	v.stack.scrollTo(header)
 }
 
 func (v *View) stepFile(delta int) {

@@ -45,7 +45,7 @@ func (v *View) Render(c *ui.Context, o Options) {
 			v.focus.key = v.reveal
 		}
 		if i, ok := v.headerRow[v.reveal]; ok {
-			v.list.ScrollTo(i, ui.Start)
+			v.stack.scrollTo(i)
 		}
 		v.reveal = ""
 	}
@@ -59,30 +59,12 @@ func (v *View) Render(c *ui.Context, o Options) {
 	root.Children(func() {
 		v.toolbar(c, o)
 		if v.treeShown() {
-			ui.Split(c, &v.tree.width, func() { v.sidebar(c) }, func() { v.stack(c, o) }).SplitReset(token.SidebarMinWidth.Px()).Grow(1).FillWidth().MinHeight(0)
+			ui.Split(c, &v.tree.width, func() { v.sidebar(c) }, func() { v.stackView(c, o) }).SplitReset(token.SidebarMinWidth.Px()).Grow(1).FillWidth().MinHeight(0)
 		} else {
-			v.stack(c, o)
+			v.stackView(c, o)
 		}
 	})
 	v.evict()
-}
-
-func (v *View) stack(c *ui.Context, o Options) {
-	v.list.Key = func(i int) any { return v.rowKey(i) }
-	v.list.Header = func(i int) bool { return i < len(v.rows) && v.rows[i].kind == rowHeader }
-	l := ui.List(c.Key("stack"), &v.list, len(v.rows)).Grow(1).FillWidth().MinHeight(0).Label(diffsLabelPrefix + o.Label).Background(ui.Transparent).TabStop(false)
-	l.Rows(func(r ui.ListRow) {
-		rw := v.rows[r.Index]
-		e := &v.entries[rw.entry]
-		switch rw.kind {
-		case rowSection:
-			e.Section(r.Context)
-		case rowHeader:
-			v.header(r.Context, e, o)
-		default:
-			v.body(r.Context, e, o)
-		}
-	})
 }
 
 func (v *View) rowKey(i int) any {
@@ -167,7 +149,7 @@ func (v *View) failure(c *ui.Context, e *Entry, f *File, o Options) {
 }
 
 func (v *View) placeholder(c *ui.Context, e *Entry, o Options) {
-	ui.Column(c).FillWidth().Height(placeholderHeight(e)).Clip().Children(func() {
+	ui.Column(c).FillWidth().Height(v.placeholderHeight(v.files[e.Key])).Clip().Children(func() {
 		feedback.DiffSkeleton(c, loadingLabel, e.Adds, e.Dels, func(d *editor.DiffState) { v.configure(d, e, o) })
 	})
 }
@@ -240,7 +222,11 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 	d.Annotations = eng.Annotations(base)
 	v.marker(c, e, f)
 	v.focus.claim(e.Key, d)
-	if editor.DiffView(c.Key("diff:"+e.Key), d).FillWidth().Label(diffLabelPrefix + e.Path).FocusWithin() {
+	el := editor.DiffView(c.Key("diff:"+e.Key), d).FillWidth().Label(diffLabelPrefix + e.Path)
+	if h := el.Bounds().H; h > 0 {
+		f.height = h
+	}
+	if el.FocusWithin() {
 		v.focus.caret = e.Key
 	}
 }

@@ -155,6 +155,33 @@ func TestHeaderSticksWhileTheDiffScrolls(t *testing.T) {
 	}
 }
 
+func TestScrollBarOnlyMovesForwardWhileScrollingDown(t *testing.T) {
+	t.Parallel()
+	const files, steps, step = 40, 30, 400
+	entries := testEntries(t, files)
+	for i := range entries {
+		changed := 1 + i*7%60
+		entries[i].Patch = patchFor(t, entries[i].Path, changed)
+		entries[i].Adds, entries[i].Dels = changed, changed
+	}
+	r := newRig(t, entries)
+	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
+	s := &r.v.stack.scroll
+	last := float32(0)
+	for i := range steps {
+		r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, step)
+		r.settle()
+		if s.MaxY <= 0 {
+			t.Fatalf("step %d: nothing to scroll", i)
+		}
+		at := s.Y / s.MaxY
+		if at < last {
+			t.Fatalf("step %d: the scroll bar moved back from %.4f to %.4f", i, last, at)
+		}
+		last = at
+	}
+}
+
 func TestCollapseHidesTheDiff(t *testing.T) {
 	t.Parallel()
 	entries := testEntries(t, 3)

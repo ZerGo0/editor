@@ -5,14 +5,12 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
 	MaxHeld        = 16
 	buildsPerFrame = 2
 	minPlaceholder = 2
-	maxPlaceholder = 40
 )
 
 type rowKind uint8
@@ -40,7 +38,7 @@ type View struct {
 	rows       []row
 	headerRow  map[string]int
 	dirty      bool
-	list       ui.ListState
+	stack      stack
 	frame      uint64
 	reveal     string
 	revealPath string
@@ -241,7 +239,7 @@ func (v *View) fileIndexes() []int {
 }
 
 func (v *View) updateTop() {
-	first, _ := v.list.Visible()
+	first := v.stack.first
 	if first < 0 || first >= len(v.rows) {
 		return
 	}
@@ -254,9 +252,26 @@ func (v *View) updateTop() {
 	}
 }
 
-func placeholderHeight(e *Entry) float32 {
-	rows := min(max(e.weight(), minPlaceholder), maxPlaceholder)
-	return float32(rows) * token.RowHeight.Px()
+func (v *View) placeholderHeight(f *File) float32 {
+	if f.height > 0 {
+		return f.height
+	}
+	return float32(max(f.entry.weight(), minPlaceholder)) * v.stack.linePx
+}
+
+func (v *View) lineHeight() float32 {
+	var height float32
+	rows := 0
+	for _, f := range v.files {
+		if w := f.entry.weight(); f.height > 0 && w > 0 {
+			height += f.height
+			rows += w
+		}
+	}
+	if rows == 0 {
+		return token.RowHeight.Px()
+	}
+	return height / float32(rows)
 }
 
 func (v *View) treeShown() bool {

@@ -9,8 +9,6 @@ search-text-replace align toggleButton "Use Regular Expression" left edge -- int
 search-text-replace align toggleButton "Preserve Case" centre x -- internal/design field.TextArea: the Preserve Case toggle ends 3 px inside its box while the Scope select below ends on the box edge (+1.54 px centre offset)
 * contrast insertion " -- internal/workspace ConfigureDiff theme: inserted-line text on the Diff.Inserted line tint measures 3.4 to 4.4:1 in the diff body drawn by MyGo editor.DiffView; the palette fix belongs in internal/design/token Diff roles
 * contrast deletion " -- internal/workspace ConfigureDiff theme: removed-line text on the Diff.Removed line tint measures 3.7 to 4.5:1 in the diff body drawn by MyGo editor.DiffView; the palette fix belongs in internal/design/token Diff roles
-* align listItem "core" -- internal/multidiff tree sidebar: its 22 px rows and the rows of the stack column are separate columns with different list tops (filter row 34 px), so a 1.5 px near miss is not a shared edge
-* align listItem "file0 -- internal/multidiff tree sidebar: same as the mod rows, a file row of the tree against a row of the stack column that starts 34 px higher
 github- align toolbar " -- internal/design pane.Stack: each pane header right-aligns its own action buttons (Issues has two, Pull Requests and Notifications one), so the toolbars of different panes end 3 px apart by design
 github- align button "Refresh -- internal/design pane.Stack: same as the pane toolbars, the Refresh buttons start where each pane's own action row starts
 github-issue-detail align group " -- internal/issueui: label and assignee chips wrap in a flow row, so a chip at the start or end of a wrapped line is not on a shared edge with the chips of the other lines

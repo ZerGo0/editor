@@ -21,6 +21,7 @@ type File struct {
 	media   *viewer.Compare
 	mode    git.WhitespaceMode
 	used    uint64
+	height  float32
 	forced  bool
 	stale   bool
 }
