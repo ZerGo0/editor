@@ -101,7 +101,7 @@ func (ar *AgentReview) entry(src fileSource, pr github.PullRequest, f github.PRF
 				}
 				ar.mu.Unlock()
 			}
-			if errors.Is(err, ErrBinaryFile) || errors.Is(err, ErrFileTooLarge) {
+			if errors.Is(err, ErrFileTooLarge) {
 				return "", "", multidiff.Note(err.Error())
 			}
 			return v.old, v.new, err

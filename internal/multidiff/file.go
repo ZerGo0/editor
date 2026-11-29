@@ -4,6 +4,7 @@ import (
 	"github.com/ZerGo0/editor/internal/findwidget"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -17,6 +18,7 @@ type File struct {
 	liveBuf *editor.Buffer
 	state   *editor.DiffState
 	engine  *diffmode.Engine
+	media   *viewer.Compare
 	mode    git.WhitespaceMode
 	used    uint64
 	forced  bool
@@ -29,15 +31,27 @@ func (f *File) Err() error { return f.err }
 
 func (f *File) Settled() bool { return f.state != nil || f.err != nil }
 
-func (f *File) held() bool { return f.state != nil || f.src != nil }
+func (f *File) held() bool { return f.state != nil || f.src != nil || f.media != nil }
 
 func (f *File) drop() {
 	if f.engine != nil {
 		f.engine.Close()
 	}
+	f.show(nil)
 	f.gen++
 	f.state, f.engine, f.src, f.liveBuf = nil, nil, nil, nil
 	f.loading, f.ready, f.err, f.stale = false, false, nil, false
+}
+
+func (f *File) show(media *viewer.Compare) {
+	if f.media != nil {
+		f.media.Close()
+	}
+	f.media = media
+	if media != nil && f.engine != nil {
+		f.engine.Close()
+		f.state, f.engine, f.stale = nil, nil, false
+	}
 }
 
 func (f *File) reload() {

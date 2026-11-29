@@ -6,6 +6,8 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
+	"github.com/ZerGo0/editor/internal/host"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -45,7 +47,18 @@ func (n Note) Error() string { return string(n) }
 
 func (e *Entry) isFile() bool { return e.Section == nil }
 
+func (e *Entry) previews() bool {
+	return e.Load != nil && viewer.Detect(e.Path, nil).Compares()
+}
+
+func (e *Entry) noted() bool {
+	return e.Note != "" || e.Binary && !e.previews()
+}
+
 func (e *Entry) large() bool {
+	if e.previews() {
+		return false
+	}
 	if e.Size >= LargeDiffBytes {
 		return true
 	}
@@ -116,6 +129,7 @@ type Options struct {
 	Set       string
 	Ctx       context.Context
 	Post      func(func())
+	Host      host.Host
 	Configure func(d *editor.DiffState, path string)
 	Language  func(path, text string) *editor.Language
 	Viewed    Viewed

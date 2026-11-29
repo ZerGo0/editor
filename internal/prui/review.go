@@ -171,7 +171,7 @@ func (p *PRs) loadReviewFile(ctx context.Context, rt *reviewTab, t *diffTab) (st
 		}
 		t.oldSHA = v.baseSHA
 	})
-	if errors.Is(err, ErrBinaryFile) || errors.Is(err, ErrFileTooLarge) {
+	if errors.Is(err, ErrFileTooLarge) {
 		return "", "", multidiff.Note(err.Error())
 	}
 	return v.old, v.new, err
@@ -204,6 +204,7 @@ func (p *PRs) diffOptions(label, set string) multidiff.Options {
 		Set:   set,
 		Ctx:   p.Ctx,
 		Post:  p.Post,
+		Host:  p.Host,
 		Configure: func(st *editor.DiffState, rel string) {
 			p.Host.ConfigureDiff(st, filepath.Join(p.Host.RootDir(), rel))
 		},

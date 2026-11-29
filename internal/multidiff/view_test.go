@@ -1,13 +1,19 @@
 package multidiff
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/host"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -72,11 +78,18 @@ func (r *rig) runPosted() {
 	}
 }
 
+type rigHost struct {
+	host.Host
+	post func(func())
+}
+
+func (h rigHost) Update(fn func()) { h.post(fn) }
+
 func newRig(t testing.TB, entries []Entry) *rig {
 	t.Helper()
 	r := &rig{v: New(), viewed: NewMemory()}
 	r.v.SetEntries(entries)
-	o := Options{Label: "Changes", Set: testSet, Ctx: context.Background(), Post: r.post, Viewed: r.viewed}
+	o := Options{Label: "Changes", Set: testSet, Ctx: context.Background(), Post: r.post, Host: rigHost{post: r.post}, Viewed: r.viewed}
 	r.tt = ui.NewTester(func(c *ui.Context) {
 		r.runPosted()
 		r.v.Render(c, o)
@@ -363,6 +376,52 @@ func TestBinaryFilesStartCollapsed(t *testing.T) {
 	r := newRig(t, entries)
 	if r.v.isOpen(&entries[1]) {
 		t.Error("a binary file starts expanded")
+	}
+}
+
+func pngData(t testing.TB) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+func TestImageFilesShowTheComparison(t *testing.T) {
+	t.Parallel()
+	entries := testEntries(t, 2)
+	data := pngData(t)
+	entries[1].Path, entries[1].Key, entries[1].Binary, entries[1].Patch = "logo.png", "logo.png", true, nil
+	entries[1].Load = func(context.Context, bool) (string, string, error) { return "", data, nil }
+	r := newRig(t, entries)
+	t.Cleanup(r.v.Close)
+	if !r.v.isOpen(&entries[1]) {
+		t.Fatal("an image diff starts collapsed")
+	}
+	r.v.Reveal("logo.png")
+	r.settle()
+	if r.v.files["logo.png"].media == nil {
+		t.Fatal("the image diff has no comparison")
+	}
+	if _, ok := r.tt.Find("File comparison"); !ok || r.tt.HasText(string(viewer.ErrBinary)) {
+		t.Errorf("texts: %q", r.tt.Texts())
+	}
+	if n := r.v.hunkCount(1); n != 0 {
+		t.Errorf("hunks of an image diff = %d", n)
+	}
+}
+
+func TestOtherBinaryFilesShowANote(t *testing.T) {
+	t.Parallel()
+	entries := testEntries(t, 1)
+	entries[0].Patch = nil
+	entries[0].Load = func(context.Context, bool) (string, string, error) { return "", "a\x00b", nil }
+	r := newRig(t, entries)
+	r.settle()
+	f := r.v.files[entries[0].Key]
+	if !errors.As(f.err, new(Note)) || !r.tt.HasText(string(viewer.ErrBinary)) {
+		t.Errorf("err %v, texts %q", f.err, r.tt.Texts())
 	}
 }
 

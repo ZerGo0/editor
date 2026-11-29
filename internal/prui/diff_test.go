@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/multidiff"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -178,10 +179,10 @@ func TestDiffTabBinaryFile(t *testing.T) {
 	hs.be.contents[testHeadKey()] = "a\x00b"
 	_, tab, tt := hs.openDiffTab(t)
 	_ = tab
-	if err := hs.diffError(diffViewID, diffPath); !errors.As(err, new(multidiff.Note)) || err.Error() != ErrBinaryFile.Error() {
+	if err := hs.diffError(diffViewID, diffPath); !errors.As(err, new(multidiff.Note)) || err.Error() != string(viewer.ErrBinary) {
 		t.Fatalf("err %v", err)
 	}
-	ghtest.MustHaveText(t, tt, ErrBinaryFile.Error())
+	ghtest.MustHaveText(t, tt, string(viewer.ErrBinary))
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Retry"); ok {
 		t.Error("retry offered for a binary file")
 	}

@@ -139,19 +139,19 @@ func TestShelfDirIsPerRepo(t *testing.T) {
 	}
 }
 
-func TestDiffTexts(t *testing.T) {
+func TestDiffVersions(t *testing.T) {
 	dir := newTempRepo(t)
 	testutil.WriteFile(t, filepath.Join(dir, "a.txt"), "old\n")
 	commitAll(t, dir, "init")
 	testutil.WriteFile(t, filepath.Join(dir, "a.txt"), "new\n")
 	r := openTemp(t, dir)
 	abs := filepath.Join(dir, "a.txt")
-	o, n, err := loadDiffTexts(context.Background(), r, diffSource{kind: diffHead, path: "a.txt"}, abs, true)
+	o, n, err := loadDiffVersions(context.Background(), r, diffSource{kind: diffHead, path: "a.txt"}, abs, true)
 	if err != nil || o != "old\n" || n != "new\n" {
 		t.Fatalf("texts = %q %q %v", o, n, err)
 	}
 	testutil.WriteFile(t, filepath.Join(dir, "bin"), "a\x00b")
-	if _, _, err := loadDiffTexts(context.Background(), r, diffSource{kind: diffUntracked, path: "bin"}, filepath.Join(dir, "bin"), true); err != errBinary {
-		t.Fatalf("binary err = %v", err)
+	if _, n, err := loadDiffVersions(context.Background(), r, diffSource{kind: diffUntracked, path: "bin"}, filepath.Join(dir, "bin"), true); err != nil || n != "a\x00b" {
+		t.Fatalf("binary = %q %v", n, err)
 	}
 }

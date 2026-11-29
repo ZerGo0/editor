@@ -23,6 +23,9 @@ type navTarget struct {
 
 func (v *View) hunkCount(i int) int {
 	f := v.files[v.entries[i].Key]
+	if f != nil && (f.media != nil || f.err != nil || f.entry.noted()) {
+		return 0
+	}
 	if f == nil || f.state == nil || f.engine == nil || f.entry.Patch == nil && !f.engine.Ready() {
 		return CountUnknown
 	}

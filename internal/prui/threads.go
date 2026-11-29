@@ -26,8 +26,6 @@ const (
 	annotationCollapsed    = 40
 )
 
-var ErrBinaryFile = errors.New("prui: binary file, no text diff to show")
-
 func threadsForPath(threads []github.Thread, path string) []github.Thread {
 	var out []github.Thread
 	for _, t := range threads {
@@ -112,9 +110,6 @@ func (s fileSource) content(ctx context.Context, ref, path string) (string, erro
 			return "", err
 		}
 	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return "", ErrBinaryFile
-	}
 	return string(data), nil
 }
 
@@ -134,8 +129,6 @@ func (s fileSource) working(path string) (string, error) {
 		return "", nil
 	case err != nil:
 		return "", err
-	case bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data):
-		return "", ErrBinaryFile
 	}
 	return string(data), nil
 }

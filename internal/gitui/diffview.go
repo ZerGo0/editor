@@ -16,6 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/plural"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -39,6 +40,7 @@ type diffTab struct {
 	engine  *diffmode.Engine
 	live    bool
 	liveBuf *editor.Buffer
+	media   *viewer.Compare
 	layout  int
 	loading bool
 	err     error
@@ -102,9 +104,7 @@ func (g *Git) diffTabFor(src diffSource) *diffTab {
 	g.tabs[id] = t
 	g.tabOrder = append(g.tabOrder, id)
 	if len(g.tabOrder) > maxKeptTabs {
-		if old := g.tabs[g.tabOrder[0]]; old.engine != nil {
-			old.engine.Close()
-		}
+		g.tabs[g.tabOrder[0]].close()
 		delete(g.tabs, g.tabOrder[0])
 		g.tabOrder = g.tabOrder[1:]
 	}
@@ -132,20 +132,26 @@ func (t *diffTab) load() {
 		if src.kind == diffCommit && src.parent == "" {
 			src.parent = commitParent(g.ctx, r, src.rev)
 		}
-		oldText, newText, err := loadDiffTexts(g.ctx, r, src, abs, live == nil)
+		oldText, newText, err := loadDiffVersions(g.ctx, r, src, abs, live == nil)
 		g.post(func() {
 			if gen != t.gen {
 				return
 			}
 			t.loading, t.err = false, err
 			if err == nil {
-				t.apply(oldText, newText, live)
+				t.err = t.apply(oldText, newText, live)
 			}
 		})
 	})
 }
 
-func (t *diffTab) apply(oldText, newText string, live *editor.Buffer) {
+func (t *diffTab) apply(oldText, newText string, live *editor.Buffer) error {
+	media, err := viewer.OpenCompare(t.g.h, t.src.path, oldText, newText)
+	t.show(media)
+	if err != nil || media != nil {
+		t.dropState()
+		return err
+	}
 	if t.state == nil || t.liveBuf != live {
 		t.dropState()
 		d := &editor.DiffState{Layout: editor.DiffLayout(t.layout), SplitPercent: t.g.layout.DiffSplit}
@@ -157,6 +163,19 @@ func (t *diffTab) apply(oldText, newText string, live *editor.Buffer) {
 		t.state, t.live, t.liveBuf = d, live != nil, live
 	}
 	t.engine.SetSource(diffmode.Source{Old: oldText, New: newText, Live: live, Language: t.g.h.Language(t.abs(), newText)})
+	return nil
+}
+
+func (t *diffTab) show(media *viewer.Compare) {
+	if t.media != nil {
+		t.media.Close()
+	}
+	t.media = media
+}
+
+func (t *diffTab) close() {
+	t.dropState()
+	t.show(nil)
 }
 
 func (t *diffTab) dropState() {
@@ -170,7 +189,7 @@ func (t *diffTab) view(c *ui.Context) {
 	if t.g.unavailable(c) {
 		return
 	}
-	if t.state == nil && !t.loading && t.err == nil {
+	if t.state == nil && t.media == nil && !t.loading && t.err == nil {
 		t.load()
 	}
 	if t.live && t.state != nil && t.g.h.Buffer(t.abs()) != t.liveBuf && !t.loading {
@@ -192,10 +211,12 @@ func (t *diffTab) view(c *ui.Context) {
 
 func (t *diffTab) body(c *ui.Context) {
 	switch {
-	case t.err != nil && (errors.Is(t.err, errBinary) || errors.Is(t.err, errTooLarge)):
+	case t.err != nil && (errors.As(t.err, new(viewer.Notice)) || errors.Is(t.err, errTooLarge)):
 		emptyState(c, "Cannot show the diff", t.err.Error())
 	case t.err != nil:
 		errorState(c, "Cannot load the diff", t.err, t.load)
+	case t.media != nil:
+		t.media.View(c.Key("media")).Grow(1).FillWidth().MinHeight(0)
 	case t.state == nil || !t.engine.Ready():
 		feedback.DiffSkeleton(c, "Loading diff", multidiff.CountUnknown, multidiff.CountUnknown, t.configure)
 	default:

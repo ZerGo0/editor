@@ -1,7 +1,6 @@
 package prui
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -402,8 +401,8 @@ func TestLoadVersionsModes(t *testing.T) {
 		t.Error("path outside the project accepted")
 	}
 	hs.be.contents["headsha:bin"] = "a\x00"
-	if _, err := loadVersions(ctx, src, pr, github.PRFile{Path: "bin", Status: statusAdded}, diffSpec{mode: modePR}, ""); !errors.Is(err, ErrBinaryFile) {
-		t.Errorf("binary: %v", err)
+	if v, err := loadVersions(ctx, src, pr, github.PRFile{Path: "bin", Status: statusAdded}, diffSpec{mode: modePR}, ""); err != nil || v.new != "a\x00" {
+		t.Errorf("binary: %+v %v", v, err)
 	}
 }
 

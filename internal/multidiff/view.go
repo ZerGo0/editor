@@ -156,7 +156,7 @@ func (v *View) isOpen(e *Entry) bool {
 	if open, ok := v.open[e.Key]; ok {
 		return open
 	}
-	if e.Binary {
+	if e.noted() {
 		return false
 	}
 	return !v.viewed(e)

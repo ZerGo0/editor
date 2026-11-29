@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/ZerGo0/editor/internal/viewer"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 )
 
 var (
-	errBinary   = errors.New("This file is binary and has no text diff.")
+	errBinary   = viewer.ErrBinary
 	errTooLarge = fmt.Errorf("This file is larger than %d MB and is not compared.", maxDiffBytes>>20)
 )
 
@@ -78,7 +79,7 @@ func (s diffSource) old() string {
 	return s.path
 }
 
-func loadDiffTexts(ctx context.Context, r repo, s diffSource, abs string, readDisk bool) (string, string, error) {
+func loadDiffVersions(ctx context.Context, r repo, s diffSource, abs string, readDisk bool) (string, string, error) {
 	var oldData, newData []byte
 	var err error
 	show := func(rev, path string) ([]byte, error) {
@@ -124,10 +125,10 @@ func loadDiffTexts(ctx context.Context, r repo, s diffSource, abs string, readDi
 	if err != nil {
 		return "", "", err
 	}
-	if err := checkText(oldData); err != nil {
+	if err := checkSize(oldData); err != nil {
 		return "", "", err
 	}
-	if err := checkText(newData); err != nil {
+	if err := checkSize(newData); err != nil {
 		return "", "", err
 	}
 	return string(oldData), string(newData), nil
@@ -151,9 +152,16 @@ func readFileLimited(abs string) ([]byte, error) {
 	return data, err
 }
 
-func checkText(data []byte) error {
+func checkSize(data []byte) error {
 	if len(data) > maxDiffBytes {
 		return errTooLarge
+	}
+	return nil
+}
+
+func checkText(data []byte) error {
+	if err := checkSize(data); err != nil {
+		return err
 	}
 	if bytes.IndexByte(data[:min(len(data), binaryProbe)], 0) >= 0 {
 		return errBinary

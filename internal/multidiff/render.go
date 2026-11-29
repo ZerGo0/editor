@@ -12,6 +12,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -19,7 +20,6 @@ import (
 const (
 	loadDiffLabel    = "Load Diff"
 	largeNote        = "Large diffs are not rendered by default."
-	binaryNote       = "Binary file not shown."
 	emptyNote        = "This file has no content changes."
 	whitespaceNote   = "Only whitespace changed."
 	loadingLabel     = "Loading diff"
@@ -134,8 +134,8 @@ func (v *View) body(c *ui.Context, e *Entry, o Options) {
 	f.used = v.frame
 	filediff.Body(c, func() {
 		switch {
-		case e.Binary || e.Note != "":
-			v.note(c, firstNonEmpty(e.Note, binaryNote))
+		case e.noted():
+			v.note(c, firstNonEmpty(e.Note, string(viewer.ErrBinary)))
 		case e.large() && !f.forced:
 			feedback.Empty(c, feedback.EmptyOptions{Title: largeNote, Action: loadDiffLabel, OnAction: func() { f.forced = true }})
 		case f.err != nil:
@@ -189,6 +189,10 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 	}
 	if !f.ready {
 		v.request(f, o)
+	}
+	if f.media != nil {
+		f.media.View(c.Key("media:" + e.Key)).FillWidth().Height(token.MediaDiffHeight.Px())
+		return
 	}
 	if f.ready && f.stale {
 		f.engine.SetSource(f.source(o))
@@ -261,7 +265,7 @@ func (v *View) request(f *File, o Options) {
 		live = e.Live()
 	}
 	f.liveBuf = live
-	load, ctx, post := e.Load, o.Ctx, o.Post
+	load, ctx, post, h, path := e.Load, o.Ctx, o.Post, o.Host, e.Path
 	v.Stats.Loads++
 	applog.Go(func() {
 		oldText, newText, err := load(ctx, live != nil)
@@ -269,11 +273,22 @@ func (v *View) request(f *File, o Options) {
 			if gen != f.gen {
 				return
 			}
-			f.loading, f.err = false, err
+			var media *viewer.Compare
 			if err == nil {
-				f.src = &diffmode.Source{Old: oldText, New: newText, Live: live}
-				f.ready = true
+				media, err = viewer.OpenCompare(h, path, oldText, newText)
 			}
+			if notice, ok := errors.AsType[viewer.Notice](err); ok {
+				err = Note(notice)
+			}
+			f.loading, f.err = false, err
+			if err != nil {
+				return
+			}
+			f.show(media)
+			if media == nil {
+				f.src = &diffmode.Source{Old: oldText, New: newText, Live: live}
+			}
+			f.ready = true
 		})
 	})
 }

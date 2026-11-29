@@ -162,6 +162,12 @@ func (g *Git) Close() {
 	for _, s := range g.histories {
 		s.stopTimer()
 	}
+	for _, t := range g.tabs {
+		t.close()
+	}
+	for _, t := range g.patchTabs {
+		t.view.Close()
+	}
 }
 
 func (g *Git) post(fn func()) {

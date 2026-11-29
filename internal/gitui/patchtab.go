@@ -146,6 +146,7 @@ func (t *patchTab) options() multidiff.Options {
 		Set:   t.id,
 		Ctx:   g.ctx,
 		Post:  g.post,
+		Host:  g.h,
 		Configure: func(d *editor.DiffState, rel string) {
 			g.h.ConfigureDiff(d, g.paths.abs(rel))
 			g.diffOpts.apply(d)
@@ -256,7 +257,7 @@ func (t *patchTab) fileEntry(r repo, it patchItem) multidiff.Entry {
 		e.Live = func() *editor.Buffer { return g.h.Buffer(abs) }
 	}
 	e.Load = func(ctx context.Context, live bool) (string, string, error) {
-		oldText, newText, err := loadDiffTexts(ctx, r, src, abs, !live)
+		oldText, newText, err := loadDiffVersions(ctx, r, src, abs, !live)
 		if err != nil {
 			return "", "", noteError(err)
 		}
@@ -272,7 +273,7 @@ func (t *patchTab) fileEntry(r repo, it patchItem) multidiff.Entry {
 }
 
 func noteError(err error) error {
-	if errors.Is(err, errBinary) || errors.Is(err, errTooLarge) {
+	if errors.Is(err, errTooLarge) {
 		return multidiff.Note(err.Error())
 	}
 	return err
