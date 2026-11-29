@@ -27,6 +27,8 @@ const (
 	editLabel          = "Edit Annotation"
 	deleteLabel        = "Delete Annotation"
 	fileCommentLabel   = "File Comment"
+	selectionComment   = "Comment"
+	selectionTooltip   = "Comment on Selection"
 	revealTooltip      = "Show in Diff"
 	submitKeys         = "\u2318\u21a9"
 	cancelKeys         = "Esc"
@@ -127,6 +129,27 @@ func (t *Tab) compose(path string, d *editor.DiffState, r editor.DiffLineRange) 
 	t.inline = draft{open: true, ann: a}
 }
 
+func (t *Tab) composeSelection(path string, d *editor.DiffState, s multidiff.TextSelection) {
+	buf := d.New
+	if s.Side == editor.DiffOld {
+		buf = d.Old
+	}
+	if buf == nil || s.End > buf.Len() {
+		return
+	}
+	first, last := buf.Pos(s.Start), buf.Pos(s.End)
+	end := last.Line
+	if end > first.Line && last.Col == 0 {
+		end--
+	}
+	r := editor.DiffLineRange{Side: s.Side, Start: first.Line, End: end}
+	t.compose(path, d, r)
+	if t.inline.open && t.inline.ann.Path == path {
+		t.inline.ann.Quote = buf.Slice(s.Start, s.End)
+		d.SetSelectedLines(r, true)
+	}
+}
+
 func quote(buf *editor.Buffer, start, end int) string {
 	lines := make([]string, 0, end-start+1)
 	for i := start; i <= end && i < buf.LineCount(); i++ {
@@ -151,6 +174,14 @@ func (t *Tab) decorate(entries []multidiff.Entry) []multidiff.Entry {
 			d.OnLineSelection = func(r editor.DiffLineRange) { t.compose(path, d, r) }
 			d.OnGutterButton = func(r editor.DiffLineRange) { t.compose(path, d, r) }
 			eng.Install(func(c *ui.Context, a editor.DiffAnnotation) { t.row(c, a) })
+		}
+		e.SelectionActions = func(c *ui.Context, d *editor.DiffState, s multidiff.TextSelection) bool {
+			opts := action.ButtonOptions{Icon: icons.Comment, Small: true, Tooltip: selectionTooltip, Disabled: t.done, ID: "comment-selection"}
+			if !action.Button(c, selectionComment, opts).Clicked() {
+				return false
+			}
+			t.composeSelection(path, d, s)
+			return true
 		}
 		e.Annotations = func(d *editor.DiffState) []editor.DiffAnnotation {
 			var base []editor.DiffAnnotation

@@ -92,6 +92,15 @@ func (r *rig) addGlobalComment(text string) {
 	r.until("the global comment", func() bool { return r.tt.HasText(text) && !r.tab.panel.open })
 }
 
+func (r *rig) submitInline(text string) review.Annotation {
+	r.t.Helper()
+	r.tt.Type(text)
+	r.tt.Frame()
+	r.tt.Key(ui.Cmd, ui.KeyEnter)
+	r.until("the inline card", func() bool { return len(r.tab.notes) == 1 && !r.tab.inline.open })
+	return r.tab.notes[0].Annotation
+}
+
 func diffLabel(req review.Request) string { return "Diff of " + documentName(req) }
 
 func planRequest() review.Request {
@@ -112,17 +121,41 @@ func TestInlineComposerAddsALineAnnotation(t *testing.T) {
 	if !r.tt.HasText(commentLabel) || !r.tt.HasText(addSuggestionLabel) {
 		t.Fatalf("composer has no comment field; texts: %v", r.tt.Texts())
 	}
-	r.tt.Type("Name the goal.")
-	r.tt.Frame()
-	r.tt.Key(ui.Cmd, ui.KeyEnter)
-	r.until("the inline card", func() bool { return len(r.tab.notes) == 1 && !r.tab.inline.open })
-	got := r.tab.notes[0].Annotation
+	got := r.submitInline("Name the goal.")
 	want := review.Annotation{Scope: review.ScopeLine, Path: planFileName, Side: review.SideNew, Start: 1, End: 1, Text: "Name the goal.", Quote: "# Plan"}
 	if got != want {
 		t.Fatalf("annotation = %+v, want %+v", got, want)
 	}
 	if !r.tt.HasText("L1") || !r.tt.HasText(sendLabel) {
 		t.Fatalf("no card or Send Feedback; texts: %v", r.tt.Texts())
+	}
+}
+
+func TestSelectedTextGetsACommentButton(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, planRequest())
+	text, ok := r.tt.Access(newTextLabel)
+	if !ok {
+		t.Fatalf("no diff text; texts: %v", r.tt.Texts())
+	}
+	d := r.tab.states[planFileName]
+	lineY := func(line int) float32 { return text.Bounds.Y + float32(d.LineTop(editor.DiffNew, line)) + gutterInset }
+	end := text.Bounds.X + text.Bounds.W - gutterInset
+	r.tt.Press(end, lineY(3))
+	r.tt.Frame()
+	r.tt.Move(end, lineY(2))
+	r.tt.Frame()
+	r.tt.Release(end, lineY(2))
+	r.until("the selection bar", func() bool { _, ok := r.tt.AccessByRole(ui.RoleButton, selectionComment); return ok })
+	r.click(selectionComment)
+	r.until("the composer", func() bool { return r.tab.inline.open })
+	got := r.submitInline("Merge these steps.")
+	want := review.Annotation{Scope: review.ScopeLine, Path: planFileName, Side: review.SideNew, Start: 3, End: 4, Text: "Merge these steps.", Quote: "\nStep two."}
+	if got != want {
+		t.Fatalf("annotation = %+v, want %+v", got, want)
+	}
+	if _, ok := r.tt.AccessByRole(ui.RoleButton, selectionComment); ok {
+		t.Fatal("the selection bar stays after the comment")
 	}
 }
 

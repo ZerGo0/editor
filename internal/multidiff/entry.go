@@ -19,26 +19,27 @@ const (
 )
 
 type Entry struct {
-	Key         string
-	Title       string
-	Path        string
-	OldPath     string
-	Status      token.GitStatus
-	Adds        int
-	Dels        int
-	Size        int64
-	Fingerprint string
-	Binary      bool
-	Whole       bool
-	Note        string
-	Patch       *editor.FilePatch
-	Live        func() *editor.Buffer
-	Load        func(ctx context.Context, live bool) (oldText, newText string, err error)
-	Setup       func(d *editor.DiffState, e *diffmode.Engine)
-	Frame       func(d *editor.DiffState, e *diffmode.Engine)
-	Annotations func(d *editor.DiffState) []editor.DiffAnnotation
-	Actions     func(c *ui.Context)
-	Section     func(c *ui.Context)
+	Key              string
+	Title            string
+	Path             string
+	OldPath          string
+	Status           token.GitStatus
+	Adds             int
+	Dels             int
+	Size             int64
+	Fingerprint      string
+	Binary           bool
+	Whole            bool
+	Note             string
+	Patch            *editor.FilePatch
+	Live             func() *editor.Buffer
+	Load             func(ctx context.Context, live bool) (oldText, newText string, err error)
+	Setup            func(d *editor.DiffState, e *diffmode.Engine)
+	Frame            func(d *editor.DiffState, e *diffmode.Engine)
+	Annotations      func(d *editor.DiffState) []editor.DiffAnnotation
+	SelectionActions func(c *ui.Context, d *editor.DiffState, s TextSelection) bool
+	Actions          func(c *ui.Context)
+	Section          func(c *ui.Context)
 }
 
 type Note string

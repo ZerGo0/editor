@@ -226,6 +226,7 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 	if h := el.Bounds().H; h > 0 {
 		f.height = h
 	}
+	v.selectionBar(c, e, f, d, el)
 	if el.FocusWithin() {
 		v.focus.caret = e.Key
 	}

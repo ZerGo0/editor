@@ -22,6 +22,7 @@ type File struct {
 	mode    git.WhitespaceMode
 	used    uint64
 	height  float32
+	sel     selectionTrack
 	forced  bool
 	stale   bool
 }
