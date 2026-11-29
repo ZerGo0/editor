@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -214,7 +215,7 @@ func (w *Workspace) commandItems() (recent, other []palette.Item) {
 }
 
 func (w *Workspace) OpenSearch(tab finder.Tab) {
-	w.openSearch(tab, "")
+	w.openSearch(tab, w.selectedLine())
 }
 
 func (w *Workspace) openSearch(tab finder.Tab, seed string) {
@@ -245,7 +246,7 @@ func (w *Workspace) ShowSearch() {
 }
 
 func (w *Workspace) QuickOpen() {
-	w.openSearch(finder.TabFiles, "")
+	w.OpenSearch(finder.TabFiles)
 }
 
 func (w *Workspace) FindInFiles() {
@@ -315,6 +316,17 @@ func (w *Workspace) searchSeed() string {
 		return s
 	}
 	return wordAt(t.Editor.Buffer.Line(t.Editor.CursorPos().Line), t.Editor.CursorPos().Col)
+}
+
+func (w *Workspace) selectedLine() string {
+	t := w.active.ActiveTab()
+	if t == nil || t.Editor == nil {
+		return ""
+	}
+	if s := t.Editor.SelectedText(); !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	return ""
 }
 
 func wordAt(line string, col int) string {

@@ -95,6 +95,30 @@ func TestSearchEntryPointsOpenTheirTabs(t *testing.T) {
 	}
 }
 
+func TestSearchTabsStartWithTheSelectedLine(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFiles(t, root, map[string]string{"a.go": "package alpha\nfunc beta() {}\n"})
+	w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
+	tab, _ := openTab(t, w, filepath.Join(root, "a.go"))
+	d := w.search.dialog
+	for _, tc := range []struct {
+		name       string
+		start, end int
+		want       string
+	}{
+		{"one line", 8, 13, "alpha"},
+		{"several lines", 8, 20, "alpha"},
+	} {
+		tab.Editor.Select(tc.start, tc.end)
+		for _, open := range []finder.Tab{finder.TabFiles, finder.TabAll, finder.TabActions} {
+			w.OpenSearch(open)
+			if d.Query() != tc.want {
+				t.Errorf("%s: tab %v starts with %q, want %q", tc.name, open, d.Query(), tc.want)
+			}
+		}
+	}
+}
+
 func TestDoubleShiftOpensSearchEverywhere(t *testing.T) {
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
 	shift := ui.InputEvent{Kind: ui.InputKeyDown, Code: ui.CodeShiftLeft, Mods: ui.Shift}
