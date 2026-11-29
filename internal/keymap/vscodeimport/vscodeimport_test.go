@@ -194,6 +194,35 @@ func mustRead(t *testing.T, path string) []keymap.Entry {
 	return entries
 }
 
+func TestImportKeepsTheOrderOfBindingsForOneKey(t *testing.T) {
+	t.Parallel()
+	theirs := []keymap.Entry{
+		{Key: "f8", Command: "workbench.action.gotoLine", When: "editorFocus"},
+		{Key: "f8", Command: "-workbench.action.gotoLine", When: "editorFocus"},
+		{Key: "f8", Command: "workbench.action.quickOpen"},
+		{Key: "cmd+1", Command: "workbench.action.showCommands"},
+	}
+	ours := []keymap.Entry{
+		{Key: "f8", Command: "workbench.action.quickOpen"},
+		{Key: "cmd+1", Command: "workbench.action.showCommands"},
+	}
+	p := Convert(theirs, ours, knownCommands)
+	if len(p.Add) != 3 || p.Add[2].Command != "workbench.action.quickOpen" || p.Duplicates != 1 {
+		t.Fatalf("added %v, duplicates %d", p.Add, p.Duplicates)
+	}
+	k := keymap.New(nil, append(ours, p.Add...))
+	chord, err := keymap.ParseChord("f8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, ok := k.Resolve(chord, keymap.DefaultContext()); !ok || b.Command != "workbench.action.quickOpen" {
+		t.Errorf("f8 in the editor runs %q", b.Command)
+	}
+	if again := Convert(theirs, append(ours, p.Add...), knownCommands); len(again.Add) != 0 {
+		t.Errorf("second import added %v", again.Add)
+	}
+}
+
 func TestImportErrors(t *testing.T) {
 	home := t.TempDir()
 	dst := filepath.Join(t.TempDir(), "keybindings.json")

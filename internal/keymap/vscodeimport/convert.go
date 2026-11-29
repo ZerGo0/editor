@@ -55,6 +55,7 @@ func Convert(entries, ours []keymap.Entry, known func(id string) bool) Plan {
 		}
 	}
 	ctx := keymap.DefaultContext()
+	last := map[string]entryKey{}
 	for _, e := range entries {
 		clause, skip := check(e, known)
 		if skip != nil {
@@ -66,11 +67,15 @@ func Convert(entries, ours []keymap.Entry, known func(id string) bool) Plan {
 			p.Skipped = append(p.Skipped, Skipped{Entry: e, Kind: SkipArguments, Reason: err.Error()})
 			continue
 		}
-		if seen[k] {
+		removal := strings.HasPrefix(e.Command, keymap.RemovePrefix)
+		if prev, ok := last[k.key]; seen[k] && (removal || !ok || prev == k) {
 			p.Duplicates++
 			continue
 		}
 		seen[k] = true
+		if !removal {
+			last[k.key] = k
+		}
 		p.Add = append(p.Add, e)
 		if len(clause.Unknown(ctx)) > 0 {
 			p.Inactive = append(p.Inactive, e)
