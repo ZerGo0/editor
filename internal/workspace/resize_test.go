@@ -89,3 +89,29 @@ func TestDraggingThePanelBelowHalfItsMinimumClosesIt(t *testing.T) {
 		t.Fatal("the panel stayed open after a drag to the bottom edge")
 	}
 }
+
+func TestClosePanelButtonClosesIt(t *testing.T) {
+	t.Parallel()
+	for _, right := range []bool{false, true} {
+		w, tt := resizeBed(t)
+		w.tools.panelRight = right
+		w.ShowPanel(ProblemsPanel)
+		tt.Frame()
+		tt.Frame()
+		var button ui.Rect
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && a.Name == closePanelLabel {
+				button = a.Bounds
+			}
+		}
+		if button.W == 0 {
+			t.Fatalf("right %v: no %q button", right, closePanelLabel)
+		}
+		tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+		tt.Frame()
+		tt.Frame()
+		if w.tools.panelOpen {
+			t.Fatalf("right %v: the panel stayed open after a click on %q", right, closePanelLabel)
+		}
+	}
+}

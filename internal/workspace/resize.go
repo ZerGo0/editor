@@ -30,7 +30,8 @@ func (w *Workspace) sidebarSplit(c *ui.Context) ui.Element {
 }
 
 func (w *Workspace) panelSplit(c *ui.Context, editors func()) ui.Element {
-	hidden := !w.tools.panelOpen
+	open := w.tools.panelOpen
+	hidden := !open
 	o := pane.SplitOptions{Label: resizePanelLabel, Percent: true, Snap: pane.SnapSecond, Hidden: &hidden}
 	state, size := &w.sashes.panelBottom, &w.tools.panelPercent
 	if w.tools.panelRight {
@@ -40,7 +41,7 @@ func (w *Workspace) panelSplit(c *ui.Context, editors func()) ui.Element {
 		o.Vertical, o.FirstMin, o.SecondMin, o.Reset = true, token.EditorMinHeight, token.PanelMinHeight, defaultPanelPercent
 	}
 	split := pane.Split(c, state, size, o, editors, func() { w.panelView(c) })
-	if hidden == w.tools.panelOpen {
+	if hidden == open {
 		w.setPanelOpen(!hidden)
 	}
 	return split
