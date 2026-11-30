@@ -15,6 +15,10 @@ func MutedText(c *ui.Context, text string) ui.Element {
 	return design.Text(c, text, token.TextCaption)
 }
 
+func MetaText(c *ui.Context, text string) ui.Element {
+	return token.TextCaption.WholeText(c, text).TextColor(token.Of(c).Text.Secondary).SingleLine()
+}
+
 func ErrorNotice(c *ui.Context, err error, retry func()) {
 	feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneError, Text: ErrorText(err), Action: RetryLabel, OnAction: retry})
 }

@@ -104,12 +104,12 @@ func (p *PRs) detailHeader(c *ui.Context, d *prData) {
 			author = "unknown"
 		}
 		badge.Avatar(c, author, token.AvatarSize)
-		ghshared.MutedText(c, author+" wants to merge").Shrink(0)
+		ghshared.MetaText(c, author+" wants to merge")
 		branchChip(c, pr.HeadRef)
-		ghshared.MutedText(c, "into").Shrink(0)
+		ghshared.MetaText(c, "into")
 		branchChip(c, pr.BaseRef)
 		if when := ghshared.RelativeTime(p.env.Now(), pr.Updated); when != "" {
-			ghshared.MutedText(c, "Updated "+when)
+			ghshared.MetaText(c, "Updated "+when)
 		}
 		if summary := mergeSummary(d); summary != "" && summary != prStateMerged && summary != prStateClosed {
 			badge.Tag(c, summary, badge.TagOptions{Tone: mergeSummaryTone(d)})

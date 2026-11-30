@@ -291,9 +291,9 @@ func (p *PRs) createView(c *ui.Context) {
 func (p *PRs) createFields(c *ui.Context, f *createForm) {
 	head := f.branch.Name
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapControl.Px()).Children(func() {
-		ghshared.MutedText(c, "Compare").Shrink(0)
+		ghshared.MetaText(c, "Compare")
 		branchChip(c, head)
-		ghshared.MutedText(c, "into").Shrink(0)
+		ghshared.MetaText(c, "into")
 		if f.loading {
 			feedback.Spinner(c, "Loading branches")
 		} else if len(f.bases) > 0 {
