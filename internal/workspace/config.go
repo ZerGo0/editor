@@ -44,7 +44,6 @@ func (w *Workspace) configure(st *editor.State, path string) {
 		st.OnDefinition = func(int) { w.goToDefinition(st) }
 	}
 	st.ContextMenu = w.editorMenu
-	st.RenderFindBar = findwidget.ForEditor(st, w.search.widget)
 }
 
 func (w *Workspace) ConfigureEditor(st *editor.State, path string) {
@@ -75,6 +74,7 @@ func (w *Workspace) ConfigureEditor(st *editor.State, path string) {
 	}
 	w.applyEditorConfig(st, path)
 	w.applyOverrides(st, path)
+	st.RenderFindBar = findwidget.ForEditor(st, w.search.widget)
 }
 
 // TECHDEBT: MyGo 0.10.0 DiffState has no bracket color, guide, hover delay or wrap column option; add them here when it does.
@@ -86,6 +86,7 @@ func (w *Workspace) ConfigureDiff(d *editor.DiffState, path string) {
 	w.trackDiff(path)
 	d.ScrollPastEnd = !st.NoScrollPastEnd
 	d.Bindings = withoutHostCommands
+	d.RenderFindBar = findwidget.ForEditor(nil, w.search.widget)
 	if st.Theme != nil {
 		d.Theme = st.Theme
 	}

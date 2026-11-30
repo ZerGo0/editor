@@ -54,6 +54,20 @@ func (s *State) openFind() {
 	s.find.focusInput = true
 }
 
+func (s *State) matchCase() *bool {
+	if s.Find == nil {
+		return &s.find.matchCase
+	}
+	return &s.Find.MatchCase
+}
+
+func (s *State) history() *findwidget.History {
+	if s.Find == nil {
+		return nil
+	}
+	return &s.Find.History
+}
+
 func (s *State) closeFind() {
 	s.stopSearch()
 	s.find.open = false
@@ -78,10 +92,11 @@ func (s *State) findBar(c *ui.Context) {
 	}
 	ui.Row(c).Gap(token.GapControl.Px()).Padding(token.GapInline.Px(), token.PadRow.Px()).AlignItems(ui.Start).Shrink(0).FillWidth().
 		Background(p.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).Role(ui.RoleSearch).Label(findLabel).Children(func() {
-		matchCase := s.find.matchCase
+		on := s.matchCase()
+		matchCase := *on
 		in, submit := findwidget.Field(c, findLabel, &s.find.query, findwidget.FieldOptions{Toggles: []field.Toggle{
-			{Icon: icons.CaseSensitive, Label: "Match Case", Keys: "⌥⌘C", On: &s.find.matchCase},
-		}})
+			{Icon: icons.CaseSensitive, Label: "Match Case", Keys: "⌥⌘C", On: on},
+		}, History: s.history()})
 		if s.find.focusInput {
 			s.find.focusInput = false
 			in.Focus()
@@ -93,7 +108,7 @@ func (s *State) findBar(c *ui.Context) {
 			s.search(true)
 		case in.Shortcut(0, ui.KeyEscape):
 			s.closeFind()
-		case matchCase != s.find.matchCase && s.find.query != "":
+		case matchCase != *on && s.find.query != "":
 			s.search(false)
 		}
 		ui.Row(c).Height(token.ControlHeight.Px()).AlignItems(ui.Center).Gap(token.GapTight.Px()).Shrink(0).Children(func() {
@@ -116,6 +131,9 @@ func (s *State) search(backward bool) {
 		s.openFind()
 		return
 	}
+	if h := s.history(); h != nil {
+		h.Add(query)
+	}
 	// TECHDEBT: A newline in the query matches the caret line's ending only; accept both endings in the matcher if files mix them.
 	if ending := s.lineEnding(); ending != "\n" {
 		query = strings.ReplaceAll(query, "\n", ending)
@@ -131,7 +149,7 @@ func (s *State) search(backward bool) {
 		from = a
 	}
 	req := findResult{seq: s.find.seq, version: s.Doc.Version()}
-	doc, services, matchCase := s.Doc, s.services, s.find.matchCase
+	doc, services, matchCase := s.Doc, s.services, *s.matchCase()
 	applog.Go(func() {
 		r := req
 		r.start, r.end, r.found, r.err = doc.Find(ctx, from, query, matchCase, backward)

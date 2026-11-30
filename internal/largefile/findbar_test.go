@@ -1,9 +1,11 @@
 package largefile
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ZerGo0/editor/internal/findwidget"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,6 +41,25 @@ func TestFindBarSearchesAndCloses(t *testing.T) {
 	}
 	if s.find.open {
 		t.Fatal("Close left the find bar open")
+	}
+}
+
+func TestFindBarUsesTheSharedOptionsAndHistory(t *testing.T) {
+	d := openTemp(t, []byte("Beta\nbeta\n"))
+	waitIndexed(t, d)
+	sh := &findwidget.Shared{MatchCase: true}
+	s := &State{Doc: d, Find: sh}
+	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	s.openFind()
+	tt.Frame()
+	tt.Type("beta")
+	tt.Key(0, ui.KeyEnter)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != 5 || b != 9 {
+		t.Fatalf("selection %d..%d, want 5..9: the shared Match Case is off", a, b)
+	}
+	if got := sh.History.Entries(); !slices.Equal(got, []string{"beta"}) {
+		t.Fatalf("shared history %q, want the query", got)
 	}
 }
 

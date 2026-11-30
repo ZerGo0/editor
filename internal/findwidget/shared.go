@@ -14,6 +14,7 @@ type Shared struct {
 	Regex     bool    `json:"regex,omitempty"`
 	Width     int     `json:"width,omitempty"`
 	History   History `json:"history,omitzero"`
+	Replaced  History `json:"replaceHistory,omitzero"`
 }
 
 func options(f *editor.FindBar, sh *Shared) (caseOn, wordOn, regexOn *bool) {
@@ -40,6 +41,19 @@ func (sh *Shared) history() *History {
 		return nil
 	}
 	return &sh.History
+}
+
+func (sh *Shared) rememberReplacement(text string) {
+	if sh != nil {
+		sh.Replaced.Add(text)
+	}
+}
+
+func (sh *Shared) replaceHistory() *History {
+	if sh == nil {
+		return nil
+	}
+	return &sh.Replaced
 }
 
 func (sh *Shared) inputWidth() float32 {

@@ -141,19 +141,23 @@ func findRow(c *ui.Context, p *token.Palette, f *editor.FindBar, st *editor.Stat
 func replaceRow(c *ui.Context, f *editor.FindBar, sh *Shared) {
 	count, _ := f.Matches()
 	fieldRow(c, sh, func() {
-		in, submit := Field(c, replaceLabel, f.Replacement(), FieldOptions{})
+		in, submit := Field(c, replaceLabel, f.Replacement(), FieldOptions{History: sh.replaceHistory()})
 		f.ReplacementInput(in)
 		switch submit {
 		case Enter:
+			sh.rememberReplacement(*f.Replacement())
 			f.Replace()
 		case CmdEnter:
+			sh.rememberReplacement(*f.Replacement())
 			f.ReplaceAll()
 		}
 	}, func() {
 		if ReplaceOne.Clicked(c, count == 0) {
+			sh.rememberReplacement(*f.Replacement())
 			f.Replace()
 		}
 		if ReplaceAll.Clicked(c, count == 0) {
+			sh.rememberReplacement(*f.Replacement())
 			f.ReplaceAll()
 		}
 	})

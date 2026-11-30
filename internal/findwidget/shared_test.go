@@ -90,6 +90,32 @@ func TestQueryHistoryBrowsesWithUpAndDown(t *testing.T) {
 	}
 }
 
+func TestReplaceHistoryIsSharedAndBrowsesWithUpAndDown(t *testing.T) {
+	sh := &Shared{}
+	h := sharedHarness(t, sh)
+	h.open(editor.FindReplace)
+	h.tt.Type("cat")
+	h.tt.Frame()
+	h.focusReplace()
+	for _, r := range []string{"dog", "cow"} {
+		h.replaceQuery(r)
+		h.key(0, ui.KeyEnter)
+	}
+	if got := sh.Replaced.Entries(); !slices.Equal(got, []string{"dog", "cow"}) {
+		t.Fatalf("replace history %q, want the replacements used", got)
+	}
+	h.replaceQuery("")
+	for i, want := range []string{"cow", "dog"} {
+		h.key(0, ui.KeyUp)
+		if got := h.field(replaceLabel).Value; got != want {
+			t.Fatalf("step %d: replacement %q, want %q", i, got, want)
+		}
+	}
+	if got := sh.History.Entries(); slices.Contains(got, "dog") {
+		t.Fatalf("query history %q holds a replacement", got)
+	}
+}
+
 func TestEscapeRemembersTheQuery(t *testing.T) {
 	sh := &Shared{}
 	h := sharedHarness(t, sh)

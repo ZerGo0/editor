@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/findwidget"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,6 +58,7 @@ type State struct {
 	shapes   map[string]*shaped
 	frame    frame
 	find     finder
+	Find     *findwidget.Shared
 }
 
 type shaped struct {

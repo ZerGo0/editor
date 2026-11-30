@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/command"
@@ -12,6 +13,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+)
+
+const (
+	findTestW         = 900
+	findTestH         = 600
+	sharedMatchStatus = "1 of 2"
 )
 
 func TestFindKeysStepMatchesWhileTheFindInputHasFocus(t *testing.T) {
@@ -76,5 +83,28 @@ func TestFindOptionsAreSharedAcrossEditorsAndSavedPerProject(t *testing.T) {
 	again := newTestWorkspace(t, w.Root, newTestEnv(t), session.Project{Views: w.views.Snapshot()})
 	if sh := again.search.widget; !sh.MatchCase || len(sh.History.Entries()) == 0 {
 		t.Fatalf("restored find state %+v, want Match Case on and the query history", sh)
+	}
+}
+
+func TestDiffsAndConfiguredEditorsUseTheSharedFindWidget(t *testing.T) {
+	t.Parallel()
+	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
+	w.search.widget.MatchCase = true
+	d := &editor.DiffState{Old: editor.NewBuffer("Cat cat\n"), New: editor.NewBuffer("Cat cat cat\n")}
+	w.ConfigureDiff(d, "")
+	var st editor.State
+	w.ConfigureEditor(&st, "")
+	if st.RenderFindBar == nil {
+		t.Fatal("ConfigureEditor left the default find bar")
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { editor.DiffView(c, d).Grow(1) })
+	}, findTestW, findTestH)
+	tt.Frame()
+	d.Find("cat")
+	tt.Frame()
+	tt.Frame()
+	if !slices.Contains(tt.Texts(), sharedMatchStatus) {
+		t.Fatalf("diff find bar shows %q, want %q: Match Case is not shared", tt.Texts(), sharedMatchStatus)
 	}
 }

@@ -70,7 +70,7 @@ func (w *Workspace) content(c *ui.Context, g *layout.Group, tab *layout.Tab) {
 		w.viewerContent(c, g, tab, e)
 	case e.doc.Large != nil:
 		if e.large == nil {
-			e.large = &largefile.State{Doc: e.doc.Large}
+			e.large = &largefile.State{Doc: e.doc.Large, Find: w.search.widget}
 		}
 		largefile.View(c.Key(tab.ID), e.large).Grow(1).FillWidth()
 		tab.Preview = tab.Preview && !e.doc.Modified()
