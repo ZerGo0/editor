@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/host"
@@ -25,6 +26,7 @@ const (
 	testSet        = "set"
 	treeScrollDown = 2000
 	testFileName   = "file.txt"
+	loadWait       = 5 * time.Second
 )
 
 func patchFor(t testing.TB, path string, changed int) *editor.FilePatch {
@@ -108,6 +110,16 @@ func (r *rig) settle() {
 	}
 }
 
+func (r *rig) until(done func() bool) bool {
+	for deadline := time.Now().Add(loadWait); time.Now().Before(deadline); {
+		r.tt.Frame()
+		if done() {
+			return true
+		}
+	}
+	return false
+}
+
 func TestRevealScrollsToTheFileHeader(t *testing.T) {
 	t.Parallel()
 	entries := testEntries(t, 30)
@@ -153,6 +165,93 @@ func TestHeaderSticksWhileTheDiffScrolls(t *testing.T) {
 	if first != entries[0].Key {
 		t.Errorf("scrolled 300 DIPs and the top file is %s", first)
 	}
+}
+
+func TestFindBarStaysBelowTheStickyHeader(t *testing.T) {
+	t.Parallel()
+	entries := longEntries(t, 2)
+	r := newRig(t, entries)
+	r.v.files[entries[0].Key].state.Find("new")
+	r.settle()
+	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
+	r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, 300)
+	r.settle()
+	header, ok := r.tt.AccessByRole(ui.RoleGroup, entries[0].Path)
+	if !ok {
+		t.Fatalf("header of %s scrolled away: %v", entries[0].Path, r.tt.Texts())
+	}
+	bar, ok := r.tt.AccessByRole(ui.RoleToolbar, "Find")
+	if !ok {
+		t.Fatalf("no find bar: %v", r.tt.Texts())
+	}
+	if bottom := header.Bounds.Y + header.Bounds.H; bar.Bounds.Y < bottom || bar.Bounds.Y > bottom+token.HeaderHeight.Px() {
+		t.Errorf("find bar at y %.1f, sticky header bottom %.1f", bar.Bounds.Y, bottom)
+	}
+}
+
+func TestFindRevealsAMatchOutOfView(t *testing.T) {
+	t.Parallel()
+	entries := longEntries(t, 2)
+	r := newRig(t, entries)
+	d := r.v.files[entries[0].Key].state
+	d.Find("new 79")
+	r.settle()
+	if r.v.stack.y <= 0 {
+		t.Fatalf("the list did not scroll to the match: y %.1f", r.v.stack.y)
+	}
+	diff, _ := r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
+	bar, ok := r.tt.AccessByRole(ui.RoleToolbar, "Find")
+	if !ok {
+		t.Fatalf("no find bar: %v", r.tt.Texts())
+	}
+	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
+	line := diff.Bounds.Y + float32(d.LineTop(d.ActiveSide(), d.CursorPos().Line))
+	if line < bar.Bounds.Y+bar.Bounds.H || line > list.Bounds.Y+list.Bounds.H {
+		t.Errorf("match at y %.1f, find bar bottom %.1f, list bottom %.1f", line, bar.Bounds.Y+bar.Bounds.H, list.Bounds.Y+list.Bounds.H)
+	}
+}
+
+func TestFindKeepsTheViewForAMatchInView(t *testing.T) {
+	t.Parallel()
+	entries := longEntries(t, 2)
+	r := newRig(t, entries)
+	d := r.v.files[entries[0].Key].state
+	d.Find("new 2")
+	r.settle()
+	d.Run(editor.FindNext)
+	r.settle()
+	if r.v.stack.y != 0 {
+		t.Errorf("a step to a match in view scrolled the list to y %.1f", r.v.stack.y)
+	}
+}
+
+func TestFindBarStaysInsideItsFile(t *testing.T) {
+	t.Parallel()
+	entries := longEntries(t, 2)
+	r := newRig(t, entries)
+	r.v.files[entries[0].Key].state.Find("new")
+	r.settle()
+	diff, _ := r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
+	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
+	r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, diff.Bounds.H-token.HeaderHeight.Px())
+	r.settle()
+	diff, _ = r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
+	bar, ok := r.tt.AccessByRole(ui.RoleToolbar, "Find")
+	if !ok {
+		t.Fatalf("no find bar: %v", r.tt.Texts())
+	}
+	if bar.Bounds.Y < diff.Bounds.Y || bar.Bounds.Y+bar.Bounds.H > diff.Bounds.Y+diff.Bounds.H {
+		t.Errorf("find bar from y %.1f to %.1f, diff from %.1f to %.1f", bar.Bounds.Y, bar.Bounds.Y+bar.Bounds.H, diff.Bounds.Y, diff.Bounds.Y+diff.Bounds.H)
+	}
+}
+
+func longEntries(t testing.TB, n int) []Entry {
+	entries := testEntries(t, n)
+	for i := range entries {
+		entries[i].Patch = patchFor(t, entries[i].Path, 80)
+		entries[i].Adds, entries[i].Dels = 80, 80
+	}
+	return entries
 }
 
 func TestScrollBarOnlyMovesForwardWhileScrollingDown(t *testing.T) {
@@ -635,8 +734,7 @@ func TestChangedFileKeepsItsDiffWhileItReloads(t *testing.T) {
 		d := r.v.File(testFileName).State()
 		return d != nil && d.New != nil && d.New.String() == text
 	}
-	settled()
-	if !shows("first\n") {
+	if !r.until(func() bool { return shows("first\n") }) {
 		t.Fatal("the first diff did not show")
 	}
 	entry.Fingerprint, entry.Load = "v2", load("second\n", gate)
@@ -649,13 +747,9 @@ func TestChangedFileKeepsItsDiffWhileItReloads(t *testing.T) {
 		t.Error("the old diff is gone while the new one loads")
 	}
 	close(gate)
-	for range 200 {
-		r.tt.Frame()
-		if shows("second\n") {
-			return
-		}
+	if !r.until(func() bool { return shows("second\n") }) {
+		t.Error("the new diff did not show")
 	}
-	t.Error("the new diff did not show")
 }
 
 func TestReloadingFileThatIsDroppedLoadsAgain(t *testing.T) {
@@ -666,8 +760,7 @@ func TestReloadingFileThatIsDroppedLoadsAgain(t *testing.T) {
 		return "old\n", "first\n", nil
 	}}
 	r := newRig(t, []Entry{entry})
-	r.settle()
-	if r.v.File(testFileName).State() == nil {
+	if !r.until(func() bool { return r.v.File(testFileName).State() != nil }) {
 		t.Fatal("the first diff did not show")
 	}
 	entry.Fingerprint, entry.Load = "v2", func(context.Context, bool) (string, string, error) {

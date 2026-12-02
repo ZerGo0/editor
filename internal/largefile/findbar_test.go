@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/findwidget"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,6 +61,24 @@ func TestFindBarUsesTheSharedOptionsAndHistory(t *testing.T) {
 	}
 	if got := sh.History.Entries(); !slices.Equal(got, []string{"beta"}) {
 		t.Fatalf("shared history %q, want the query", got)
+	}
+}
+
+func TestFindBarStepsWithTheSharedKeys(t *testing.T) {
+	d := openTemp(t, []byte("beta\nbeta\n"))
+	waitIndexed(t, d)
+	sh := &findwidget.Shared{Steps: testutil.F3FindSteps}
+	s := &State{Doc: d, Find: sh}
+	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	s.openFind()
+	tt.Frame()
+	tt.Type("beta")
+	tt.Key(0, ui.KeyEnter)
+	waitFound(t, tt, s)
+	tt.Key(0, ui.KeyF3)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != 5 || b != 9 {
+		t.Fatalf("selection %d..%d after F3, want the next match 5..9", a, b)
 	}
 }
 

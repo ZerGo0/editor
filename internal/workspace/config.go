@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ZerGo0/editor/internal/design/token"
@@ -85,7 +86,7 @@ func (w *Workspace) ConfigureDiff(d *editor.DiffState, path string) {
 	d.Wrap, _ = w.wrapping(true, path)
 	w.trackDiff(path)
 	d.ScrollPastEnd = !st.NoScrollPastEnd
-	d.Bindings = withoutHostCommands
+	d.Bindings = slices.Concat(withoutHostCommands, w.env.Keys.Current.EditorBindings())
 	d.RenderFindBar = findwidget.ForEditor(nil, w.search.widget)
 	if st.Theme != nil {
 		d.Theme = st.Theme

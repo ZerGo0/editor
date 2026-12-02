@@ -9,12 +9,13 @@ import (
 )
 
 type Shared struct {
-	MatchCase bool    `json:"matchCase,omitempty"`
-	WholeWord bool    `json:"wholeWord,omitempty"`
-	Regex     bool    `json:"regex,omitempty"`
-	Width     int     `json:"width,omitempty"`
-	History   History `json:"history,omitzero"`
-	Replaced  History `json:"replaceHistory,omitzero"`
+	MatchCase bool                    `json:"matchCase,omitempty"`
+	WholeWord bool                    `json:"wholeWord,omitempty"`
+	Regex     bool                    `json:"regex,omitempty"`
+	Width     int                     `json:"width,omitempty"`
+	History   History                 `json:"history,omitzero"`
+	Replaced  History                 `json:"replaceHistory,omitzero"`
+	Steps     func() []editor.Binding `json:"-"`
 }
 
 func options(f *editor.FindBar, sh *Shared) (caseOn, wordOn, regexOn *bool) {

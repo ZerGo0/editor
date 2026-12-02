@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/filediff"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/findwidget"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
@@ -157,6 +158,7 @@ func (v *View) placeholder(c *ui.Context, e *Entry, o Options) {
 func (v *View) configure(d *editor.DiffState, e *Entry, o Options) {
 	d.Layout = editor.DiffLayout(v.layout)
 	d.FitContent = true
+	d.RenderFindBar = findwidget.Render
 	if o.Configure != nil {
 		o.Configure(d, e.Path)
 	}
@@ -212,6 +214,7 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 		return
 	}
 	v.configure(d, e, o)
+	v.pinFindBar(d, e, f)
 	if e.Frame != nil {
 		e.Frame(d, eng)
 	}
@@ -226,6 +229,7 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 	if h := el.Bounds().H; h > 0 {
 		f.height = h
 	}
+	v.revealMatch(c, e, f, d)
 	v.selectionBar(c, e, f, d, el)
 	if el.FocusWithin() {
 		v.focus.caret = e.Key

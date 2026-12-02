@@ -55,6 +55,45 @@ func TestFindKeysStepMatchesWhileTheFindInputHasFocus(t *testing.T) {
 	}
 }
 
+func TestFindKeysStepMatchesInADiff(t *testing.T) {
+	t.Parallel()
+	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
+	d := &editor.DiffState{Old: editor.NewBuffer("cat\n"), New: editor.NewBuffer("cat\ncat\ncat\ncat\n")}
+	w.ConfigureDiff(d, "")
+	tt := diffTester(d)
+	d.Run(editor.Find)
+	tt.Frame()
+	tt.Type("cat")
+	tt.Frame()
+	press := func(mods ui.Modifiers) int {
+		tt.Key(mods, ui.KeyF3)
+		tt.Frame()
+		tt.Frame()
+		return d.CursorPos().Line
+	}
+	start := d.CursorPos().Line
+	if got := press(0); got != start+1 {
+		t.Fatalf("F3 in the find input: cursor line %d, want %d", got, start+1)
+	}
+	if got := press(ui.Shift); got != start {
+		t.Fatalf("Shift+F3 in the find input: cursor line %d, want %d", got, start)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if got := press(0); got != start+1 {
+		t.Fatalf("F3 in the diff text: cursor line %d, want %d", got, start+1)
+	}
+}
+
+func diffTester(d *editor.DiffState) *ui.Tester {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { editor.DiffView(c, d).Grow(1) })
+	}, findTestW, findTestH)
+	tt.Frame()
+	return tt
+}
+
 func TestFindOptionsAreSharedAcrossEditorsAndSavedPerProject(t *testing.T) {
 	w, tt, _ := codeKeyHarness(t, nil, nil)
 	testutil.WriteFiles(t, w.Root, map[string]string{"a.txt": "Cat cat\n", "b.txt": "Cat cat\n"})
@@ -97,10 +136,7 @@ func TestDiffsAndConfiguredEditorsUseTheSharedFindWidget(t *testing.T) {
 	if st.RenderFindBar == nil {
 		t.Fatal("ConfigureEditor left the default find bar")
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { editor.DiffView(c, d).Grow(1) })
-	}, findTestW, findTestH)
-	tt.Frame()
+	tt := diffTester(d)
 	d.Find("cat")
 	tt.Frame()
 	tt.Frame()

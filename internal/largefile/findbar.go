@@ -84,11 +84,8 @@ func (s *State) stopSearch() {
 
 func (s *State) findBar(c *ui.Context) {
 	p := token.Of(c)
-	switch {
-	case c.Shortcut(ui.Cmd, ui.KeyG):
-		s.search(false)
-	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG):
-		s.search(true)
+	if backward, ok := s.Find.Step(c.Shortcut); ok {
+		s.search(backward)
 	}
 	ui.Row(c).Gap(token.GapControl.Px()).Padding(token.GapInline.Px(), token.PadRow.Px()).AlignItems(ui.Start).Shrink(0).FillWidth().
 		Background(p.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).Role(ui.RoleSearch).Label(findLabel).Children(func() {

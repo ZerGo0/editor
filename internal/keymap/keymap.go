@@ -41,6 +41,8 @@ type Keymap struct {
 	byCommand   map[string][]Chord
 	editor      []editor.Binding
 	editorReady bool
+	steps       []editor.Binding
+	stepsReady  bool
 	Errors      []jsonc.Problem
 }
 

@@ -19,6 +19,8 @@ type stack struct {
 	aimed   bool
 	first   int
 	linePx  float32
+	y       float32
+	tops    []float32
 }
 
 func (s *stack) scrollTo(row int) { s.target, s.aimed = row, true }
@@ -40,6 +42,7 @@ func (v *View) stackView(c *ui.Context, o Options) {
 	over := s.viewH * stackOverscan
 	first, last := v.rowAt(tops, y-over), v.rowAt(tops, y+s.viewH+over)
 	pin := v.pinRow(tops, y)
+	s.y, s.tops = y, tops
 	var built []int
 	var els []ui.Element
 	var content ui.Element

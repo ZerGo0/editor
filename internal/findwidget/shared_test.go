@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -157,6 +158,38 @@ func TestLeftEdgeResizesTheWidget(t *testing.T) {
 	h.key(0, ui.KeyEnter)
 	if sh.Width != 0 {
 		t.Fatalf("width %d after reset, want the default", sh.Width)
+	}
+}
+
+func TestStepKeysFollowTheSharedKeys(t *testing.T) {
+	sh := &Shared{Steps: testutil.F3FindSteps}
+	h := sharedHarness(t, sh)
+	h.open(editor.Find)
+	h.tt.Type("cat")
+	h.tt.Frame()
+	for i, step := range []struct {
+		mods ui.Modifiers
+		want int
+	}{{0, 1}, {0, 2}, {ui.Shift, 1}} {
+		h.key(step.mods, ui.KeyF3)
+		if _, cur := h.matches(); cur != step.want {
+			t.Fatalf("step %d: current %d, want %d", i, cur, step.want)
+		}
+	}
+	if got := sh.History.Entries(); !slices.Equal(got, []string{"cat"}) {
+		t.Fatalf("history %q, want the query a step key searched for", got)
+	}
+}
+
+func TestDefaultStepKeysStepOnce(t *testing.T) {
+	h := newHarness(t, splitText, false)
+	h.open(editor.Find)
+	h.tt.Type("cat")
+	h.tt.Frame()
+	next := defaultSteps[slices.IndexFunc(defaultSteps, func(b editor.Binding) bool { return b.Command == editor.FindNext })]
+	h.key(next.Mods, next.Key)
+	if _, cur := h.matches(); cur != 1 {
+		t.Fatalf("current %d after the default Find Next key, want 1", cur)
 	}
 }
 

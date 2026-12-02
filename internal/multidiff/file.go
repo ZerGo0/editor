@@ -1,7 +1,6 @@
 package multidiff
 
 import (
-	"github.com/ZerGo0/editor/internal/findwidget"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/viewer"
@@ -23,6 +22,7 @@ type File struct {
 	used    uint64
 	height  float32
 	sel     selectionTrack
+	find    findTrack
 	forced  bool
 	stale   bool
 }
@@ -72,7 +72,7 @@ func (f *File) source(o Options) diffmode.Source {
 
 func (f *File) build(o Options) {
 	e := f.entry
-	d := &editor.DiffState{RenderFindBar: findwidget.Render, RenderSeparator: separator, FitContent: true}
+	d := &editor.DiffState{RenderSeparator: separator, FitContent: true}
 	f.mode = diffmode.Session.Whitespace
 	if e.Patch != nil {
 		fp := diffmode.FilterPatch(*e.Patch, f.mode)

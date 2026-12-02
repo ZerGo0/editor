@@ -62,6 +62,7 @@ func build(c *ui.Context, bar ui.Element, f *editor.FindBar, st *editor.State, s
 	p := token.Of(c)
 	sh.apply(f)
 	toggleShortcuts(bar, f, sh)
+	stepShortcuts(bar, f, sh)
 	bar.Row().AlignItems(ui.Stretch).Gap(token.GapTight.Px()).Padding(token.PadPopover.Px()).Background(p.Layer.Widget).
 		Border(token.BorderWidth.Px(), p.Border.Widget).Radius(token.RadiusPopover.Px()).TextColor(p.Text.Primary)
 	token.ElevationPopover.Apply(bar, p)

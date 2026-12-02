@@ -1,11 +1,14 @@
 package workspace
 
-import "github.com/ZerGo0/editor/internal/findwidget"
+import (
+	"github.com/ZerGo0/editor/internal/findwidget"
+	"github.com/egoist/mygo/ui/editor"
+)
 
 const findWidgetStateKey = "findwidget.state"
 
 func (w *Workspace) initFindWidget() {
-	sh := &findwidget.Shared{}
+	sh := &findwidget.Shared{Steps: func() []editor.Binding { return w.env.Keys.Current.FindSteps() }}
 	w.views.Load(findWidgetStateKey, sh)
 	w.views.Track(findWidgetStateKey, func() any { return sh })
 	w.search.widget = sh
