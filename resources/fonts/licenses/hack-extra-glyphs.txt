@@ -1,3 +1,15 @@
+Hack extra glyphs (heavy angle brackets)
+
+Code points: U+276C-2771
+License: MIT AND Bitstream-Vera
+Copyright: Copyright 2018 Source Foundry Authors; Copyright (c) 2003 by Bitstream, Inc.
+Upstream: https://github.com/source-foundry/Hack
+Ref: v3.003
+Commit: b47d21f808fbf4784565feccde2213ef2af924b3
+License file: https://github.com/source-foundry/Hack/blob/b47d21f808fbf4784565feccde2213ef2af924b3/LICENSE.md
+
+========================================================================
+
 The work in the Hack project is Copyright 2018 Source Foundry Authors and licensed under the MIT License
 
 The work in the DejaVu project was committed to the public domain.

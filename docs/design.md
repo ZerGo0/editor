@@ -403,7 +403,7 @@ Files with violations today (count in parentheses):
 | Accent | The macOS system accent color. |
 | Surfaces | Opaque theme colors for the title bar, sidebar, panel and status bar. No vibrancy. |
 | Density | VS Code default: 22 px rows, 35 px tabs, 22 px status bar, 13 px UI text. |
-| Editor font | Hack 16 px (`editor.fontFamily`, `editor.fontSize`), bundled from source-foundry/Hack v3.003 with its MIT license. The commit input (`scm.inputFontSize`) and the Markdown preview (`markdown.preview.fontSize`) also use 16 px. UI text stays 13 px. |
+| Editor font | OpenMono Nerd 16 px (`editor.fontFamily`, `editor.fontSize`), bundled from anomalyco/openmono v1.001 with its SIL OFL 1.1 license and the Nerd Fonts icon licenses. The commit input (`scm.inputFontSize`) and the Markdown preview (`markdown.preview.fontSize`) also use 16 px. UI text stays 13 px. |
 | Tabs | Xcode-like: rounded, borderless tabs with a soft fill for the active tab. |
 | Status bar | Neutral. Color only for warnings and conflicts. |
 | Title bar | 36 px. The command center shows the project name. The window title is "file - project". |

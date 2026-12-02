@@ -36,9 +36,9 @@ func TestPickFontFamilyUsesFirstInstalled(t *testing.T) {
 	}
 }
 
-func TestDefaultEditorFontIsHack16(t *testing.T) {
+func TestDefaultEditorFontIsOpenMonoNerd16(t *testing.T) {
 	const (
-		wantFamily = "Hack"
+		wantFamily = "OpenMono Nerd"
 		wantSize   = 16
 	)
 	env := newTestEnv(t)

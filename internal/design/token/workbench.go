@@ -1,6 +1,6 @@
 package token
 
-const FontEditor = "Hack"
+const FontEditor = "OpenMono Nerd"
 
 var (
 	TabMaxWidth         = Size{240}
