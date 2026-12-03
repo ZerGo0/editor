@@ -1,6 +1,9 @@
 package workspace
 
 import (
+	"slices"
+
+	"github.com/ZerGo0/editor/internal/document"
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/search/finder"
@@ -55,6 +58,32 @@ func (w *Workspace) Ask(title, action, value string, submit func(string) error) 
 
 func (w *Workspace) SaveAllFiles() bool {
 	return w.save(w.modified())
+}
+
+func (w *Workspace) UnsavedFiles() []string {
+	var paths []string
+	for _, d := range w.modified() {
+		if !isUntitled(d.Path) {
+			paths = append(paths, d.Path)
+		}
+	}
+	return paths
+}
+
+func (w *Workspace) SaveFiles(paths []string) bool {
+	var docs []*document.Document
+	for _, d := range w.modified() {
+		if slices.Contains(paths, d.Path) {
+			docs = append(docs, d)
+		}
+	}
+	return w.save(docs)
+}
+
+func (w *Workspace) UpdateSetting(key string, value any) {
+	if err := w.env.Settings.Set(key, value); err != nil {
+		w.showError("Cannot update the setting "+key, err)
+	}
 }
 
 func (w *Workspace) Buffer(path string) *editor.Buffer {

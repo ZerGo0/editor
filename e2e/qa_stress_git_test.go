@@ -75,10 +75,6 @@ func switchBranchAction() latencyAction {
 			if _, err := q.TryWait(RoleLabel("listItem", branchTarget(i)), q.waitFor()); err != nil {
 				q.t.Fatalf("branch %s: %v", branchTarget(i), err)
 			}
-			q.Send(KeyEvent("Enter"))
-			if _, err := q.TryWait(RoleLabel("listItem", "Checkout"), q.waitFor()); err != nil {
-				q.t.Fatalf("checkout action: %v", err)
-			}
 		},
 		Do: func(q *QAApp, d DemoProject, i int) { q.Send(KeyEvent("Enter")) },
 		Verify: func(q *QAApp, d DemoProject) error {

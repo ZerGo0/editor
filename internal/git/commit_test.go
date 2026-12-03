@@ -13,9 +13,6 @@ func TestCommit(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	ctx := context.Background()
-	if _, err := repo.LastCommitMessage(ctx); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unborn: %v", err)
-	}
 	put(t, repo, "a.txt", "a\n")
 	g(t, repo, "add", "a.txt")
 	oid, err := repo.Commit(ctx, CommitOptions{Message: "first line\n\nbody text\n"})
@@ -25,9 +22,8 @@ func TestCommit(t *testing.T) {
 	if oid != g(t, repo, "rev-parse", "HEAD") {
 		t.Fatal("returned oid is not HEAD")
 	}
-	msg, err := repo.LastCommitMessage(ctx)
-	if err != nil || msg != "first line\n\nbody text" {
-		t.Fatalf("message %q, %v", msg, err)
+	if msg := lastMessage(t, repo); msg != "first line\n\nbody text" {
+		t.Fatalf("message %q", msg)
 	}
 
 	put(t, repo, "a.txt", "a2\n")
@@ -36,17 +32,14 @@ func TestCommit(t *testing.T) {
 	if err != nil || amended == oid {
 		t.Fatalf("amend without message: %s %v", amended, err)
 	}
-	if msg, _ := repo.LastCommitMessage(ctx); msg != "first line\n\nbody text" {
+	if msg := lastMessage(t, repo); msg != "first line\n\nbody text" {
 		t.Fatalf("message after --no-edit amend: %q", msg)
 	}
-	if _, err := repo.Commit(ctx, CommitOptions{Message: "renamed", Amend: true, SignOff: true, Author: "Bob <bob@example.com>"}); err != nil {
+	if _, err := repo.Commit(ctx, CommitOptions{Message: "renamed", Amend: true, SignOff: true}); err != nil {
 		t.Fatal(err)
 	}
-	if msg, _ := repo.LastCommitMessage(ctx); !strings.HasPrefix(msg, "renamed") || !strings.Contains(msg, "Signed-off-by: Ada Lovelace <ada@example.com>") {
+	if msg := lastMessage(t, repo); !strings.HasPrefix(msg, "renamed") || !strings.Contains(msg, "Signed-off-by: Ada Lovelace <ada@example.com>") {
 		t.Fatalf("message after amend: %q", msg)
-	}
-	if got := g(t, repo, "log", "-1", "--format=%an <%ae>"); got != "Bob <bob@example.com>" {
-		t.Fatalf("author: %q", got)
 	}
 	if got := g(t, repo, "rev-list", "--count", "HEAD"); got != "1" {
 		t.Fatalf("amend must not add commits: %s", got)
@@ -71,23 +64,26 @@ func TestCommitErrors(t *testing.T) {
 	}
 }
 
-func TestCommitOnlyPathsAndNoVerify(t *testing.T) {
+func TestStageAllAndNoVerify(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	ctx := context.Background()
 	commitFile(t, repo, "a.txt", "a\n", "init")
 	put(t, repo, "a.txt", "a changed\n")
-	put(t, repo, "b.txt", "b\n")
-	g(t, repo, "add", "b.txt")
-	if _, err := repo.Commit(ctx, CommitOptions{Message: "only a", Paths: []string{"a.txt"}}); err != nil {
+	put(t, repo, "new.txt", "new\n")
+	if err := repo.StageAll(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := g(t, repo, "show", "--name-only", "--format=", "HEAD"); got != "a.txt" {
-		t.Fatalf("committed: %q", got)
-	}
 	st, _ := repo.Status(ctx)
-	if got := paths(st.Staged()); !equalStrings(got, []string{"b.txt"}) {
-		t.Fatalf("still staged: %v", got)
+	if got := paths(st.Staged()); !equalStrings(got, []string{"a.txt"}) {
+		t.Fatalf("tracked only staged %v", got)
+	}
+	if err := repo.StageAll(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = repo.Status(ctx)
+	if got := paths(st.Staged()); !equalStrings(got, []string{"a.txt", "new.txt"}) {
+		t.Fatalf("all staged %v", got)
 	}
 	hook := filepath.Join(repo.GitDir, "hooks", "pre-commit")
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
@@ -102,4 +98,60 @@ func TestCommitOnlyPathsAndNoVerify(t *testing.T) {
 	if _, err := repo.Commit(ctx, CommitOptions{Message: "skipped", NoVerify: true}); err != nil {
 		t.Fatalf("no-verify: %v", err)
 	}
+}
+
+func TestCommitWithEditor(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	ctx := context.Background()
+	commitFile(t, repo, "a.txt", "a\n", "init")
+	put(t, repo, "a.txt", "a2\n")
+	g(t, repo, "add", "a.txt")
+	var opened string
+	edit := func(path string) bool {
+		opened = path
+		return os.WriteFile(path, []byte("from the editor\n# a comment\n"), 0o644) == nil
+	}
+	if _, err := repo.Commit(ctx, CommitOptions{Edit: edit}); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(opened) != "COMMIT_EDITMSG" {
+		t.Fatalf("edited %q", opened)
+	}
+	if msg := lastMessage(t, repo); msg != "from the editor" {
+		t.Fatalf("message %q", msg)
+	}
+	put(t, repo, "a.txt", "a3\n")
+	g(t, repo, "add", "a.txt")
+	clear := func(path string) bool { return os.WriteFile(path, nil, 0o644) == nil }
+	if _, err := repo.Commit(ctx, CommitOptions{Edit: clear}); !errors.Is(err, ErrCommitMessageAborted) {
+		t.Fatalf("cleared message: %v", err)
+	}
+	hook := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if _, err := repo.Commit(ctx, CommitOptions{Edit: func(string) bool { called = true; return true }}); err == nil || called {
+		t.Fatalf("a failing hook must stop the commit before the editor: %v, editor called %v", err, called)
+	}
+}
+
+func TestUndoRootCommit(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	ctx := context.Background()
+	commitFile(t, repo, "a.txt", "a\n", "init")
+	if err := repo.UndoRootCommit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := repo.Status(ctx)
+	if st.OID != "" || len(st.Staged()) != 0 || len(st.Untracked()) != 1 {
+		t.Fatalf("status after undo: %+v", st)
+	}
+}
+
+func lastMessage(t testing.TB, repo *Repo) string {
+	t.Helper()
+	return g(t, repo, "log", "-1", "--format=%B")
 }

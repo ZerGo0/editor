@@ -51,7 +51,7 @@ func loadedTab(t *testing.T, g *Git, h *fakeHost, id string) *patchTab {
 
 func TestChangesTabStacksEveryChangedFile(t *testing.T) {
 	g, h, _ := stackRepo(t)
-	g.openDiffWith(diffSource{kind: diffWorkTree, path: "b.txt"}, false, true)
+	g.openGroupAt(groupChanges, "b.txt", false, true)
 	tab := loadedTab(t, g, h, changesTabID)
 	var paths []string
 	for _, e := range tab.view.Entries() {
@@ -75,7 +75,7 @@ func TestChangesTabStacksEveryChangedFile(t *testing.T) {
 
 func TestStageFromTheFileHeaderUpdatesTheStack(t *testing.T) {
 	g, h, _ := stackRepo(t)
-	g.openDiffWith(diffSource{kind: diffWorkTree, path: "a.txt"}, false, true)
+	g.openGroupAt(groupChanges, "a.txt", false, true)
 	tab := loadedTab(t, g, h, changesTabID)
 	tt := newTester(g, tab.render)
 	for range 3 {
@@ -118,7 +118,7 @@ func TestLargeFilesWaitForLoadDiffInTheStack(t *testing.T) {
 	g, h, _ := stackRepo(t, func(dir string) {
 		testutil.WriteFile(t, filepath.Join(dir, "big.txt"), strings.Repeat("x", largeFileSize))
 	})
-	g.openDiffWith(diffSource{kind: diffWorkTree, path: "big.txt"}, false, true)
+	g.openGroupAt(groupChanges, "big.txt", false, true)
 	tab := loadedTab(t, g, h, changesTabID)
 	h.drain(t, func() bool { return len(tab.view.Entries()) == 5 })
 	tt := newTester(g, tab.render)

@@ -29,7 +29,7 @@ func TestFormatHelpers(t *testing.T) {
 			t.Errorf("formatTime(%v) = %q, want %q", in, got, want)
 		}
 	}
-	if got := syncLabel(2, 3); got != "↑2 ↓3" {
+	if got := syncLabel(2, 3); got != "3↓ 2↑" {
 		t.Fatalf("syncLabel = %q", got)
 	}
 	if got := syncLabel(0, 0); got != "" {
@@ -63,13 +63,13 @@ func TestAppendIgnore(t *testing.T) {
 }
 
 func testStatus() *git.Status {
-	return &git.Status{Branch: "main", OID: "abc", Files: []git.FileStatus{
-		{Path: "staged.go", Index: 'M', WorkTree: '.'},
-		{Path: "both.go", Index: 'M', WorkTree: 'M'},
-		{Path: "work.go", Index: '.', WorkTree: 'M'},
-		{Path: "new.go", Index: '?', WorkTree: '?'},
-		{Path: "conflict.go", Index: 'U', WorkTree: 'U', Conflict: true},
-	}}
+	return statusOf(
+		git.FileStatus{Path: "staged.go", Index: 'M', WorkTree: '.'},
+		git.FileStatus{Path: "both.go", Index: 'M', WorkTree: 'M'},
+		git.FileStatus{Path: "work.go", Index: '.', WorkTree: 'M'},
+		untrackedNew,
+		git.FileStatus{Path: "conflict.go", Index: 'U', WorkTree: 'U', Conflict: true},
+	)
 }
 
 func TestChangeGroups(t *testing.T) {
@@ -87,7 +87,7 @@ func TestChangeGroups(t *testing.T) {
 	if gitStatus('?') != token.GitUntracked || gitStatus('U') != token.GitConflict || gitStatus('.') != token.GitNone || gitStatus('T') != token.GitModified {
 		t.Fatal("gitStatus maps codes wrong")
 	}
-	empty := flattenChanges(changeGroups(nil), true, nil)
+	empty := flattenChanges(changeGroups(nil), true, sortPath, nil)
 	if len(empty) != 1 || empty[0].group != groupChanges || len(empty[0].rows) != 0 {
 		t.Fatalf("empty status = %+v", empty)
 	}
@@ -107,7 +107,7 @@ func TestChangeTree(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	tree := flattenChanges(groups, true, nil)
+	tree := flattenChanges(groups, true, sortPath, nil)
 	want := "Changes,>docs/guide,>>intro.md,>src,>>ui,>>>a.go,>>>b.go,>>main.go,>README.md"
 	if got := describe(tree); got != want {
 		t.Fatalf("tree = %s", got)
@@ -116,14 +116,14 @@ func TestChangeTree(t *testing.T) {
 		t.Fatalf("src rows = %+v", tree[3])
 	}
 	closed := map[string]bool{tree[3].key: true}
-	if got := describe(flattenChanges(groups, true, closed)); got != "Changes,>docs/guide,>>intro.md,>src,>README.md" {
+	if got := describe(flattenChanges(groups, true, sortPath, closed)); got != "Changes,>docs/guide,>>intro.md,>src,>README.md" {
 		t.Fatalf("collapsed = %s", got)
 	}
 	closed = map[string]bool{groupKey(groupChanges): true}
-	if got := describe(flattenChanges(groups, true, closed)); got != "Changes" {
+	if got := describe(flattenChanges(groups, true, sortPath, closed)); got != "Changes" {
 		t.Fatalf("collapsed group = %s", got)
 	}
-	list := flattenChanges(groups, false, nil)
+	list := flattenChanges(groups, false, sortPath, nil)
 	if got := describe(list); got != "Changes,>README.md,>intro.md,>main.go,>a.go,>b.go" || list[2].path != "docs/guide" {
 		t.Fatalf("list = %s, dir %q", got, list[2].path)
 	}
@@ -131,23 +131,6 @@ func TestChangeTree(t *testing.T) {
 	rows := selectedRows(tree, func(k string) bool { return sel[k] })
 	if paths := strings.Join(rowPaths(rows), ","); paths != "src/ui/a.go,src/ui/b.go,src/main.go,README.md" {
 		t.Fatalf("selected rows = %s", paths)
-	}
-}
-
-func TestCommitPaths(t *testing.T) {
-	st := testStatus()
-	if got := commitPaths(st, commitSmart); got != nil {
-		t.Fatalf("smart with staged files = %v", got)
-	}
-	if got := commitPaths(st, commitStaged); got != nil {
-		t.Fatalf("staged = %v", got)
-	}
-	if got := strings.Join(commitPaths(st, commitAllFiles), ","); got != "staged.go,both.go,work.go" {
-		t.Fatalf("all = %s", got)
-	}
-	unstaged := &git.Status{Files: []git.FileStatus{{Path: "new.go", OrigPath: "old.go", Index: '.', WorkTree: 'M'}}}
-	if got := strings.Join(commitPaths(unstaged, commitSmart), ","); got != "new.go,old.go" {
-		t.Fatalf("smart without staged files = %s", got)
 	}
 }
 
@@ -201,17 +184,7 @@ func TestCheckName(t *testing.T) {
 	}
 }
 
-func TestBranchEntries(t *testing.T) {
-	now := time.Now()
-	branches := []git.Branch{
-		{Name: "main", Current: true, Time: now},
-		{Name: "zeta", Time: now.Add(-time.Hour)},
-		{Name: "alpha", Time: now.Add(-2 * time.Hour)},
-		{Name: "origin/HEAD", Remote: true},
-		{Name: "origin/main", Remote: true},
-	}
-	tags := []git.Tag{{Name: "v1"}, {Name: "v2"}}
-	entries := buildBranchEntries(branches, tags, "")
+func entryNames(entries []branchEntry) string {
 	var flat []string
 	for _, e := range entries {
 		if e.header {
@@ -220,9 +193,23 @@ func TestBranchEntries(t *testing.T) {
 			flat = append(flat, e.name)
 		}
 	}
-	want := "#Recent,zeta,alpha,#Local,alpha,main,zeta,#Remote,origin/main,#Tags,v2,v1"
-	if strings.Join(flat, ",") != want {
-		t.Fatalf("entries = %s", strings.Join(flat, ","))
+	return strings.Join(flat, ",")
+}
+
+func TestBranchEntries(t *testing.T) {
+	now := time.Now()
+	branches := []git.Branch{
+		{Name: "main", Current: true, Time: now},
+		{Name: "zeta", Time: now.Add(-time.Hour)},
+		{Name: "alpha", Time: now.Add(-2 * time.Hour)},
+		{Name: "origin/HEAD", Remote: true},
+		{Name: "origin/main", Remote: true, Time: now},
+	}
+	tags := []git.Tag{{Name: "v1", Time: now.Add(-time.Hour)}, {Name: "v2", Time: now}}
+	entries := buildBranchEntries(branches, tags, refQuery{kinds: allRefKinds})
+	want := "#branches,main,zeta,alpha,#remote branches,origin/main,#tags,v2,v1"
+	if got := entryNames(entries); got != want {
+		t.Fatalf("entries = %s, want %s", got, want)
 	}
 	keys := map[string]bool{}
 	for _, e := range entries {
@@ -231,9 +218,51 @@ func TestBranchEntries(t *testing.T) {
 		}
 		keys[e.key()] = true
 	}
-	filtered := buildBranchEntries(branches, tags, "alp")
+	filtered := buildBranchEntries(branches, tags, refQuery{kinds: allRefKinds, text: "alp"})
 	if len(filtered) != 2 || filtered[1].name != "alpha" {
 		t.Fatalf("filtered = %+v", filtered)
+	}
+	skipped := buildBranchEntries(branches, tags, refQuery{kinds: []branchKind{kindLocal, kindRemote}, skip: map[string]bool{"main": true, "origin/main": true}, upstream: "origin/main"})
+	if got := entryNames(skipped); got != "origin/main,#branches,zeta,alpha" || skipped[0].note != upstreamNote {
+		t.Fatalf("skipped = %s", got)
+	}
+	withHead := buildBranchEntries(branches, nil, refQuery{kinds: []branchKind{kindLocal}, head: "abc1234567", flat: true})
+	if got := entryNames(withHead); got != "HEAD,main,zeta,alpha" || refDescription(withHead[0], now) != "abc1234" {
+		t.Fatalf("with head = %s", got)
+	}
+}
+
+func TestRefDescriptionFollowsVSCode(t *testing.T) {
+	now := time.Now()
+	local := branchEntry{kind: kindLocal, name: "main", branch: git.Branch{OID: "1234567890", Upstream: "origin/main", Ahead: 2, Behind: 1, Time: now.Add(-2 * time.Hour), Author: "Ada", Subject: "Fix it"}}
+	if got, want := refDescription(local, now), "1\u2193 2\u2191 \u2022 2h ago \u2022 Ada \u2022 1234567 \u2022 Fix it"; got != want {
+		t.Errorf("local = %q, want %q", got, want)
+	}
+	if got := refDescription(branchEntry{kind: kindLocal, branch: git.Branch{OID: "1234567890"}}, now); got != "1234567" {
+		t.Errorf("no details = %q", got)
+	}
+	if got := refDescription(branchEntry{kind: kindTag, tag: git.Tag{OID: "1234567890"}}, now); got != "Tag at 1234567" {
+		t.Errorf("tag = %q", got)
+	}
+}
+
+func TestSanitizeNames(t *testing.T) {
+	for in, want := range map[string]string{
+		"feature x":  "feature-x",
+		"-lead":      "lead",
+		"a..b":       "a-b",
+		"name.lock":  "name-",
+		"  spaced  ": "spaced",
+		"ok/branch":  "ok/branch",
+		"":           "",
+		"tilde~name": "tilde-name",
+	} {
+		if got := sanitizeBranchName(in); got != want {
+			t.Errorf("sanitizeBranchName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := tagNameChars.ReplaceAllString("v1.0 beta", "-"); got != "v1.0-beta" {
+		t.Errorf("tag name = %q", got)
 	}
 }
 

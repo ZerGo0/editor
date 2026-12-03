@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	maxKeptTabs  = 32
-	readOnlyNote = "Read only"
+	maxKeptTabs      = 32
+	readOnlyNote     = "Read only"
+	moreActionsLabel = "More Actions..."
 )
 
 const (
@@ -61,10 +62,6 @@ func (g *Git) openDiffSource(src diffSource) {
 
 func (g *Git) openDiffWith(src diffSource, preview, focus bool) {
 	switch src.kind {
-	case diffWorkTree, diffUntracked:
-		g.openGroupAt(groupChanges, src.path, preview, focus)
-	case diffStaged:
-		g.openGroupAt(groupStaged, src.path, preview, focus)
 	case diffCommit:
 		g.openCommitTabAt(git.Commit{OID: src.rev}, src.path, preview, focus)
 	default:
@@ -79,7 +76,7 @@ func (g *Git) openSingleDiff(src diffSource, preview, focus bool) {
 	t := g.diffTabFor(src)
 	t.focus = t.focus || focus
 	t.load()
-	g.openView(src.id(), src.title(), t.view, preview, focus)
+	g.openView(src.id(), g.diffTitle(src), t.view, preview, focus)
 }
 
 type viewOpener interface {
@@ -281,12 +278,26 @@ func (t *diffTab) fileActions(c *ui.Context) {
 	busy := g.busy != ""
 	switch t.src.kind {
 	case diffWorkTree, diffUntracked:
-		if iconButton(c, "Stage File", icons.Plus, busy) {
+		if iconButton(c, "Stage Changes", icons.Plus, busy) {
 			g.doSimple("Stage", func(ctx context.Context, r repo) error { return r.StageFiles(ctx, rel) }, t.load)
 		}
 	case diffStaged:
-		if iconButton(c, "Unstage File", icons.Minus, busy) {
+		if iconButton(c, "Unstage Changes", icons.Minus, busy) {
 			g.doSimple("Unstage", func(ctx context.Context, r repo) error { return r.UnstageFiles(ctx, rel) }, t.load)
 		}
 	}
+	switch t.src.kind {
+	case diffWorkTree:
+		rangeMenu(c, stageSelectedRangesCommand, revertSelectedRangesCommand)
+	case diffStaged:
+		rangeMenu(c, unstageSelectedRangesCommand)
+	}
+}
+
+func rangeMenu(c *ui.Context, ids ...string) {
+	action.MenuIconButton(c, icons.More, moreActionsLabel, action.IconOptions{}, func(m *ui.Menu) {
+		for _, id := range ids {
+			action.CommandItem(m, id)
+		}
+	})
 }

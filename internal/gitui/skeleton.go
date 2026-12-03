@@ -73,7 +73,7 @@ func placeholderStatus() *git.Status {
 }
 
 func (g *Git) changesSkeleton(c *ui.Context, label string) {
-	entries := flattenChanges(changeGroups(placeholderStatus()), !g.changes.listMode, nil)
+	entries := flattenChanges(changeGroups(placeholderStatus()), g.changes.tree, g.changes.sort, nil)
 	feedback.Skeleton(c, label, func() {
 		g.commitBox(c)
 		list.Rows(c, len(entries), func(i int) list.Item { return g.changeItem(c, entries[i]) })

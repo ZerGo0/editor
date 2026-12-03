@@ -1,6 +1,7 @@
 package git
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -9,11 +10,11 @@ import (
 )
 
 const (
-	branchFormat = "%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)"
-	tagFormat    = "%(refname)%00%(objectname)%00%(*objectname)%00%(creatordate:unix)%00%(contents:subject)"
+	branchFormat = "%(refname)%00%(objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(contents:subject)%00%(authorname)"
+	tagFormat    = "%(refname)%00%(objectname)%00%(*objectname)%00%(creatordate:unix)%00%(contents:subject)%00%(*authorname)%00%(authorname)"
 
-	branchFieldCount = 7
-	tagFieldCount    = 5
+	branchFieldCount = 8
+	tagFieldCount    = 7
 	headRefPrefix    = "refs/heads/"
 	remoteRefPrefix  = "refs/remotes/"
 	tagRefPrefix     = "refs/tags/"
@@ -34,6 +35,7 @@ type Branch struct {
 	Gone     bool
 	OID      string
 	Subject  string
+	Author   string
 	Time     time.Time
 }
 
@@ -42,6 +44,7 @@ type Tag struct {
 	OID       string
 	Annotated bool
 	Subject   string
+	Author    string
 	Time      time.Time
 }
 
@@ -68,7 +71,7 @@ func parseBranches(text string) ([]Branch, error) {
 		if len(f) != branchFieldCount {
 			return nil, fmt.Errorf("git for-each-ref: malformed branch record %q", line)
 		}
-		b := Branch{OID: f[1], Current: f[2] == currentMarker, Upstream: f[3], Subject: f[6]}
+		b := Branch{OID: f[1], Current: f[2] == currentMarker, Upstream: f[3], Subject: f[6], Author: f[7]}
 		switch {
 		case strings.HasPrefix(f[0], headRefPrefix):
 			b.Name = strings.TrimPrefix(f[0], headRefPrefix)
@@ -143,7 +146,7 @@ func parseTags(text string) ([]Tag, error) {
 		if err != nil {
 			return nil, err
 		}
-		tag := Tag{Name: strings.TrimPrefix(f[0], tagRefPrefix), OID: f[1], Subject: f[4], Time: t}
+		tag := Tag{Name: strings.TrimPrefix(f[0], tagRefPrefix), OID: f[1], Subject: f[4], Author: cmp.Or(f[5], f[6]), Time: t}
 		if f[2] != "" {
 			tag.OID, tag.Annotated = f[2], true
 		}
@@ -156,9 +159,9 @@ func (r *Repo) CreateBranch(ctx context.Context, name, start string, checkout bo
 	if err := checkRef(name); err != nil {
 		return err
 	}
-	args := []string{"branch", name}
+	args := []string{"branch", "-q", name}
 	if checkout {
-		args = []string{"switch", "--create", name}
+		args = []string{"checkout", "-q", "-b", name, "--no-track"}
 	}
 	if start != "" {
 		if err := checkRef(start); err != nil {
@@ -174,11 +177,19 @@ func (r *Repo) Checkout(ctx context.Context, ref string, force bool) error {
 	if err := checkRef(ref); err != nil {
 		return err
 	}
-	args := []string{"checkout"}
+	args := []string{"checkout", "-q"}
 	if force {
 		args = append(args, "--force")
 	}
 	_, err := r.write(ctx, append(args, ref, "--")...)
+	return err
+}
+
+func (r *Repo) CheckoutDetached(ctx context.Context, ref string) error {
+	if err := checkRef(ref); err != nil {
+		return err
+	}
+	_, err := r.write(ctx, "checkout", "-q", "--detach", ref, "--")
 	return err
 }
 
@@ -190,7 +201,7 @@ func (r *Repo) CheckoutNewTracking(ctx context.Context, remoteBranch string) err
 	if !ok || local == "" {
 		return fmt.Errorf("git: %q is not a remote branch name", remoteBranch)
 	}
-	_, err := r.write(ctx, "switch", "--track", "--create", local, remoteBranch)
+	_, err := r.write(ctx, "checkout", "-q", "--track", remoteBranch, "--")
 	return err
 }
 
@@ -198,7 +209,7 @@ func (r *Repo) RenameBranch(ctx context.Context, oldName, newName string) error 
 	if err := checkRefs(oldName, newName); err != nil {
 		return err
 	}
-	_, err := r.write(ctx, "branch", "--move", oldName, newName)
+	_, err := r.write(ctx, "branch", "-m", oldName, newName)
 	return err
 }
 
@@ -206,11 +217,11 @@ func (r *Repo) DeleteBranch(ctx context.Context, name string, force bool) error 
 	if err := checkRef(name); err != nil {
 		return err
 	}
-	args := []string{"branch", "--delete"}
+	flag := "-d"
 	if force {
-		args = append(args, "--force")
+		flag = "-D"
 	}
-	_, err := r.write(ctx, append(args, name)...)
+	_, err := r.write(ctx, "branch", flag, name)
 	return err
 }
 

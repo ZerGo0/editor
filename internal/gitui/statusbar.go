@@ -1,11 +1,28 @@
 package gitui
 
 import (
+	"fmt"
+	"path/filepath"
+
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/ui"
+)
+
+const (
+	checkoutCommand     = "git.checkout"
+	providerLabel       = "Git"
+	checkoutHint        = "Checkout Branch/Tag..."
+	syncingHint         = "Synchronizing Changes..."
+	committingHint      = "Committing Changes..."
+	publishBranchHint   = "Publish Branch"
+	synchronizeHint     = "Synchronize Changes"
+	rebasingSuffix      = " (Rebasing)"
+	workingChangesMark  = "*"
+	stagedChangesMark   = "+"
+	operationInProgress = "!"
 )
 
 func (g *Git) StatusItems(c *ui.Context) {
@@ -15,27 +32,125 @@ func (g *Git) StatusItems(c *ui.Context) {
 			title := opTitle(st)
 			chrome.StatusItem(c, title, chrome.StatusOptions{Icon: icons.Warning, Label: "Git Operation: " + title, Tooltip: "Git Operation " + title, Tone: token.ToneWarning, Menu: g.operationMenu, ID: "git-op"})
 		}
-		name := g.headLabel()
-		chrome.StatusItem(c, name, chrome.StatusOptions{Icon: icons.GitBranch, Label: "Git Branch: " + name, Tooltip: "Git Branch " + name, OnClick: g.openBranches, ID: "git-branch"})
+		g.branchItem(c)
 	}
 	if t := g.currentTask(); t != nil {
-		chrome.StatusItem(c, t.statusText(), chrome.StatusOptions{Busy: true, Tooltip: t.label(), ID: "git-sync"})
+		if g.syncRunning() {
+			g.syncItem(c)
+		} else {
+			chrome.StatusItem(c, t.statusText(), chrome.StatusOptions{Busy: true, Tooltip: t.label(), ID: "git-sync"})
+		}
 		if t.cancelable {
 			chrome.StatusItem(c, "", chrome.StatusOptions{Icon: icons.Close, Tooltip: t.cancelLabel(), Command: cancelCommand, ID: "git-cancel"})
 		}
 		return
 	}
-	if !ready {
-		return
-	}
-	st := g.snap.status
-	switch {
-	case st.Upstream != "":
-		chrome.StatusItem(c, syncLabel(st.Ahead, st.Behind), chrome.StatusOptions{Icon: icons.Refresh, Label: syncName(st.Ahead, st.Behind), Tooltip: syncChangesLabel, OnClick: g.syncChanges, ID: "git-sync"})
-	case len(g.snap.remotes) > 0 && !st.Detached && st.Branch != "":
-		chrome.StatusItem(c, "", chrome.StatusOptions{Icon: icons.Push, Tooltip: "Publish Branch", OnClick: g.openPush, ID: "git-sync"})
+	if ready {
+		g.syncItem(c)
 	}
 }
+
+func (g *Git) branchItem(c *ui.Context) {
+	label := g.statusLabel()
+	hint, inert := checkoutHint, false
+	switch {
+	case g.busy == commitLabel:
+		hint, inert = committingHint, true
+	case g.syncRunning():
+		hint, inert = syncingHint, true
+	}
+	tip := g.statusTooltip(label + ", " + hint)
+	icon := icons.GitBranch
+	if g.snap.status.Detached {
+		icon = icons.Commit
+	}
+	o := chrome.StatusOptions{Icon: icon, Label: tip, Tooltip: tip, ID: "git-branch"}
+	if !inert {
+		o.OnClick = func() { g.Run(checkoutCommand) }
+	}
+	chrome.StatusItem(c, label, o)
+}
+
+func (g *Git) syncItem(c *ui.Context) {
+	st := g.snap.status
+	if !g.settings.EnableStatusBarSync || len(g.snap.remotes) == 0 || st == nil {
+		return
+	}
+	o := chrome.StatusOptions{Icon: icons.Refresh, ID: "git-sync"}
+	text, tip := "", ""
+	switch {
+	case st.Branch == "" || st.OID == "":
+	case st.Upstream != "":
+		text, tip = g.syncStatusText(st), g.syncTooltip()
+		o.OnClick = g.syncChanges
+	default:
+		o.Icon, tip, o.OnClick = icons.CloudUpload, publishBranchHint, g.publish
+	}
+	switch {
+	case g.syncRunning():
+		o.Busy, tip, o.OnClick = true, syncingHint, nil
+	case g.busy == commitLabel:
+		tip, o.OnClick = committingHint, nil
+	}
+	o.Tooltip = g.statusTooltip(tip)
+	o.Label = o.Tooltip
+	chrome.StatusItem(c, text, o)
+}
+
+func (g *Git) statusTooltip(tip string) string {
+	label := filepath.Base(g.h.RootDir()) + " (" + providerLabel + ")"
+	if tip == "" {
+		return label
+	}
+	return label + " - " + tip
+}
+
+func (g *Git) statusLabel() string {
+	st := g.snap.status
+	label := g.headLabel()
+	if len(st.Unstaged())+len(st.Untracked()) > 0 {
+		label += workingChangesMark
+	}
+	if len(st.Staged()) > 0 {
+		label += stagedChangesMark
+	}
+	if g.merging() || g.rebasing() {
+		label += operationInProgress
+	}
+	if g.rebasing() {
+		label += rebasingSuffix
+	}
+	return label
+}
+
+func (g *Git) syncRunning() bool {
+	return g.taskNamed(pushTitle) != nil || g.taskNamed(pullTitle) != nil || g.taskNamed(syncTitle) != nil
+}
+
+func (g *Git) syncStatusText(st *git.Status) string {
+	switch {
+	case st.Ahead == 0 && st.Behind == 0:
+		return ""
+	case g.readOnlyRemote(g.upstreamTarget().remote):
+		return fmt.Sprintf("%d↓", st.Behind)
+	}
+	return fmt.Sprintf("%d↓ %d↑", st.Behind, st.Ahead)
+}
+
+func (g *Git) syncTooltip() string {
+	st := g.snap.status
+	t := g.upstreamTarget()
+	switch {
+	case st.Ahead == 0 && st.Behind == 0:
+		return synchronizeHint
+	case st.Ahead == 0 || g.readOnlyRemote(t.remote):
+		return fmt.Sprintf("Pull %d commits from %s/%s", st.Behind, t.remote, t.branch)
+	case st.Behind == 0:
+		return fmt.Sprintf("Push %d commits to %s/%s", st.Ahead, t.remote, t.branch)
+	}
+	return fmt.Sprintf("Pull %d and push %d commits between %s/%s", st.Behind, st.Ahead, t.remote, t.branch)
+}
+
 func (g *Git) operationMenu(m *ui.Menu) {
 	busy := g.busy != ""
 	conflicts := g.conflictCount()

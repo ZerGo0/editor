@@ -30,9 +30,9 @@ func TestNoRepoShowsInit(t *testing.T) {
 	g := newGit(h, deps{
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return nil, git.ErrNotRepo },
-		initRepo:  func(context.Context, string) error { inits <- struct{}{}; return nil },
+		initRepo:  func(context.Context, string, string) error { inits <- struct{}{}; return nil },
 		watch:     func(context.Context, string, func()) {},
-		ask:       func(*mygo.Window, question) bool { return true },
+		ask:       func(*mygo.Window, question) int { return 0 },
 	})
 	defer g.Close()
 	h.drain(t, func() bool { return g.phase == phaseNoRepo })
@@ -88,7 +88,7 @@ func TestCommitWindow(t *testing.T) {
 	}
 	h.drain(t, func() bool { return r.called("commit") })
 	h.drain(t, func() bool { return g.commit.message == "" })
-	if r.commitOK.Message != "Fix the bug" || len(r.commitOK.Paths) != 0 {
+	if r.commitOK.Message != "Fix the bug" || r.called("stage all tracked false") {
 		t.Fatalf("commit options = %+v", r.commitOK)
 	}
 }
@@ -132,6 +132,7 @@ func TestChangesTreeAndPreview(t *testing.T) {
 	}}
 	r := &fakeRepo{status: st}
 	g, h := newFakeGit(t, r)
+	g.changes.setTree(true)
 	tt := newTester(g, g.SideView)
 	if !tt.HasText("src/app") || !tt.HasText("main.go") {
 		t.Fatalf("tree = %v", tt.Texts())
@@ -140,7 +141,7 @@ func TestChangesTreeAndPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if _, ok := h.views["git-changes:changes"]; !ok {
+	if title := h.views[diffSource{kind: diffWorkTree, path: "src/app/main.go"}.id()]; title != "main.go (Working Tree)" {
 		t.Fatalf("diff not opened: %v", h.views)
 	}
 	if err := tt.Click("src/app"); err != nil {
@@ -150,7 +151,7 @@ func TestChangesTreeAndPreview(t *testing.T) {
 	if tt.HasText("main.go") {
 		t.Fatal("folder did not collapse")
 	}
-	g.changes.setListMode(true)
+	g.changes.setTree(false)
 	tt.Frame()
 	if !tt.HasText("util.go") || !tt.HasText("src/app") {
 		t.Fatalf("list mode = %v", tt.Texts())
@@ -166,10 +167,10 @@ func TestPrimaryActionSync(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Upstream: "origin/main", Ahead: 2, Behind: 1}}
 	g, _ := newFakeGit(t, r)
 	tt := newTester(g, g.SideView)
-	if !tt.HasText("Sync Changes \u21912 \u21931") {
+	if !tt.HasText("Sync Changes 1\u2193 2\u2191") {
 		t.Fatalf("texts = %v", tt.Texts())
 	}
-	g.commit.message = "Fix"
+	g.snap.status.Files = []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}}
 	tt.Frame()
 	if !tt.HasText(commitLabel) {
 		t.Fatalf("texts = %v", tt.Texts())
@@ -184,14 +185,10 @@ func TestBranchesPopup(t *testing.T) {
 	g.openBranches()
 	tt := newTester(g, func(*ui.Context) {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("feature") })
+	if !tt.HasText("Create new branch...") || !tt.HasText("Checkout detached...") {
+		t.Fatalf("commands = %v", tt.Texts())
+	}
 	if err := tt.Click("feature"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("Merge 'feature' into 'main'") {
-		t.Fatalf("actions = %v", tt.Texts())
-	}
-	if err := tt.Click("Checkout"); err != nil {
 		t.Fatal(err)
 	}
 	h.drain(t, func() bool { return r.called("checkout feature") })
@@ -263,7 +260,7 @@ func TestRunActions(t *testing.T) {
 	}
 	table := g.actionTable()
 	for _, a := range Actions {
-		if !strings.HasPrefix(a.ID, "git.") && a.Category != diffCategory {
+		if !strings.HasPrefix(a.ID, "git.") && a.Category != diffCategory && a.ID != showNextChangeCommand && a.ID != showPreviousChangeCommand {
 			t.Errorf("action %s has no git. prefix", a.ID)
 		}
 		if _, ok := table[a.ID]; !ok && a.ID != "git.init" {
@@ -273,20 +270,17 @@ func TestRunActions(t *testing.T) {
 			t.Errorf("action %s uses cmd+k", a.ID)
 		}
 	}
-	if !g.Run("git.commit") || !g.commit.focus {
-		t.Fatal("git.commit did not focus the message")
-	}
 	if !g.Run("git.showLog") || !g.WantsPanel() || g.WantsPanel() {
 		t.Fatal("WantsPanel is not one-shot")
 	}
-	if !g.Run("git.stash") || !g.stash.open {
-		t.Fatal("stash dialog not open")
+	if !g.Run("git.stash") {
+		t.Fatal("git.stash not handled")
 	}
 }
 
 func TestBaseCache(t *testing.T) {
 	st := &git.Status{Branch: "main", OID: "head1", Files: []git.FileStatus{{Path: "new.go", Index: '?', WorkTree: '?'}}}
-	r := &fakeRepo{status: st, shows: map[string]string{"head1:a.go": "package a\n"}}
+	r := &fakeRepo{status: st, shows: map[string]string{":a.go": "package a\n"}}
 	g, h := newFakeGit(t, r)
 	abs := g.paths.abs("a.go")
 	if g.Base(abs) != nil {

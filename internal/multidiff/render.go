@@ -224,7 +224,9 @@ func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
 	}
 	d.Annotations = eng.Annotations(base)
 	v.marker(c, e, f)
-	v.focus.claim(e.Key, d)
+	if v.focus.claim(e.Key, d) {
+		v.reveal = e.Key
+	}
 	el := editor.DiffView(c.Key("diff:"+e.Key), d).FillWidth().Label(diffLabelPrefix + e.Path)
 	if h := el.Bounds().H; h > 0 {
 		f.height = h

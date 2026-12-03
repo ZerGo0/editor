@@ -15,12 +15,11 @@ import (
 )
 
 const (
-	keysFileLines   = 20
-	firstChange     = 1
-	secondChange    = 14
-	diffToolbar     = "Diff Toolbar"
-	diffSideLabel   = "New text"
-	stackListPrefix = "Diffs of "
+	keysFileLines = 20
+	firstChange   = 1
+	secondChange  = 14
+	diffToolbar   = "Diff Toolbar"
+	diffSideLabel = "New text"
 )
 
 func numberedLines(changed ...int) string {
@@ -87,6 +86,11 @@ func runPalette(app *App, win int, query, row string) {
 	app.Key(win, "Enter")
 }
 
+func openStackedChanges(app *App, win int) {
+	app.t.Helper()
+	runPalette(app, win, "open changes", "Git: Open Changes")
+}
+
 func waitText(app *App, win int, text string) {
 	app.t.Helper()
 	app.WaitNode(win, text, Label(text))
@@ -112,7 +116,7 @@ func TestSingleDiffKeysStepChangesAndJumpToSource(t *testing.T) {
 	waitText(app, win, "1 of 2")
 	app.Key(win, "Alt+F5")
 	waitText(app, win, "2 of 2")
-	app.Key(win, "F4")
+	app.Click(win, app.WaitNode(win, "open file button", RoleLabel("button", "Open File")), 1)
 	app.WaitNode(win, "caret on the second change", caretOnLine(secondChange+1))
 	runPalette(app, win, "git show log", "Git: Show Log")
 	waitFocusIn(app, win, "focus in the commit list", RoleLabel("list", "Commits"))
@@ -131,14 +135,12 @@ func TestSourceControlRowKeysAndStackedDiffFocus(t *testing.T) {
 	win := app.WaitWindow(filepath.Base(root))
 	app.Idle(win)
 	app.Menu(win, "View", "Source Control")
-	row := app.WaitNode(win, "a.txt row", func(n Node) bool { return hasName(n.Label, "a.txt") && n.Role != "treeItem" })
-	app.Click(win, row, 1)
+	app.WaitNode(win, "a.txt row", func(n Node) bool { return hasName(n.Label, "a.txt") && n.Role != "treeItem" })
+	openStackedChanges(app, win)
 	app.WaitNode(win, "stacked diff toolbar", Label(diffToolbar))
-	waitFocusIn(app, win, "focus in the changes list", RoleLabel("list", "Changes"))
-	app.Key(win, "Enter")
-	waitFocusIn(app, win, "focus in the stacked diff", func(n Node) bool { return strings.HasPrefix(n.Label, stackListPrefix) })
+	waitFocusIn(app, win, "focus in the stacked diff", RoleLabel("textField", "New text"))
 	app.Key(win, "F7")
-	app.Key(win, "F4")
+	app.Click(win, app.WaitNode(win, "open file button", RoleLabel("button", "Open File")), 1)
 	waitTab(app, win, "a.txt", true)
 	app.WaitNode(win, "caret on the change", caretOnLine(secondChange+1))
 	app.Menu(win, "View", "Source Control")

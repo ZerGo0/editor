@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ZerGo0/editor/internal/plural"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,30 +19,97 @@ const (
 )
 
 func (g *Git) changeMenu(c *ui.Context, m *ui.Menu, e changeEntry) {
+	if e.kind == entryGroup {
+		g.groupMenu(m, e)
+		return
+	}
 	rows := g.targets(e)
 	busy := g.busy != ""
 	merge, staged, changes := rowsIn(rows, groupMerge), rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)
-	single := e.kind == entryFile && len(rows) == 1
-	if single {
-		r := rows[0]
-		if r.group == groupMerge {
-			if m.Item("Open Merge Editor").Chosen() {
-				g.openMergeTool(r.file.Path)
-			}
-		} else if m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).Chosen() {
-			g.openRowDiff(r)
+	file := e.kind == entryFile
+	single := file && len(rows) == 1
+	if file {
+		if e.group != groupMerge && m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).Chosen() {
+			g.openRowChanges(rows)
 		}
-		if m.Item("Open File").Shortcut(0, jumpToSourceKey).Disabled(r.code() == codeDeleted).Chosen() {
-			g.openFile(r)
+		if m.Item("Open File").Shortcut(0, jumpToSourceKey).Chosen() {
+			g.openFiles(rows)
 		}
-	} else if e.kind == entryGroup && e.group != groupMerge {
-		if m.Item("Open Changes").Disabled(len(rows) == 0).Chosen() {
-			g.openGroupChanges(e.group)
+		if single && e.group != groupMerge && m.Item("Open File (HEAD)").Chosen() {
+			g.openHEADFile(rows[0])
+		}
+		m.Separator()
+	}
+	if len(merge)+len(changes) > 0 && m.Item("Stage Changes").Disabled(busy).Chosen() {
+		g.stageRows(append(merge, changes...))
+	}
+	if len(staged) > 0 && m.Item("Unstage Changes").Disabled(busy).Chosen() {
+		g.unstage(rowPaths(staged)...)
+	}
+	if len(changes) > 0 && m.Item("Discard Changes").Disabled(busy).Chosen() {
+		g.rollback(changes)
+	}
+	ignored := g.ignorePaths(e)
+	if len(ignored) > 0 && m.Item("Add to .gitignore").Disabled(busy).Chosen() {
+		g.addToIgnore(ignored...)
+	}
+	if file {
+		m.Separator()
+		if m.Item("Reveal in Finder").Chosen() {
+			g.deps.reveal(g.paths.abs(rows[0].file.Path))
+		}
+		if m.Item("Reveal in Explorer View").Chosen() {
+			g.h.RevealInExplorer(g.paths.abs(rows[0].file.Path))
 		}
 	}
 	m.Separator()
+	g.extraChangeItems(c, m, e, rows)
+}
+
+func (g *Git) groupMenu(m *ui.Menu, e changeEntry) {
+	busy := g.busy != "" || len(e.rows) == 0
+	switch e.group {
+	case groupMerge:
+		if m.Item("Stage All Merge Changes").Disabled(busy).Chosen() {
+			g.stageRows(e.rows)
+		}
+	case groupStaged:
+		if m.Item("Unstage All Changes").Disabled(busy).Chosen() {
+			g.unstage(rowPaths(e.rows)...)
+		}
+	default:
+		if m.Item("Discard All Changes").Disabled(busy).Chosen() {
+			g.rollback(e.rows)
+		}
+		if m.Item("Stage All Changes").Disabled(busy).Chosen() {
+			g.stageRows(e.rows)
+		}
+	}
+	if g.changes.tree {
+		m.Separator()
+		if m.Item("Collapse All").Chosen() {
+			g.changes.collapseGroup(e.group)
+		}
+	}
+	m.Separator()
+	if e.group == groupMerge {
+		g.menuRun(m, "git.resolveConflicts", false)
+		return
+	}
+	if paths := shelvable(e.rows); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(g.busy != "").Chosen() {
+		g.askShelve(paths)
+	}
+}
+
+func (g *Git) extraChangeItems(c *ui.Context, m *ui.Menu, e changeEntry, rows []changeRow) {
+	busy := g.busy != ""
+	file := e.kind == entryFile
+	single := file && len(rows) == 1
 	if single && e.group == groupMerge {
 		path := rows[0].file.Path
+		if m.Item("Open Merge Editor").Chosen() {
+			g.openMergeTool(path)
+		}
 		if m.Item("Accept Yours").Disabled(busy).Chosen() {
 			g.acceptSide(path, true, false)
 		}
@@ -51,32 +117,16 @@ func (g *Git) changeMenu(c *ui.Context, m *ui.Menu, e changeEntry) {
 			g.acceptSide(path, false, false)
 		}
 	}
-	if len(merge)+len(changes) > 0 && m.Item("Stage Changes").Disabled(busy).Chosen() {
-		g.stage(rowPaths(append(merge, changes...))...)
-	}
-	if len(staged) > 0 && m.Item("Unstage Changes").Disabled(busy).Chosen() {
-		g.unstage(rowPaths(staged)...)
-	}
-	if len(changes) > 0 && m.Item(discardLabel(changes)).Danger().Disabled(busy).Chosen() {
-		g.rollback(changes)
-	}
-	if paths := shelvable(append(staged, changes...)); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(busy).Chosen() {
+	if paths := shelvable(append(rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)...)); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(busy).Chosen() {
 		g.askShelve(paths)
 	}
 	if !single {
 		return
 	}
 	r := rows[0]
-	if r.untracked() {
-		m.Separator()
-		if m.Item("Add to .gitignore").Chosen() {
-			g.addToIgnore(r.file.Path)
-		}
-		if m.Item("Add to .git/info/exclude").Chosen() {
-			g.addToExclude(r.file.Path)
-		}
+	if r.group == groupChanges && m.Item("Add to .git/info/exclude").Chosen() {
+		g.addToExclude(r.file.Path)
 	}
-	m.Separator()
 	if m.Item("Show History").Disabled(r.untracked()).Chosen() {
 		g.fileHistory(r.file.Path)
 	}
@@ -88,13 +138,28 @@ func (g *Git) changeMenu(c *ui.Context, m *ui.Menu, e changeEntry) {
 	}
 }
 
-func discardLabel(rows []changeRow) string {
-	for _, r := range rows {
-		if !r.untracked() {
-			return "Discard Changes"
+func (g *Git) ignorePaths(e changeEntry) []string {
+	s := &g.changes
+	entries := []changeEntry{e}
+	if s.sel.Has(e.key) && s.sel.Len() > 1 {
+		entries = entries[:0]
+		for _, x := range s.entries {
+			if s.sel.Has(x.key) {
+				entries = append(entries, x)
+			}
 		}
 	}
-	return "Delete Files"
+	var out []string
+	for _, x := range entries {
+		switch {
+		case x.group != groupChanges:
+		case x.kind == entryFile:
+			out = append(out, x.rows[0].file.Path)
+		case x.kind == entryDir:
+			out = append(out, x.path)
+		}
+	}
+	return out
 }
 
 func shelvable(rows []changeRow) []string {
@@ -107,36 +172,6 @@ func shelvable(rows []changeRow) []string {
 		}
 	}
 	return paths
-}
-
-func (g *Git) rollback(rows []changeRow) {
-	if len(rows) == 0 {
-		return
-	}
-	p := planRollback(rows)
-	q := question{
-		message:     "Discard the changes in " + plural.Count(len(rows), "file", "files") + "?",
-		detail:      "Your local changes are lost.",
-		action:      "Discard",
-		destructive: true,
-	}
-	if len(rows) == 1 {
-		q.message = fmt.Sprintf("Discard the changes in %s?", rows[0].file.Path)
-	}
-	if len(p.untracked) == len(rows) {
-		q.message, q.detail, q.action = "Delete "+plural.Count(len(rows), "untracked file", "untracked files")+"?", "The files are deleted from the disk.", "Delete"
-	}
-	g.confirm(q, func() {
-		g.doSimple("Discard", func(ctx context.Context, r repo) error {
-			if err := r.UnstageFiles(ctx, p.unstage...); err != nil {
-				return err
-			}
-			if err := r.Discard(ctx, p.discard...); err != nil {
-				return err
-			}
-			return r.DiscardUntracked(ctx, p.untracked...)
-		}, func() { g.reloadBuffers(append(p.discard, p.untracked...)) })
-	})
 }
 
 func (g *Git) reloadBuffers(paths []string) {
@@ -154,9 +189,14 @@ func (g *Git) reloadBuffers(paths []string) {
 	}
 }
 
-func (g *Git) addToIgnore(rel string) {
+func (g *Git) addToIgnore(rels ...string) {
 	g.doSimple("Add to .gitignore", func(_ context.Context, r repo) error {
-		return appendIgnoreFile(filepath.Join(r.WorkDir(), ignoreFileName), rel)
+		for _, rel := range rels {
+			if err := appendIgnoreFile(filepath.Join(r.WorkDir(), ignoreFileName), rel); err != nil {
+				return err
+			}
+		}
+		return nil
 	}, nil)
 }
 

@@ -62,7 +62,7 @@ func TestCommitClearsTheSavedDraft(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "c1", Files: []git.FileStatus{{Path: "a.txt", Index: 'M', WorkTree: '.'}}}}
 	g, h := newFakeGit(t, r)
 	g.commit.message = savedDraft
-	g.doCommit(commitSmart, afterNone)
+	g.startCommit(commitOpts{})
 	h.drain(t, func() bool { return r.called("commit") && g.commit.message == "" })
 	var cm savedCommit
 	if !session.NewMemento(h.ProjectState().Snapshot()).Load(commitStateKey, &cm) || cm.Message != "" || len(cm.History) != 1 {
@@ -118,7 +118,7 @@ func TestDiffLayoutChoiceIsRememberedGlobally(t *testing.T) {
 
 func TestStackedDiffRemembersLayoutAndTree(t *testing.T) {
 	g, h, _ := stackRepo(t)
-	g.openDiffWith(diffSource{kind: diffWorkTree, path: "a.txt"}, false, true)
+	g.openGroupAt(groupChanges, "a.txt", false, true)
 	tab := loadedTab(t, g, h, changesTabID)
 	tt := newTester(g, tab.render)
 	tt.Frame()
@@ -152,9 +152,9 @@ func TestRestoredTabsWaitForTheRepository(t *testing.T) {
 			<-release
 			return r, nil
 		},
-		initRepo: func(context.Context, string) error { return nil },
+		initRepo: func(context.Context, string, string) error { return nil },
 		watch:    func(context.Context, string, func()) {},
-		ask:      func(*mygo.Window, question) bool { return true },
+		ask:      func(*mygo.Window, question) int { return 0 },
 	})
 	t.Cleanup(g.Close)
 	for _, id := range []string{"git-compare:main...dev", "git-compare-local:main", "git-merge:a.txt"} {

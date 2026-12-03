@@ -86,6 +86,7 @@ func (w *Workspace) content(c *ui.Context, g *layout.Group, tab *layout.Tab) {
 		w.applyDiffBase(tab)
 		editor.View(c.Key(tab.ID), tab.Editor).Grow(1).FillWidth().Label(w.tabTitle(tab.Path)).Bind(&tab.Handle)
 		w.focusContent(c, g, tab, &tab.Handle)
+		w.commitMessageActions(c, tab)
 	}
 }
 

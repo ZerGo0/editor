@@ -14,7 +14,7 @@ import (
 const (
 	blameEllipsis    = "…"
 	blameGap         = "    "
-	notCommittedText = "Not committed yet"
+	notCommittedText = "Not Committed Yet"
 )
 
 type blameOptions struct {

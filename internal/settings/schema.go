@@ -43,59 +43,96 @@ const (
 var Categories = []string{CategoryEditor, CategoryFiles, CategorySearch, CategoryWorkbench, CategoryWindow, CategoryGit, CategoryDiff, CategoryGitHub, CategoryMarkdown}
 
 const (
-	FontFamily           = "editor.fontFamily"
-	FontSize             = "editor.fontSize"
-	FontLigatures        = "editor.fontLigatures"
-	ScmInputFontSize     = "scm.inputFontSize"
-	MarkdownFontSize     = "markdown.preview.fontSize"
-	LineHeight           = "editor.lineHeight"
-	TabSize              = "editor.tabSize"
-	InsertSpaces         = "editor.insertSpaces"
-	DetectIndentation    = "editor.detectIndentation"
-	WordWrap             = "editor.wordWrap"
-	WordWrapColumn       = "editor.wordWrapColumn"
-	DiffWordWrap         = "diffEditor.wordWrap"
-	LineNumbers          = "editor.lineNumbers"
-	RenderWhitespace     = "editor.renderWhitespace"
-	Rulers               = "editor.rulers"
-	IndentGuides         = "editor.guides.indentation"
-	ScrollBeyondLastLine = "editor.scrollBeyondLastLine"
-	AutoClosingBrackets  = "editor.autoClosingBrackets"
-	Folding              = "editor.folding"
-	BracketColors        = "editor.bracketPairColorization.enabled"
-	ControlCharacters    = "editor.renderControlCharacters"
-	UnicodeInvisible     = "editor.unicodeHighlight.invisibleCharacters"
-	UnicodeAmbiguous     = "editor.unicodeHighlight.ambiguousCharacters"
-	UnicodeNonBasicASCII = "editor.unicodeHighlight.nonBasicASCII"
-	UnicodeAllowedChars  = "editor.unicodeHighlight.allowedCharacters"
-	UnicodeAllowedLocale = "editor.unicodeHighlight.allowedLocales"
-	LineHighlight        = "editor.renderLineHighlight"
-	CursorStyle          = "editor.cursorStyle"
-	AutoSave             = "files.autoSave"
-	AutoSaveDelay        = "files.autoSaveDelay"
-	TrimTrailing         = "files.trimTrailingWhitespace"
-	FinalNewline         = "files.insertFinalNewline"
-	HotExit              = "files.hotExit"
-	Exclude              = "files.exclude"
-	SearchExclude        = "search.exclude"
-	SearchUseIgnoreFiles = "search.useIgnoreFiles"
-	SearchSmartCase      = "search.smartCase"
-	EnablePreview        = "workbench.editor.enablePreview"
-	ColorTheme           = "workbench.colorTheme"
-	RestoreWindows       = "window.restoreWindows"
-	ZoomLevel            = "window.zoomLevel"
-	AutoDetectContrast   = "window.autoDetectHighContrast"
-	GitAutoFetch         = "git.autofetch"
-	GitPullMode          = "git.pullMode"
-	GitLogPageSize       = "git.logPageSize"
-	DiffIgnoreWhitespace = "diff.ignoreWhitespace"
-	DiffShowMoves        = "diff.showMoves"
-	DiffSideBySide       = "diffEditor.renderSideBySide"
-	IssueBranchTitle     = "githubIssues.issueBranchTitle"
-	IssueAssignWorking   = "githubIssues.assignWhenWorking"
-	IssueCommitFormat    = "githubIssues.workingIssueFormatScm"
-	IssueQueries         = "githubIssues.queries"
-	IssueLinkBranch      = "githubIssues.linkBranchOnGitHub"
+	FontFamily                       = "editor.fontFamily"
+	FontSize                         = "editor.fontSize"
+	FontLigatures                    = "editor.fontLigatures"
+	ScmInputFontSize                 = "scm.inputFontSize"
+	MarkdownFontSize                 = "markdown.preview.fontSize"
+	LineHeight                       = "editor.lineHeight"
+	TabSize                          = "editor.tabSize"
+	InsertSpaces                     = "editor.insertSpaces"
+	DetectIndentation                = "editor.detectIndentation"
+	WordWrap                         = "editor.wordWrap"
+	WordWrapColumn                   = "editor.wordWrapColumn"
+	DiffWordWrap                     = "diffEditor.wordWrap"
+	LineNumbers                      = "editor.lineNumbers"
+	RenderWhitespace                 = "editor.renderWhitespace"
+	Rulers                           = "editor.rulers"
+	IndentGuides                     = "editor.guides.indentation"
+	ScrollBeyondLastLine             = "editor.scrollBeyondLastLine"
+	AutoClosingBrackets              = "editor.autoClosingBrackets"
+	Folding                          = "editor.folding"
+	BracketColors                    = "editor.bracketPairColorization.enabled"
+	ControlCharacters                = "editor.renderControlCharacters"
+	UnicodeInvisible                 = "editor.unicodeHighlight.invisibleCharacters"
+	UnicodeAmbiguous                 = "editor.unicodeHighlight.ambiguousCharacters"
+	UnicodeNonBasicASCII             = "editor.unicodeHighlight.nonBasicASCII"
+	UnicodeAllowedChars              = "editor.unicodeHighlight.allowedCharacters"
+	UnicodeAllowedLocale             = "editor.unicodeHighlight.allowedLocales"
+	LineHighlight                    = "editor.renderLineHighlight"
+	CursorStyle                      = "editor.cursorStyle"
+	AutoSave                         = "files.autoSave"
+	AutoSaveDelay                    = "files.autoSaveDelay"
+	TrimTrailing                     = "files.trimTrailingWhitespace"
+	FinalNewline                     = "files.insertFinalNewline"
+	HotExit                          = "files.hotExit"
+	Exclude                          = "files.exclude"
+	SearchExclude                    = "search.exclude"
+	SearchUseIgnoreFiles             = "search.useIgnoreFiles"
+	SearchSmartCase                  = "search.smartCase"
+	EnablePreview                    = "workbench.editor.enablePreview"
+	ColorTheme                       = "workbench.colorTheme"
+	RestoreWindows                   = "window.restoreWindows"
+	ZoomLevel                        = "window.zoomLevel"
+	AutoDetectContrast               = "window.autoDetectHighContrast"
+	GitAutoFetch                     = "git.autofetch"
+	GitPullMode                      = "git.pullMode"
+	GitConfirmSync                   = "git.confirmSync"
+	GitRebaseWhenSync                = "git.rebaseWhenSync"
+	GitEnableStatusBarSync           = "git.enableStatusBarSync"
+	GitFollowTagsWhenSync            = "git.followTagsWhenSync"
+	GitReplaceTagsWhenPull           = "git.replaceTagsWhenPull"
+	GitIgnoreRebaseWarning           = "git.ignoreRebaseWarning"
+	GitFetchOnPull                   = "git.fetchOnPull"
+	GitPruneOnFetch                  = "git.pruneOnFetch"
+	GitPullTags                      = "git.pullTags"
+	GitAutoStash                     = "git.autoStash"
+	GitAllowForcePush                = "git.allowForcePush"
+	GitUseForcePushWithLease         = "git.useForcePushWithLease"
+	GitUseForcePushIfIncludes        = "git.useForcePushIfIncludes"
+	GitConfirmForcePush              = "git.confirmForcePush"
+	GitShowPushSuccessNotification   = "git.showPushSuccessNotification"
+	GitLogPageSize                   = "git.logPageSize"
+	GitDiscardUntrackedToTrash       = "git.discardUntrackedChangesToTrash"
+	GitOpenDiffOnClick               = "git.openDiffOnClick"
+	GitShowInlineOpenFileAction      = "git.showInlineOpenFileAction"
+	GitEnableSmartCommit             = "git.enableSmartCommit"
+	GitSuggestSmartCommit            = "git.suggestSmartCommit"
+	GitSmartCommitChanges            = "git.smartCommitChanges"
+	GitPostCommitCommand             = "git.postCommitCommand"
+	GitRememberPostCommitCommand     = "git.rememberPostCommitCommand"
+	GitPromptToSaveFilesBeforeCommit = "git.promptToSaveFilesBeforeCommit"
+	GitUseEditorAsCommitInput        = "git.useEditorAsCommitInput"
+	GitAllowNoVerifyCommit           = "git.allowNoVerifyCommit"
+	GitConfirmNoVerifyCommit         = "git.confirmNoVerifyCommit"
+	GitAlwaysSignOff                 = "git.alwaysSignOff"
+	GitEnableCommitSigning           = "git.enableCommitSigning"
+	GitConfirmEmptyCommits           = "git.confirmEmptyCommits"
+	GitBlameStatusBarItem            = "git.blame.statusBarItem.enabled"
+	GitBlameStatusBarTemplate        = "git.blame.statusBarItem.template"
+	GitBlameEditorDecoration         = "git.blame.editorDecoration.enabled"
+	GitBlameDecorationTemplate       = "git.blame.editorDecoration.template"
+	GitCommitShortHashLength         = "git.commitShortHashLength"
+	GitPromptToSaveFilesBeforeStash  = "git.promptToSaveFilesBeforeStash"
+	GitDefaultBranchName             = "git.defaultBranchName"
+	DiffIgnoreWhitespace             = "diff.ignoreWhitespace"
+	DiffShowMoves                    = "diff.showMoves"
+	DiffSideBySide                   = "diffEditor.renderSideBySide"
+	IssueBranchTitle                 = "githubIssues.issueBranchTitle"
+	IssueAssignWorking               = "githubIssues.assignWhenWorking"
+	IssueCommitFormat                = "githubIssues.workingIssueFormatScm"
+	IssueQueries                     = "githubIssues.queries"
+	IssueLinkBranch                  = "githubIssues.linkBranchOnGitHub"
 )
 
 const (
@@ -137,6 +174,17 @@ const (
 	PullRebase = "rebase"
 	PullFFOnly = "ff-only"
 
+	SmartCommitAll     = "all"
+	SmartCommitTracked = "tracked"
+
+	PostCommitNone = "none"
+	PostCommitPush = "push"
+	PostCommitSync = "sync"
+
+	SaveBeforeCommitAlways = "always"
+	SaveBeforeCommitStaged = "staged"
+	SaveBeforeCommitNever  = "never"
+
 	DiffWhitespaceNone        = "none"
 	DiffWhitespaceTrim        = "trim"
 	DiffWhitespaceIgnore      = "ignore"
@@ -167,6 +215,14 @@ const (
 	defaultLogPageSize   = 300
 	minLogPageSize       = 50
 	maxLogPageSize       = 5000
+	minShortHashLength   = 7
+	maxShortHashLength   = 40
+)
+
+const (
+	DefaultBlameStatusBarTemplate  = "${authorName} (${authorDateAgo})"
+	DefaultBlameDecorationTemplate = "${subject}, ${authorName} (${authorDateAgo})"
+	blameTemplateVariables         = " Variables: ${hash}, ${hashShort}, ${subject}, ${authorName}, ${authorEmail}, ${authorDate}, ${authorDateAgo}."
 )
 
 var Defs = []Def{
@@ -212,7 +268,44 @@ var Defs = []Def{
 	{Key: ZoomLevel, Title: "Zoom Level", Description: "Controls the zoom of all windows. 0 is 100%, each step up or down zooms 20% larger or smaller.", Category: CategoryWindow, Kind: Int, Default: 0, Min: -maxZoomLevel, Max: maxZoomLevel, AppWide: true},
 	{Key: GitAutoFetch, Title: "Autofetch", Description: "Controls the minutes between automatic fetches of all remotes. 0 turns autofetch off.", Category: CategoryGit, Kind: Int, Default: 0, Min: 0, Max: maxAutoFetchMinutes},
 	{Key: GitPullMode, Title: "Pull Mode", Description: "Controls how Pull and Update Project join the remote changes.", Category: CategoryGit, Kind: Enum, Default: PullMerge, Options: []string{PullMerge, PullRebase, PullFFOnly}, Labels: map[string]string{PullMerge: "Merge", PullRebase: "Rebase", PullFFOnly: "Fast-Forward Only"}},
+	{Key: GitConfirmSync, Title: "Confirm Sync", Description: "Confirm before synchronizing Git repositories.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitRebaseWhenSync, Title: "Rebase When Sync", Description: "Force Git to use rebase when running the sync command.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitEnableStatusBarSync, Title: "Enable Status Bar Sync", Description: "Controls whether the Git Sync command appears in the status bar.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitFollowTagsWhenSync, Title: "Follow Tags When Sync", Description: "Push all annotated tags when running the sync command.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitReplaceTagsWhenPull, Title: "Replace Tags When Pull", Description: "Automatically replace the local tags with the remote tags in case of a conflict when running the pull command.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitIgnoreRebaseWarning, Title: "Ignore Rebase Warning", Description: "Ignores the warning when it looks like the branch might have been rebased when pulling.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitFetchOnPull, Title: "Fetch On Pull", Description: "When enabled, fetch all branches when pulling. Otherwise, fetch just the current one.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitPruneOnFetch, Title: "Prune On Fetch", Description: "Prune when fetching.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitPullTags, Title: "Pull Tags", Description: "Fetch all tags when pulling.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitAutoStash, Title: "Auto Stash", Description: "Stash any changes before pulling and restore them after successful pull.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitAllowForcePush, Title: "Allow Force Push", Description: "Controls whether force push (with or without lease) is enabled.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitUseForcePushWithLease, Title: "Use Force Push With Lease", Description: "Controls whether force pushing uses the safer force-with-lease variant.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitUseForcePushIfIncludes, Title: "Use Force Push If Includes", Description: "Controls whether force pushing uses the safer force-if-includes variant. Note: This setting requires the 'git.useForcePushWithLease' setting to be enabled, and Git version 2.30.0 or later.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitConfirmForcePush, Title: "Confirm Force Push", Description: "Controls whether to ask for confirmation before force-pushing.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitShowPushSuccessNotification, Title: "Show Push Success Notification", Description: "Controls whether to show a notification when a push is successful.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitEnableSmartCommit, Title: "Enable Smart Commit", Description: "Commit all changes when there are no staged changes.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitSuggestSmartCommit, Title: "Suggest Smart Commit", Description: "Suggests to enable smart commit (commit all changes when there are no staged changes).", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitSmartCommitChanges, Title: "Smart Commit Changes", Description: "Control which changes are automatically staged by Smart Commit.", Category: CategoryGit, Kind: Enum, Default: SmartCommitAll, Options: []string{SmartCommitAll, SmartCommitTracked}, Labels: map[string]string{SmartCommitAll: "Automatically stage all changes.", SmartCommitTracked: "Automatically stage tracked changes only."}},
+	{Key: GitPostCommitCommand, Title: "Post Commit Command", Description: "Run a git command after a successful commit.", Category: CategoryGit, Kind: Enum, Default: PostCommitNone, Options: []string{PostCommitNone, PostCommitPush, PostCommitSync}, Labels: map[string]string{PostCommitNone: "Don't run any command after a commit.", PostCommitPush: "Run 'git push' after a successful commit.", PostCommitSync: "Run 'git pull' and 'git push' after a successful commit."}},
+	{Key: GitRememberPostCommitCommand, Title: "Remember Post Commit Command", Description: "Remember the last git command that ran after a commit.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitPromptToSaveFilesBeforeCommit, Title: "Prompt to Save Files before Commit", Description: "Controls whether Git should check for unsaved files before committing.", Category: CategoryGit, Kind: Enum, Default: SaveBeforeCommitAlways, Options: []string{SaveBeforeCommitAlways, SaveBeforeCommitStaged, SaveBeforeCommitNever}, Labels: map[string]string{SaveBeforeCommitAlways: "Check for any unsaved files.", SaveBeforeCommitStaged: "Check only for unsaved staged files.", SaveBeforeCommitNever: "Disable this check."}},
+	{Key: GitUseEditorAsCommitInput, Title: "Use Editor as Commit Input", Description: "Controls whether a full text editor will be used to author commit messages, whenever no message is provided in the commit input box.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitAllowNoVerifyCommit, Title: "Allow No Verify Commit", Description: "Controls whether commits without running pre-commit and commit-msg hooks are allowed.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitConfirmNoVerifyCommit, Title: "Confirm No Verify Commit", Description: "Controls whether to ask for confirmation before committing without verification.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitAlwaysSignOff, Title: "Always Sign Off", Description: "Controls the signoff flag for all commits.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitEnableCommitSigning, Title: "Enable Commit Signing", Description: "Enables commit signing with GPG, X.509, or SSH.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitConfirmEmptyCommits, Title: "Confirm Empty Commits", Description: "Always confirm the creation of empty commits for the 'Git: Commit Empty' command.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitBlameStatusBarItem, Title: "Blame: Status Bar Item", Description: "Controls whether to show blame information in the status bar.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitBlameStatusBarTemplate, Title: "Blame: Status Bar Item Template", Description: "Template for the blame information status bar item." + blameTemplateVariables, Category: CategoryGit, Kind: String, Default: DefaultBlameStatusBarTemplate},
+	{Key: GitBlameEditorDecoration, Title: "Blame: Editor Decoration", Description: "Controls whether to show blame information in the editor using editor decorations.", Category: CategoryGit, Kind: Bool, Default: false},
+	{Key: GitBlameDecorationTemplate, Title: "Blame: Editor Decoration Template", Description: "Template for the blame information editor decoration." + blameTemplateVariables, Category: CategoryGit, Kind: String, Default: DefaultBlameDecorationTemplate},
+	{Key: GitCommitShortHashLength, Title: "Commit Short Hash Length", Description: "Controls the length of the commit short hash.", Category: CategoryGit, Kind: Int, Default: minShortHashLength, Min: minShortHashLength, Max: maxShortHashLength},
+	{Key: GitPromptToSaveFilesBeforeStash, Title: "Prompt to Save Files before Stash", Description: "Controls whether Git should check for unsaved files before stashing changes.", Category: CategoryGit, Kind: Enum, Default: SaveBeforeCommitAlways, Options: []string{SaveBeforeCommitAlways, SaveBeforeCommitStaged, SaveBeforeCommitNever}, Labels: map[string]string{SaveBeforeCommitAlways: "Check for any unsaved files.", SaveBeforeCommitStaged: "Check only for unsaved staged files.", SaveBeforeCommitNever: "Disable this check."}},
+	{Key: GitDefaultBranchName, Title: "Default Branch Name", Description: "The name of the default branch (example: main, trunk, development) when initializing a new Git repository. When set to empty, the default branch name configured in Git will be used. Note: Requires Git version 2.28.0 or later.", Category: CategoryGit, Kind: String, Default: "main"},
 	{Key: GitLogPageSize, Title: "Log Page Size", Description: "Controls the number of commits the Git log loads at a time.", Category: CategoryGit, Kind: Int, Default: defaultLogPageSize, Min: minLogPageSize, Max: maxLogPageSize},
+	{Key: GitDiscardUntrackedToTrash, Title: "Discard Untracked Changes to Trash", Description: "Controls whether discarding untracked changes moves the file(s) to the Trash instead of deleting them permanently.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitOpenDiffOnClick, Title: "Open Diff on Click", Description: "Controls whether the diff editor should be opened when clicking a change. Otherwise the regular editor will be opened.", Category: CategoryGit, Kind: Bool, Default: true},
+	{Key: GitShowInlineOpenFileAction, Title: "Show Inline Open File Action", Description: "Controls whether to show an inline Open File action in the Git changes view.", Category: CategoryGit, Kind: Bool, Default: true},
 	{Key: ScmInputFontSize, Title: "Input Font Size", Description: "Controls the font size of the commit message input, in points.", Category: CategoryGit, Kind: Int, Default: defaultFontSize, Min: minFontSize, Max: maxFontSize},
 	{Key: DiffIgnoreWhitespace, Title: "Ignore Whitespace", Description: "Controls which whitespace changes diffs hide.", Category: CategoryDiff, Kind: Enum, Default: DiffWhitespaceNone, Options: []string{DiffWhitespaceNone, DiffWhitespaceTrim, DiffWhitespaceIgnore, DiffWhitespaceIgnoreBlank}, AppWide: true, Labels: map[string]string{DiffWhitespaceNone: "None", DiffWhitespaceTrim: "Trailing Whitespace", DiffWhitespaceIgnore: "All Whitespace", DiffWhitespaceIgnoreBlank: "All Whitespace and Blank Lines"}},
 	{Key: DiffSideBySide, Title: "Render Side by Side", Description: "Controls whether diffs show side by side or inline (unified). The layout you last chose in a diff overrides it.", Category: CategoryDiff, Kind: Bool, Default: true},

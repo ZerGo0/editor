@@ -65,6 +65,7 @@ type Workspace struct {
 	search         searchState
 	tools          toolState
 	virtual        map[string]*virtualTab
+	commitMessages map[string]func()
 	insights       insightState
 	reviews        map[string]*reviewui.Tab
 	history        *history.UI
@@ -187,6 +188,7 @@ func (w *Workspace) Attach(win *mygo.Window) {
 }
 
 func (w *Workspace) Close() {
+	w.finishCommitMessages(nil)
 	w.cancel()
 	w.stopBackupTimers()
 	if w.search.timer != nil {

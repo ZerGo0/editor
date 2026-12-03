@@ -16,8 +16,9 @@ const (
 )
 
 type savedCommit struct {
-	Message string   `json:"message,omitempty"`
-	History []string `json:"history,omitempty"`
+	Message string      `json:"message,omitempty"`
+	History []string    `json:"history,omitempty"`
+	Post    postCommand `json:"post,omitempty"`
 }
 
 type savedLogFilter struct {
@@ -60,6 +61,7 @@ func (g *Git) restoreState() {
 	if project.Load(commitStateKey, &cm) {
 		g.commit.message = cm.Message
 		g.commit.history = cm.History[:min(len(cm.History), messageHistoryLimit)]
+		g.commit.post = cm.Post
 	}
 	var f savedLogFilter
 	if project.Load(logFilterKey, &f) {
@@ -74,7 +76,9 @@ func (g *Git) restoreState() {
 	g.viewed = multidiff.NewMemory(marks...)
 	g.restoreLayout()
 	g.loadDiffPrefs()
-	project.Track(commitStateKey, func() any { return savedCommit{Message: g.messageWithoutAmend(), History: g.commit.history} })
+	project.Track(commitStateKey, func() any {
+		return savedCommit{Message: g.commit.message, History: g.commit.history, Post: g.commit.post}
+	})
 	project.Track(logFilterKey, func() any {
 		f := g.log.filter
 		return savedLogFilter{Text: f.text, Branch: f.branch, Author: f.author, Path: f.path}

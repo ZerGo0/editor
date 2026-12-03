@@ -2,9 +2,11 @@ package gitui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,17 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	cleanup()
 	os.Exit(code)
+}
+
+func statusOf(files ...git.FileStatus) *git.Status {
+	return &git.Status{Branch: "main", OID: "a", Upstream: "origin/main", Files: files}
+}
+
+func repoWith(t *testing.T, files ...git.FileStatus) (*Git, *fakeHost, *fakeRepo) {
+	t.Helper()
+	r := &fakeRepo{status: statusOf(files...)}
+	g, h := newFakeGit(t, r)
+	return g, h, r
 }
 
 func tempDir(t testing.TB) string {
@@ -54,21 +67,30 @@ func commitAll(t testing.TB, dir, msg string) {
 
 type fakeHost struct {
 	host.MemoryState
-	root    string
-	updates chan func()
-	mu      sync.Mutex
-	notes   []string
-	errs    []string
-	views   map[string]string
-	asked   []string
-	answer  string
-	buffers map[string]*editor.Buffer
-	active  string
-	editor  *editor.State
-	opened  []string
-	lines   []int
-	viewID  string
-	scmOn   bool
+	root     string
+	updates  chan func()
+	mu       sync.Mutex
+	notes    []string
+	errs     []string
+	views    map[string]string
+	asked    []string
+	answer   string
+	onAsk    func(submit func(string) error)
+	buffers  map[string]*editor.Buffer
+	active   string
+	editor   *editor.State
+	opened   []string
+	lines    []int
+	viewID   string
+	scmOn    bool
+	choice   int
+	asks     []string
+	actions  map[string]func()
+	unsaved  []string
+	saved    []string
+	setting  map[string]any
+	edited   []string
+	revealed []string
 }
 
 func newFakeHost(root string) *fakeHost {
@@ -110,9 +132,56 @@ func (h *fakeHost) ShowError(title string, err error) {
 
 func (h *fakeHost) Ask(title, _, _ string, submit func(string) error) {
 	h.asked = append(h.asked, title)
+	if h.onAsk != nil {
+		h.onAsk(submit)
+		return
+	}
 	if h.answer != "" {
 		_ = submit(h.answer)
 	}
+}
+
+func (h *fakeHost) NotifyAction(title, _, _ string, onAction func()) {
+	if h.actions == nil {
+		h.actions = map[string]func(){}
+	}
+	h.actions[title] = onAction
+}
+
+func (h *fakeHost) UnsavedFiles() []string { return h.unsaved }
+
+func (h *fakeHost) SaveFiles(paths []string) bool {
+	h.saved = append(h.saved, paths...)
+	return true
+}
+
+func (h *fakeHost) UpdateSetting(key string, value any) {
+	if h.setting == nil {
+		h.setting = map[string]any{}
+	}
+	h.setting[key] = value
+}
+
+func (h *fakeHost) EditCommitMessage(path string, done func()) {
+	h.edited = append(h.edited, path)
+	done()
+}
+
+func (h *fakeHost) RevealInExplorer(path string) { h.revealed = append(h.revealed, path) }
+
+func (h *fakeHost) ShowSourceControl() {}
+
+func (h *fakeHost) choose(q question) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asks = append(h.asks, q.message)
+	return h.choice
+}
+
+func (h *fakeHost) questions() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.asks)
 }
 
 func (h *fakeHost) drain(t testing.TB, done func() bool) {
@@ -164,6 +233,17 @@ type fakeRepo struct {
 	conflict []git.ConflictFile
 	blame    []git.BlameLine
 	pushed   git.PushOptions
+	pulled   git.PullOptions
+	pullErr  error
+	pushErr  error
+	rebased  bool
+	patches  []string
+	trash    []string
+	trashErr error
+
+	stashes     []git.Stash
+	unmerged    bool
+	checkoutErr error
 }
 
 func (r *fakeRepo) record(s string) {
@@ -196,7 +276,11 @@ func (r *fakeRepo) State(context.Context) (git.RepoState, error) { return git.Re
 
 func (r *fakeRepo) Branches(context.Context) ([]git.Branch, error) { return r.branches, nil }
 
-func (r *fakeRepo) Remotes(context.Context) ([]git.Remote, error) { return r.remotes, nil }
+func (r *fakeRepo) Remotes(context.Context) ([]git.Remote, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.remotes, nil
+}
 
 func (r *fakeRepo) Tags(context.Context) ([]git.Tag, error) { return r.tags, nil }
 
@@ -226,6 +310,35 @@ func (r *fakeRepo) BranchesContaining(context.Context, string) ([]string, error)
 	return []string{"main"}, nil
 }
 
+func (r *fakeRepo) trashed(path string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.trash = append(r.trash, path)
+	return r.trashErr
+}
+
+func (r *fakeRepo) Remove(_ context.Context, paths ...string) error {
+	r.record("remove " + strings.Join(paths, ","))
+	return nil
+}
+
+func (r *fakeRepo) Discard(_ context.Context, paths ...string) error {
+	r.record("discard " + strings.Join(paths, ","))
+	return nil
+}
+
+func (r *fakeRepo) UnstageFiles(_ context.Context, paths ...string) error {
+	if len(paths) > 0 {
+		r.record("unstage " + strings.Join(paths, ","))
+	}
+	return nil
+}
+
+func (r *fakeRepo) DiscardUntracked(_ context.Context, paths ...string) error {
+	r.record("clean " + strings.Join(paths, ","))
+	return nil
+}
+
 func (r *fakeRepo) StageFiles(_ context.Context, paths ...string) error {
 	r.record("stage " + strings.Join(paths, ","))
 	return nil
@@ -239,8 +352,19 @@ func (r *fakeRepo) Commit(_ context.Context, o git.CommitOptions) (string, error
 	return "abcdef1234567890", nil
 }
 
-func (r *fakeRepo) LastCommitMessage(context.Context) (string, error) {
-	return lastCommitMessage, nil
+func (r *fakeRepo) StageAll(_ context.Context, trackedOnly bool) error {
+	r.record(fmt.Sprintf("stage all tracked %t", trackedOnly))
+	return nil
+}
+
+func (r *fakeRepo) Reset(_ context.Context, rev string, _ git.ResetMode) error {
+	r.record("reset " + rev)
+	return nil
+}
+
+func (r *fakeRepo) UndoRootCommit(context.Context) error {
+	r.record("undo root")
+	return nil
 }
 
 func (r *fakeRepo) CreateBranch(_ context.Context, name, start string, checkout bool) error {
@@ -250,7 +374,62 @@ func (r *fakeRepo) CreateBranch(_ context.Context, name, start string, checkout 
 
 func (r *fakeRepo) Checkout(_ context.Context, ref string, _ bool) error {
 	r.record("checkout " + ref)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.checkoutErr
+	r.checkoutErr = nil
+	return err
+}
+
+func (r *fakeRepo) CheckoutDetached(_ context.Context, ref string) error {
+	r.record("detach " + ref)
 	return nil
+}
+
+func (r *fakeRepo) CheckoutNewTracking(_ context.Context, name string) error {
+	r.record("track " + name)
+	return nil
+}
+
+func (r *fakeRepo) Stashes(context.Context) ([]git.Stash, error) { return r.stashes, nil }
+
+func (r *fakeRepo) StashPush(_ context.Context, message string, untracked, staged bool, _ ...string) (bool, error) {
+	r.record(fmt.Sprintf("stash %q untracked %t staged %t", message, untracked, staged))
+	return true, nil
+}
+
+func (r *fakeRepo) StashApply(_ context.Context, index int, pop bool) (git.OpResult, error) {
+	r.record(fmt.Sprintf("stash apply %d pop %t", index, pop))
+	return git.OpResult{}, nil
+}
+
+func (r *fakeRepo) StashDrop(_ context.Context, index int) error {
+	r.record(fmt.Sprintf("stash drop %d", index))
+	return nil
+}
+
+func (r *fakeRepo) StashClear(context.Context) error {
+	r.record("stash clear")
+	return nil
+}
+
+func (r *fakeRepo) DeleteBranch(_ context.Context, name string, force bool) error {
+	r.record(fmt.Sprintf("delete %s force %t", name, force))
+	if !force && r.unmerged {
+		return errors.New("error: the branch '" + name + "' is not fully merged")
+	}
+	return nil
+}
+
+func (r *fakeRepo) DeleteRemoteRef(_ context.Context, remote, ref string) error {
+	r.record("delete remote " + remote + " " + ref)
+	return nil
+}
+
+func (r *fakeRepo) log() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.calls)
 }
 
 func newFakeGit(t *testing.T, r *fakeRepo) (*Git, *fakeHost) {
@@ -266,9 +445,11 @@ func newFakeGitOn(t *testing.T, r *fakeRepo, h *fakeHost) (*Git, *fakeHost) {
 	d := deps{
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return r, nil },
-		initRepo:  func(context.Context, string) error { r.record("init"); return nil },
+		initRepo:  func(_ context.Context, _, branch string) error { r.record("init " + branch); return nil },
 		watch:     func(context.Context, string, func()) {},
-		ask:       func(*mygo.Window, question) bool { return true },
+		ask:       func(_ *mygo.Window, q question) int { return h.choose(q) },
+		trash:     func(path string) error { return r.trashed(path) },
+		reveal:    func(path string) { h.revealed = append(h.revealed, path) },
 	}
 	g := newGit(h, d)
 	t.Cleanup(g.Close)
@@ -299,10 +480,52 @@ func (r *fakeRepo) Blame(context.Context, string, string, []byte) ([]git.BlameLi
 	return r.blame, nil
 }
 
+func (r *fakeRepo) Apply(_ context.Context, patch []byte, cached, reverse bool) error {
+	r.mu.Lock()
+	r.patches = append(r.patches, string(patch))
+	r.mu.Unlock()
+	r.record(fmt.Sprintf("apply cached %t reverse %t", cached, reverse))
+	return nil
+}
+
+func (r *fakeRepo) lastPatch() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.patches) == 0 {
+		return ""
+	}
+	return r.patches[len(r.patches)-1]
+}
+
 func (r *fakeRepo) OutgoingCommits(context.Context) ([]git.Commit, error) { return r.commits, nil }
 
 func (r *fakeRepo) IncomingCommits(context.Context) ([]git.Commit, error) {
 	return nil, git.ErrNoUpstream
+}
+
+func (r *fakeRepo) FetchAll(_ context.Context, prune bool, _ func(string)) error {
+	r.record(fmt.Sprintf("fetch all prune %t", prune))
+	return nil
+}
+
+func (r *fakeRepo) Fetch(_ context.Context, remote string, prune bool, _ func(string)) error {
+	r.record(fmt.Sprintf("fetch %s prune %t", remote, prune))
+	return nil
+}
+
+func (r *fakeRepo) FetchTags(_ context.Context, remote string, tags []string) error {
+	r.record("fetch tags " + remote + " " + strings.Join(tags, ","))
+	return nil
+}
+
+func (r *fakeRepo) LooksRebased(context.Context, string) bool { return r.rebased }
+
+func (r *fakeRepo) Pull(_ context.Context, o git.PullOptions) (git.OpResult, error) {
+	r.mu.Lock()
+	r.pulled = o
+	r.mu.Unlock()
+	r.record("pull")
+	return git.OpResult{}, r.pullErr
 }
 
 func (r *fakeRepo) Push(_ context.Context, o git.PushOptions) error {
@@ -310,5 +533,8 @@ func (r *fakeRepo) Push(_ context.Context, o git.PushOptions) error {
 	r.pushed = o
 	r.mu.Unlock()
 	r.record("push")
-	return nil
+	if o.Remote != "" {
+		return nil
+	}
+	return r.pushErr
 }

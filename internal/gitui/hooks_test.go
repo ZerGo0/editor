@@ -11,7 +11,7 @@ import (
 
 func TestHasChangeAt(t *testing.T) {
 	st := &git.Status{Branch: "main", OID: "head1"}
-	r := &fakeRepo{status: st, shows: map[string]string{"head1:a.go": "one\ntwo\nthree\n"}}
+	r := &fakeRepo{status: st, shows: map[string]string{":a.go": "one\ntwo\nthree\n"}}
 	g, h := newFakeGit(t, r)
 	abs := g.paths.abs("a.go")
 	h.drain(t, func() bool { return g.Base(abs) != nil })
@@ -63,16 +63,16 @@ func TestCommitTemplateFillsEmptyMessageOnce(t *testing.T) {
 
 func TestSettingsPullModeAndPageSize(t *testing.T) {
 	g, _ := newFakeGit(t, &fakeRepo{status: testStatus()})
-	if o := g.pullOptions(); g.logPageSize() != defaultLogPageSize || o.Rebase || o.FFOnly {
-		t.Fatalf("defaults: %d %+v", g.logPageSize(), g.pullOptions())
+	if o := g.pullOptions(false); g.logPageSize() != defaultLogPageSize || o.Rebase || o.FFOnly {
+		t.Fatalf("defaults: %d %+v", g.logPageSize(), g.pullOptions(false))
 	}
 	g.SetSettings(Settings{PullMode: PullRebase, LogPageSize: 50})
-	if g.logPageSize() != 50 || !g.pullOptions().Rebase || g.pullOptions().FFOnly {
-		t.Fatalf("rebase: %d %+v", g.logPageSize(), g.pullOptions())
+	if g.logPageSize() != 50 || !g.pullOptions(false).Rebase || g.pullOptions(false).FFOnly {
+		t.Fatalf("rebase: %d %+v", g.logPageSize(), g.pullOptions(false))
 	}
 	g.SetSettings(Settings{PullMode: PullFFOnly})
-	if g.logPageSize() != defaultLogPageSize || !g.pullOptions().FFOnly {
-		t.Fatalf("ff-only: %d %+v", g.logPageSize(), g.pullOptions())
+	if g.logPageSize() != defaultLogPageSize || !g.pullOptions(false).FFOnly {
+		t.Fatalf("ff-only: %d %+v", g.logPageSize(), g.pullOptions(false))
 	}
 }
 

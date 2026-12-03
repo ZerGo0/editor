@@ -3,6 +3,7 @@ package gitui
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,6 +14,12 @@ import (
 
 const progressInterval = 150 * time.Millisecond
 
+const (
+	mergeConflictNotice      = "There are merge conflicts. Please resolve them before committing your changes."
+	cherryPickConflictNotice = "There were merge conflicts while cherry picking the changes. Resolve the conflicts before committing them."
+	showChangesLabel         = "Show Changes"
+)
+
 type op struct {
 	title      string
 	banner     bool
@@ -21,6 +28,7 @@ type op struct {
 	remote     bool
 	run        func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error)
 	done       func(res git.OpResult)
+	conflict   string
 }
 
 func (o op) cancelable() bool {
@@ -60,7 +68,7 @@ func (g *Git) do(o op) {
 				return
 			}
 			if res.Stopped {
-				g.stopped(o.title)
+				g.stopped(o.conflict)
 			}
 			if o.done != nil {
 				o.done(res)
@@ -96,9 +104,11 @@ func (g *Git) doSimple(title string, run func(ctx context.Context, r repo) error
 	})
 }
 
-func (g *Git) stopped(title string) {
-	g.h.Notify(title + " stopped. Resolve the conflicts or finish the edit, then continue.")
-	g.openConflictsIfAny()
+func (g *Git) stopped(notice string) {
+	if notice == "" {
+		notice = mergeConflictNotice
+	}
+	g.h.NotifyAction(notice, "", showChangesLabel, g.h.ShowSourceControl)
 }
 
 func (g *Git) showError(title string, err error) {
@@ -140,34 +150,52 @@ func (p *progressSink) line(s string) {
 	}
 }
 
+const noChoice = -1
+
 type question struct {
 	message     string
 	detail      string
 	action      string
+	actions     []string
 	destructive bool
 }
 
+func (q question) buttons() []string {
+	if len(q.actions) > 0 {
+		return q.actions
+	}
+	return []string{q.action}
+}
+
 func (g *Git) confirm(q question, yes func()) {
+	g.choose(q, func(int) { yes() })
+}
+
+func (g *Git) choose(q question, chosen func(i int)) {
 	win := g.h.Window()
 	applog.Go(func() {
-		if g.deps.ask(win, q) {
-			g.post(yes)
+		if i := g.deps.ask(win, q); i != noChoice {
+			g.post(func() { chosen(i) })
 		}
 	})
 }
 
-func askNative(win *mygo.Window, q question) bool {
+func askNative(win *mygo.Window, q question) int {
+	buttons := q.buttons()
 	opts := mygo.MessageOptions{
 		Parent:       win,
 		Type:         mygo.MessageWarning,
 		Message:      q.message,
 		Detail:       q.detail,
-		Buttons:      []string{q.action, "Cancel"},
-		CancelButton: 1,
+		Buttons:      append(slices.Clone(buttons), "Cancel"),
+		CancelButton: len(buttons),
 	}
 	if q.destructive {
 		opts.DestructiveButtons = []int{0}
 	}
 	res, err := mygo.Dialog.Message(opts)
-	return err == nil && res.Button == 0
+	if err != nil || res.Button < 0 || res.Button >= len(buttons) {
+		return noChoice
+	}
+	return res.Button
 }

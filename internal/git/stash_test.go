@@ -98,3 +98,35 @@ func TestStashApplyConflict(t *testing.T) {
 		t.Fatalf("conflicts: %+v", conflicts)
 	}
 }
+
+func TestStashStagedLatestAndClear(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	ctx := context.Background()
+	commitFile(t, repo, "a.txt", "a\n", "init")
+	commitFile(t, repo, "b.txt", "b\n", "second")
+	put(t, repo, "a.txt", "staged\n")
+	g(t, repo, "add", "a.txt")
+	put(t, repo, "b.txt", "unstaged\n")
+	if made, err := repo.StashPush(ctx, "only staged", false, true); err != nil || !made {
+		t.Fatalf("staged stash: %v %v", made, err)
+	}
+	if got := g(t, repo, "status", "--porcelain"); got != "M b.txt" {
+		t.Fatalf("status after a staged stash = %q", got)
+	}
+	if res, err := repo.StashApply(ctx, StashLatest, true); err != nil || res.Stopped {
+		t.Fatalf("pop latest: %+v %v", res, err)
+	}
+	if left, _ := repo.Stashes(ctx); len(left) != 0 {
+		t.Fatalf("stashes after a pop: %+v", left)
+	}
+	g(t, repo, "stash", "push", "-m", "one")
+	put(t, repo, "a.txt", "again\n")
+	g(t, repo, "stash", "push", "-m", "two")
+	if err := repo.StashClear(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := repo.Stashes(ctx); len(left) != 0 {
+		t.Fatalf("stashes after a clear: %+v", left)
+	}
+}

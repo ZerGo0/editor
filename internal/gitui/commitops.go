@@ -53,19 +53,15 @@ func (g *Git) reloadAllBuffers() {
 	g.reloadBuffers(paths)
 }
 
-func (g *Git) cherryPick(cm git.Commit) {
+func (g *Git) cherryPick(rev string) {
 	g.do(op{
 		title:  "Cherry-Pick",
 		banner: true,
 		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			return r.CherryPick(ctx, cm.OID)
+			return r.CherryPick(ctx, rev)
 		},
-		done: func(res git.OpResult) {
-			if !res.Stopped {
-				g.h.Notify("Cherry-picked " + shortHash(cm.OID))
-			}
-			g.headChanged()
-		},
+		done:     func(git.OpResult) { g.headChanged() },
+		conflict: cherryPickConflictNotice,
 	})
 }
 
@@ -85,17 +81,42 @@ func (g *Git) revertCommit(cm git.Commit) {
 	})
 }
 
-func (g *Git) undoCommit(cm git.Commit) {
-	parent := cm.Parents[0]
-	g.doSimple("Undo Commit", func(ctx context.Context, r repo) error {
-		return r.Reset(ctx, parent, git.ResetSoft)
-	}, func() {
-		if strings.TrimSpace(g.commit.message) == "" {
-			g.commit.message = fullMessage(cm)
-		}
-		g.headChanged()
-		g.focusCommit()
+func (g *Git) undoLastCommit() {
+	if st := g.snap.status; st == nil || st.OID == "" {
+		g.h.Notify("Can't undo because HEAD doesn't point to any commit.")
+		return
+	}
+	r := g.repo
+	applog.Go(func() {
+		commits, err := r.Log(g.ctx, git.LogOptions{Revs: []string{headRev}, Max: 1})
+		g.post(func() {
+			switch {
+			case err != nil:
+				g.showError("Cannot undo the last commit", err)
+			case len(commits) > 0:
+				g.undoCommit(commits[0])
+			}
+		})
 	})
+}
+
+func (g *Git) undoCommit(cm git.Commit) {
+	run := func() {
+		g.doSimple("Undo Commit", func(ctx context.Context, r repo) error {
+			if len(cm.Parents) == 0 {
+				return r.UndoRootCommit(ctx)
+			}
+			return r.Reset(ctx, cm.Parents[0], git.ResetSoft)
+		}, func() {
+			g.commit.message = fullMessage(cm)
+			g.headChanged()
+		})
+	}
+	if len(cm.Parents) < 2 {
+		run()
+		return
+	}
+	g.confirm(question{message: "The last commit was a merge commit. Are you sure you want to undo it?", action: "Undo merge commit"}, run)
 }
 
 func fullMessage(cm git.Commit) string {
@@ -186,7 +207,7 @@ func (g *Git) pushUpTo(cm git.Commit) {
 			run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
 				return git.OpResult{}, r.PushRef(ctx, remote, refspec)
 			},
-			done: func(git.OpResult) { g.h.Notify("Pushed up to " + shortHash(cm.OID)) },
+			done: func(git.OpResult) { g.pushed() },
 		})
 	})
 }

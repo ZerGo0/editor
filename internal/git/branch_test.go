@@ -9,11 +9,11 @@ import (
 func TestParseBranchesSample(t *testing.T) {
 	t.Parallel()
 	sample := strings.Join([]string{
-		"refs/heads/main\x00aaaa\x00*\x00origin/main\x00ahead 2, behind 1\x001700000000\x00Subject one",
-		"refs/heads/gone\x00bbbb\x00 \x00origin/gone\x00gone\x001700000001\x00Subject two",
-		"refs/heads/feature/x\x00cccc\x00 \x00\x00\x001700000002\x00",
-		"refs/remotes/origin/HEAD\x00aaaa\x00 \x00\x00\x001700000000\x00x",
-		"refs/remotes/origin/main\x00aaaa\x00 \x00\x00\x001700000000\x00Subject one",
+		"refs/heads/main\x00aaaa\x00*\x00origin/main\x00ahead 2, behind 1\x001700000000\x00Subject one\x00Ada",
+		"refs/heads/gone\x00bbbb\x00 \x00origin/gone\x00gone\x001700000001\x00Subject two\x00Bob",
+		"refs/heads/feature/x\x00cccc\x00 \x00\x00\x001700000002\x00\x00Cy",
+		"refs/remotes/origin/HEAD\x00aaaa\x00 \x00\x00\x001700000000\x00x\x00Ada",
+		"refs/remotes/origin/main\x00aaaa\x00 \x00\x00\x001700000000\x00Subject one\x00Ada",
 		"",
 	}, "\n")
 	branches, err := parseBranches(sample)
@@ -29,7 +29,7 @@ func TestParseBranchesSample(t *testing.T) {
 	if !branches[1].Gone || branches[2].Name != "feature/x" || branches[2].Subject != "" {
 		t.Fatalf("others: %+v", branches[1:3])
 	}
-	if b := branches[3]; b.Name != "origin/main" || !b.Remote {
+	if b := branches[3]; b.Name != "origin/main" || !b.Remote || b.Author != "Ada" || branches[0].Author != "Ada" {
 		t.Fatalf("remote: %+v", b)
 	}
 	for _, bad := range []string{"refs/heads/x\x00a", "refs/other/x\x00a\x00 \x00\x00\x001\x00s\x00", "refs/heads/x\x00a\x00 \x00\x00sideways\x001\x00s", "refs/heads/x\x00a\x00 \x00\x00\x00nan\x00s"} {
@@ -41,11 +41,11 @@ func TestParseBranchesSample(t *testing.T) {
 
 func TestParseTagsSample(t *testing.T) {
 	t.Parallel()
-	tags, err := parseTags("refs/tags/v1\x00aaaa\x00\x001700000000\x00light\nrefs/tags/v2\x00tagobj\x00commit2\x001700000001\x00annotated\n")
+	tags, err := parseTags("refs/tags/v1\x00aaaa\x00\x001700000000\x00light\x00\x00Ada\nrefs/tags/v2\x00tagobj\x00commit2\x001700000001\x00annotated\x00Bob\x00Tagger\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tags[0].Annotated || tags[0].OID != "aaaa" || !tags[1].Annotated || tags[1].OID != "commit2" || tags[1].Subject != "annotated" {
+	if tags[0].Annotated || tags[0].OID != "aaaa" || !tags[1].Annotated || tags[1].OID != "commit2" || tags[1].Subject != "annotated" || tags[0].Author != "Ada" || tags[1].Author != "Bob" {
 		t.Fatalf("tags: %+v", tags)
 	}
 	if _, err := parseTags("bad\x00line"); err == nil {
@@ -222,5 +222,36 @@ func TestMergeFailureWithoutConflict(t *testing.T) {
 	res, err := repo.Merge(context.Background(), "no-such-branch", MergeOptions{})
 	if err == nil || res.Stopped {
 		t.Fatalf("expected a plain error: %+v %v", res, err)
+	}
+}
+
+func TestCreateBranchDoesNotTrackAndTrackingCheckoutWorks(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	ctx := context.Background()
+	base := commitFile(t, repo, "a.txt", "a\n", "base")
+	g(t, repo, "update-ref", "refs/remotes/origin/feature", base)
+	g(t, repo, "config", "remote.origin.url", "https://example.invalid/x.git")
+	g(t, repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	if err := repo.CreateBranch(ctx, "copy", "origin/feature", true); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := repo.readText(ctx, "config", "--get", "branch.copy.remote"); err == nil {
+		t.Fatalf("a branch created from a remote branch tracks %q", out)
+	}
+	if err := repo.CheckoutNewTracking(ctx, "origin/feature"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g(t, repo, "rev-parse", "--abbrev-ref", "feature@{upstream}"); got != "origin/feature" {
+		t.Fatalf("upstream = %q", got)
+	}
+	if err := repo.CheckoutDetached(ctx, base); err != nil {
+		t.Fatal(err)
+	}
+	if got := g(t, repo, "rev-parse", "--abbrev-ref", "HEAD"); got != "HEAD" {
+		t.Fatalf("expected detached HEAD, got %q", got)
+	}
+	if err := repo.CheckoutDetached(ctx, "-b"); err == nil {
+		t.Fatal("option-like ref must be rejected")
 	}
 }

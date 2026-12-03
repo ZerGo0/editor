@@ -16,18 +16,11 @@ const (
 	recentFilesCommand      = "workbench.action.showRecentFiles"
 	previewCommand          = "markdown.showPreview"
 	previewToSideCommand    = "markdown.showPreviewToSide"
-	amendCommand            = "git.amend"
-	branchesCommand         = "git.branches"
-	newBranchCommand        = "git.newBranch"
-	amendKey                = "ctrl+alt+m"
-	branchesKey             = "ctrl+shift+`"
-	newBranchKey            = "ctrl+alt+n"
 	reviewDecideCommand     = "review.decide"
 	reviewActive            = "reviewEditorActive"
 	showAllEditorsCommand   = "workbench.action.showAllEditors"
 	findUsagesCommand       = "references-view.findReferences"
 	hideToolWindowsCommand  = "workbench.action.maximizeEditorHideSidebar"
-	openDiffFileCommand     = "git.openFile2"
 	nextDiffCommand         = "workbench.action.compareEditor.nextChange"
 	previousDiffCommand     = "workbench.action.compareEditor.previousChange"
 	inDiffWhen              = "isInDiffEditor"
@@ -41,6 +34,12 @@ const (
 	openToSideCommand       = "explorer.openToSide"
 	listFindCommand         = "list.find"
 	findInFolderCommand     = "filesExplorer.findInFolder"
+	stageRangesCommand      = "git.stageSelectedRanges"
+	unstageRangesCommand    = "git.unstageSelectedRanges"
+	revertRangesCommand     = "git.revertSelectedRanges"
+	fileResourceWhen        = "editorTextFocus && resourceScheme == file || isInDiffRightEditor && resourceScheme == file"
+	indexResourceWhen       = "isInDiffEditor && isInDiffRightEditor && resourceScheme == git"
+	quickDiffWhen           = "editorTextFocus && !textCompareEditorActive"
 )
 
 var presetTables = map[string][]vscode.Entry{
@@ -56,9 +55,6 @@ var appDefaults = map[string][]Entry{
 		{Key: "cmd+shift+v", Command: previewCommand},
 		{Key: "cmd+k v", Command: previewToSideCommand},
 		{Key: "cmd+k cmd+p", Command: showAllEditorsCommand},
-		{Key: amendKey, Command: amendCommand},
-		{Key: branchesKey, Command: branchesCommand},
-		{Key: newBranchKey, Command: newBranchCommand},
 		{Key: "cmd+enter", Command: reviewDecideCommand, When: reviewActive},
 		{Key: "escape", Command: hideToastsCommand, When: toastsVisibleWhen},
 	},
@@ -68,9 +64,6 @@ var appDefaults = map[string][]Entry{
 		{Key: "ctrl+shift+a", Command: findActionCommand},
 		{Key: "ctrl+shift+v", Command: previewCommand},
 		{Key: "ctrl+k v", Command: previewToSideCommand},
-		{Key: amendKey, Command: amendCommand},
-		{Key: branchesKey, Command: branchesCommand},
-		{Key: newBranchKey, Command: newBranchCommand},
 		{Key: "ctrl+enter", Command: reviewDecideCommand, When: reviewActive},
 		{Key: "escape", Command: hideToastsCommand, When: toastsVisibleWhen},
 	},
@@ -91,12 +84,26 @@ var explorerDefaults = map[string][]Entry{
 	},
 }
 
+var gitEditorDefaults = map[string][]Entry{
+	PresetVSCode: {
+		{Key: "cmd+k cmd+alt+s", Command: stageRangesCommand, When: fileResourceWhen},
+		{Key: "cmd+k cmd+n", Command: unstageRangesCommand, When: indexResourceWhen},
+		{Key: "cmd+k cmd+r", Command: revertRangesCommand, When: fileResourceWhen},
+	},
+	PresetVSCodeWindows: {
+		{Key: "ctrl+k ctrl+alt+s", Command: stageRangesCommand, When: fileResourceWhen},
+		{Key: "ctrl+k ctrl+n", Command: unstageRangesCommand, When: indexResourceWhen},
+		{Key: "ctrl+k ctrl+r", Command: revertRangesCommand, When: fileResourceWhen},
+	},
+}
+
 var diffEditorDefaults = []Entry{
+	{Key: "alt+f3", Command: "editor.action.dirtydiff.next", When: quickDiffWhen},
+	{Key: "shift+alt+f3", Command: "editor.action.dirtydiff.previous", When: quickDiffWhen},
 	{Key: "f7", Command: "editor.action.accessibleDiffViewer.next", When: inDiffWhen},
 	{Key: "shift+f7", Command: "editor.action.accessibleDiffViewer.prev", When: inDiffWhen},
 	{Key: "alt+f5", Command: nextDiffCommand, When: inDiffWhen},
 	{Key: "shift+alt+f5", Command: previousDiffCommand, When: inDiffWhen},
-	{Key: "f4", Command: openDiffFileCommand, When: inDiffWhen},
 }
 
 var jetBrainsDefaults = map[string][]Entry{
@@ -156,6 +163,8 @@ func DefaultContext() when.Context {
 		"isLinux":                                       false,
 		"textCompareEditorActive":                       false,
 		"isInDiffEditor":                                false,
+		"isInDiffRightEditor":                           false,
+		"resourceScheme":                                "",
 		"inSearchEditor":                                false,
 		"multipleEditorGroups":                          false,
 		"isSessionsWindow":                              false,
@@ -231,6 +240,9 @@ func Defaults(preset string) []Binding {
 		out = append(out, mustBinding(e))
 	}
 	for _, e := range diffEditorDefaults {
+		out = append(out, mustBinding(e))
+	}
+	for _, e := range gitEditorDefaults[preset] {
 		out = append(out, mustBinding(e))
 	}
 	for _, e := range explorerDefaults[preset] {

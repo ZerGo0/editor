@@ -81,7 +81,7 @@ func TestPushDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.drain(t, func() bool { return r.called("push") })
-	if r.pushed.Remote != "origin" || r.pushed.Branch != "main" || r.pushed.Force {
+	if r.pushed.Remote != "origin" || r.pushed.Branch != "main" || r.pushed.Force != git.ForceNone {
 		t.Fatalf("push options = %+v", r.pushed)
 	}
 }

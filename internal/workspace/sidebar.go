@@ -170,6 +170,14 @@ func (w *Workspace) pathItems(m *ui.Menu, p string) {
 	}
 }
 
+func (w *Workspace) RevealInExplorer(p string) {
+	if fsutil.Within(w.Root, p) {
+		w.ShowSideView(ExplorerView)
+		w.tree.Reveal(p)
+		w.tree.Focus()
+	}
+}
+
 func (w *Workspace) revealInFinder(p string) {
 	mygo.Shell.ShowItemInFolder(p)
 }

@@ -13,6 +13,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	rewordMinLines = 2
+	rewordMaxLines = 6
+)
+
+func displayRev(rev string) string {
+	if isHashLike(rev) {
+		return shortHash(rev)
+	}
+	return rev
+}
+
 type rebaseState struct {
 	open     bool
 	onto     string
@@ -157,7 +169,7 @@ func (g *Git) rewordEditor(c *ui.Context) {
 		msg = it.Subject
 	}
 	secondary(c, "New message for "+shortHash(it.OID))
-	in := field.TextArea(c, "New Commit Message", &msg, field.AreaOptions{MinLines: tagMessageMinLines, MaxLines: tagMessageMaxLines, ID: "reword-" + it.OID})
+	in := field.TextArea(c, "New Commit Message", &msg, field.AreaOptions{MinLines: rewordMinLines, MaxLines: rewordMaxLines, ID: "reword-" + it.OID})
 	if in.Changed() || !ok {
 		s.messages[it.OID] = msg
 	}

@@ -8,16 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ZerGo0/editor/internal/design/token"
 )
 
 const (
 	stackFiles       = 30
 	stackLines       = 40
 	stackTarget      = 5
-	stackListLabel   = "Diffs of Changes"
-	headerSlack      = 2
 	stackWrapRepeats = 300
 )
 
@@ -29,7 +25,7 @@ func stackLinesOf(word string) string {
 	return b.String()
 }
 
-func TestSourceControlFileOpensStackedDiffAtItsHeader(t *testing.T) {
+func TestSourceControlOpenChangesShowsTheStackedDiff(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{}
 	for i := range stackFiles {
@@ -46,18 +42,9 @@ func TestSourceControlFileOpensStackedDiffAtItsHeader(t *testing.T) {
 	app.Idle(win)
 	app.Menu(win, "View", "Source Control")
 	target := fmt.Sprintf("f%02d.txt", stackTarget)
-	row := app.WaitNode(win, "changed file", func(n Node) bool { return hasName(n.Label, target) && n.Role != "treeItem" })
-	app.Click(win, row, 1)
+	app.WaitNode(win, "changed file", func(n Node) bool { return hasName(n.Label, target) && n.Role != "treeItem" })
+	openStackedChanges(app, win)
 	app.WaitNode(win, "stacked diff toolbar", Label("Diff Toolbar"))
-	app.Eventually("the file header at the top of the stack", func() bool {
-		header, ok := app.Find(win, RoleLabel("group", target))
-		stack, found := app.Find(win, RoleLabel("list", stackListLabel))
-		if !ok || !found {
-			return false
-		}
-		top := header.Bounds.Y - stack.Bounds.Y
-		return top >= -headerSlack && top <= float64(token.HeaderHeight.Px())+headerSlack
-	})
 	app.WaitNode(win, "file tree", RoleLabel("list", "Changed Files"))
 }
 
@@ -75,9 +62,10 @@ func TestAltZWrapsTheStackedDiff(t *testing.T) {
 	win := app.WaitWindow(filepath.Base(root))
 	app.Idle(win)
 	app.Menu(win, "View", "Source Control")
-	row := app.WaitNode(win, "changed file", func(n Node) bool { return hasName(n.Label, "a.txt") && n.Role != "treeItem" })
-	app.Click(win, row, 1)
+	app.WaitNode(win, "changed file", func(n Node) bool { return hasName(n.Label, "a.txt") && n.Role != "treeItem" })
+	openStackedChanges(app, win)
 	app.WaitNode(win, "stacked diff toolbar", Label("Diff Toolbar"))
+	app.Click(win, app.WaitNode(win, "changes group", func(n Node) bool { return n.Role == "listItem" && hasName(n.Label, "Changes") }), 1)
 	second := func() float64 {
 		header, ok := app.Find(win, RoleLabel("group", "b.txt"))
 		if !ok {

@@ -58,6 +58,7 @@ tag Tag01Icon
 lock LockIcon
 edit PencilEdit02Icon
 fetch CloudDownloadIcon
+cloud-upload CloudUploadIcon
 force-push ArrowUpDoubleIcon
 chevron-left ArrowLeft01Icon
 github GithubIcon

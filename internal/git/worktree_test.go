@@ -18,14 +18,14 @@ func TestWorktrees(t *testing.T) {
 	}
 	parent, _ := filepath.EvalSymlinks(t.TempDir())
 	feature := filepath.Join(parent, "wt feature")
-	if err := repo.AddWorktree(ctx, feature, "feature", true); err != nil {
+	if err := repo.AddWorktree(ctx, feature, "", "feature"); err != nil {
 		t.Fatal(err)
 	}
 	detached := filepath.Join(parent, "wt-detached")
 	g(t, repo, "worktree", "add", "--quiet", "--detach", detached)
 	existing := filepath.Join(parent, "wt-existing")
 	g(t, repo, "branch", "other")
-	if err := repo.AddWorktree(ctx, existing, "other", false); err != nil {
+	if err := repo.AddWorktree(ctx, existing, "other", ""); err != nil {
 		t.Fatal(err)
 	}
 	g(t, repo, "worktree", "lock", existing)
@@ -46,8 +46,8 @@ func TestWorktrees(t *testing.T) {
 	if tr := byPath[existing]; tr.Branch != "other" || !tr.Locked {
 		t.Fatalf("existing: %+v", tr)
 	}
-	if err := repo.AddWorktree(ctx, filepath.Join(parent, "x"), "", true); err == nil {
-		t.Fatal("new branch without name must fail")
+	if err := repo.AddWorktree(ctx, filepath.Join(parent, "x"), "-b", ""); err == nil {
+		t.Fatal("an option as the commit-ish must fail")
 	}
 	if err := repo.RemoveWorktree(ctx, feature, false); err != nil {
 		t.Fatal(err)

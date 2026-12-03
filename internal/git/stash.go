@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const StashLatest = -1
+
 const (
 	stashFormat       = "%H%x1f%ct%x1f%gd%x1f%gs"
 	stashFieldSep     = "\x1f"
@@ -61,19 +63,19 @@ func (r *Repo) Stashes(ctx context.Context) ([]Stash, error) {
 	return stashes, nil
 }
 
-func (r *Repo) StashPush(ctx context.Context, message string, includeUntracked, keepIndex bool, paths ...string) (bool, error) {
+func (r *Repo) StashPush(ctx context.Context, message string, includeUntracked, staged bool, paths ...string) (bool, error) {
 	if err := checkPaths(paths); err != nil {
 		return false, err
 	}
 	args := []string{"stash", "push"}
 	if includeUntracked {
-		args = append(args, "--include-untracked")
+		args = append(args, "-u")
 	}
-	if keepIndex {
-		args = append(args, "--keep-index")
+	if staged {
+		args = append(args, "-S")
 	}
 	if message != "" {
-		args = append(args, "--message", message)
+		args = append(args, "-m", message)
 	}
 	if len(paths) > 0 {
 		args = withPaths(args, paths)
@@ -86,16 +88,28 @@ func (r *Repo) StashPush(ctx context.Context, message string, includeUntracked, 
 }
 
 func (r *Repo) StashApply(ctx context.Context, index int, pop bool) (OpResult, error) {
-	ref, err := stashRef(index)
-	if err != nil {
-		return OpResult{}, err
+	ref := ""
+	if index != StashLatest {
+		var err error
+		if ref, err = stashRef(index); err != nil {
+			return OpResult{}, err
+		}
 	}
 	verb := "apply"
 	if pop {
 		verb = "pop"
 	}
-	out, err := r.write(ctx, "stash", verb, ref)
+	args := []string{"stash", verb}
+	if index != StashLatest {
+		args = append(args, ref)
+	}
+	out, err := r.write(ctx, args...)
 	return r.finishOp(ctx, out, err)
+}
+
+func (r *Repo) StashClear(ctx context.Context) error {
+	_, err := r.write(ctx, "stash", "clear")
+	return err
 }
 
 func (r *Repo) StashDrop(ctx context.Context, index int) error {

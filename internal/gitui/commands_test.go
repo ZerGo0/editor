@@ -23,11 +23,15 @@ func writeWorkFile(t *testing.T, dir, rel string) string {
 func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}, branches: []git.Branch{{Name: "main", Current: true}, {Name: "feature"}}}
 	g, h := newFakeGit(t, r)
-	if !g.Run("git.branchFrom") || !g.branches.open || g.branches.pick == nil {
+	h.answer = "topic name"
+	if !g.Run("git.branchFrom") || !g.branches.open || g.branches.spec.pick == nil {
 		t.Fatal("git.branchFrom did not open the ref picker")
 	}
 	tt := newTester(g, func(*ui.Context) {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("feature") })
+	if !tt.HasText("HEAD") {
+		t.Errorf("the picker has no HEAD row: %v", tt.Texts())
+	}
 	if err := tt.Click("feature"); err != nil {
 		t.Fatal(err)
 	}
@@ -35,31 +39,59 @@ func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 	if g.branches.open {
 		t.Error("the picker stayed open after a ref was chosen")
 	}
-	if s := g.newBranchDlg; !s.open || s.start != "feature" || !s.checkout {
-		t.Fatalf("name dialog = %+v, want it open from feature with checkout on", s)
+	h.drain(t, func() bool { return r.called("branch topic-name from feature checkout true") })
+	if len(h.asked) != 1 || h.asked[0] != branchNamePrompt {
+		t.Errorf("prompts = %v", h.asked)
 	}
-	g.newBranchDlg.name = "topic"
-	tt.Frame()
-	if err := tt.Click("Create"); err != nil {
+}
+
+func TestExistingBranchNameIsRejectedWithTheVSCodeText(t *testing.T) {
+	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}, branches: []git.Branch{{Name: "main", Current: true}}}
+	g, h := newFakeGit(t, r)
+	var asked func(string) error
+	h.onAsk = func(submit func(string) error) { asked = submit }
+	g.Run("git.branch")
+	if asked == nil {
+		t.Fatal("git.branch did not ask for a name")
+	}
+	if err := asked("main"); err == nil || err.Error() != `Branch "main" already exists` {
+		t.Fatalf("error = %v", err)
+	}
+	if err := asked("a b"); err != nil {
 		t.Fatal(err)
 	}
-	h.drain(t, func() bool { return r.called("branch topic from feature checkout true") })
+	h.drain(t, func() bool { return r.called("branch a-b from HEAD checkout true") })
 }
 
 func TestCheckoutAndBranchFromAreActions(t *testing.T) {
-	var ids []string
+	titles := map[string]string{}
 	for _, a := range Actions {
-		ids = append(ids, a.ID)
-		if a.ID == "git.branchFrom" && (a.Title != "Create Branch from..." || a.Category != "Git") {
-			t.Errorf("git.branchFrom = %+v", a)
-		}
+		titles[a.ID] = a.Title
 		if a.ID == "git.openFile2" && (a.Title != "Open File" || a.Category != "Git") {
 			t.Errorf("git.openFile2 = %+v", a)
 		}
 	}
-	for _, id := range []string{"git.branches", "git.branchFrom", "git.openFile2"} {
-		if !slices.Contains(ids, id) {
-			t.Errorf("no action %s", id)
+	want := map[string]string{
+		"git.checkout": "Checkout to...", "git.checkoutDetached": "Checkout to (Detached)...", "git.branch": "Create Branch...",
+		"git.branchFrom": "Create Branch From...", "git.renameBranch": "Rename Branch...", "git.deleteBranch": "Delete Branch...",
+		"git.deleteRemoteBranch": "Delete Remote Branch...", "git.merge": "Merge...", "git.rebase": "Rebase Branch...",
+		"git.createTag": "Create Tag...", "git.deleteTag": "Delete Tag...", "git.deleteRemoteTag": "Delete Remote Tag...",
+		"git.addRemote": "Add Remote...", "git.removeRemote": "Remove Remote", "git.stash": "Stash",
+		"git.stashIncludeUntracked": "Stash (Include Untracked)", "git.stashStaged": "Stash Staged", "git.stashPop": "Pop Stash...",
+		"git.stashPopLatest": "Pop Latest Stash", "git.stashApply": "Apply Stash...", "git.stashApplyLatest": "Apply Latest Stash",
+		"git.stashDrop": "Drop Stash...", "git.stashDropAll": "Drop All Stashes...", "git.stashView": "View Stash...",
+		"git.createWorktree": "Create Worktree...", "git.deleteWorktree": "Delete Worktree...", "git.mergeAbort": "Abort Merge",
+		"git.cherryPick": "Cherry Pick...", "git.cherryPickAbort": "Abort Cherry Pick", "git.cloneRecursive": "Clone (Recursive)",
+		"git.openWorktree": "Open Worktree in Current Window", "git.openWorktreeInNewWindow": "Open Worktree in New Window",
+		"git.openFile2": "Open File",
+	}
+	table := (&Git{}).actionTable()
+	for id, title := range want {
+		if titles[id] != title {
+			t.Errorf("%s = %q, want %q", id, titles[id], title)
+		}
+		if _, ok := table[id]; !ok {
+			t.Errorf("%s has no handler", id)
 		}
 	}
 }

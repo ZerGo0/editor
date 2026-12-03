@@ -2,10 +2,11 @@ package git
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 )
+
+const defaultCommitish = "HEAD"
 
 type Worktree struct {
 	Path     string
@@ -67,28 +68,24 @@ func parseWorktrees(data []byte) ([]Worktree, error) {
 	return trees, nil
 }
 
-func (r *Repo) AddWorktree(ctx context.Context, path, branch string, newBranch bool) error {
+func (r *Repo) AddWorktree(ctx context.Context, path, commitish, newBranch string) error {
 	if err := checkLocation(path); err != nil {
 		return err
 	}
-	args := []string{"worktree", "add"}
-	switch {
-	case newBranch && branch == "":
-		return errors.New("git worktree: new branch needs a name")
-	case newBranch:
-		if err := checkRef(branch); err != nil {
-			return err
-		}
-		args = append(args, "-b", branch, path)
-	case branch != "":
-		if err := checkRef(branch); err != nil {
-			return err
-		}
-		args = append(args, path, branch)
-	default:
-		args = append(args, path)
+	if commitish == "" {
+		commitish = defaultCommitish
 	}
-	_, err := r.write(ctx, args...)
+	if err := checkRef(commitish); err != nil {
+		return err
+	}
+	args := []string{"worktree", "add"}
+	if newBranch != "" {
+		if err := checkRef(newBranch); err != nil {
+			return err
+		}
+		args = append(args, "-b", newBranch)
+	}
+	_, err := r.write(ctx, append(args, path, commitish)...)
 	return err
 }
 

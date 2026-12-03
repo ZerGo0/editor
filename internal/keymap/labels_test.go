@@ -65,7 +65,7 @@ func TestJetBrainsContextKeys(t *testing.T) {
 	}
 	ctx["isInDiffEditor"], ctx["textCompareEditorActive"] = true, true
 	diff := k.In(ctx)
-	for key, want := range map[string]string{"f4": "git.openFile2", "f7": "editor.action.accessibleDiffViewer.next", "shift+f7": "editor.action.accessibleDiffViewer.prev", "alt+f5": "workbench.action.compareEditor.nextChange"} {
+	for key, want := range map[string]string{"f7": "editor.action.accessibleDiffViewer.next", "shift+f7": "editor.action.accessibleDiffViewer.prev", "alt+f5": "workbench.action.compareEditor.nextChange"} {
 		chord, _ := keymap.ParseChord(key)
 		if b, _ := diff.Lookup(chord); b.Command != want {
 			t.Errorf("in a diff %s runs %q, want %s", key, b.Command, want)
@@ -75,6 +75,25 @@ func TestJetBrainsContextKeys(t *testing.T) {
 	chord, _ := keymap.ParseChord("shift+cmd+f12")
 	if b, _ := k.In(ctx).Lookup(chord); b.Command != "workbench.action.maximizeEditorHideSidebar" {
 		t.Errorf("outside the editor text shift+cmd+f12 runs %q", b.Command)
+	}
+}
+
+func TestGitEditorKeys(t *testing.T) {
+	k := keymap.New(keymap.Defaults(keymap.PresetVSCode), nil)
+	ctx := keymap.DefaultContext()
+	ctx["resourceScheme"] = "file"
+	checks := map[string]string{"alt+f3": "editor.action.dirtydiff.next", "shift+alt+f3": "editor.action.dirtydiff.previous",
+		"cmd+k cmd+alt+s": "git.stageSelectedRanges", "cmd+k cmd+r": "git.revertSelectedRanges"}
+	for key, want := range checks {
+		chord, _ := keymap.ParseChord(key)
+		if b, _ := k.In(ctx).Lookup(chord); b.Command != want {
+			t.Errorf("%s runs %q, want %s", key, b.Command, want)
+		}
+	}
+	ctx["resourceScheme"], ctx["editorTextFocus"], ctx["isInDiffEditor"], ctx["isInDiffRightEditor"] = "git", false, true, true
+	chord, _ := keymap.ParseChord("cmd+k cmd+n")
+	if b, _ := k.In(ctx).Lookup(chord); b.Command != "git.unstageSelectedRanges" {
+		t.Errorf("cmd+k cmd+n in the index diff runs %q", b.Command)
 	}
 }
 

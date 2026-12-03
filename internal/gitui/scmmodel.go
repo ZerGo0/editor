@@ -83,6 +83,78 @@ func gitStatus(code byte) token.GitStatus {
 	return token.GitModified
 }
 
+type sortKey int
+
+const (
+	sortPath sortKey = iota
+	sortName
+	sortStatus
+)
+
+const (
+	conflictBothModified  = "UU"
+	conflictBothAdded     = "AA"
+	conflictDeletedByThem = "UD"
+	conflictDeletedByUs   = "DU"
+)
+
+var (
+	conflictTexts = map[string]string{
+		"DD":                  "Conflict: Both Deleted",
+		"AU":                  "Conflict: Added By Us",
+		conflictDeletedByThem: "Conflict: Deleted By Them",
+		"UA":                  "Conflict: Added By Them",
+		conflictDeletedByUs:   "Conflict: Deleted By Us",
+		conflictBothAdded:     "Conflict: Both Added",
+		conflictBothModified:  "Conflict: Both Modified",
+	}
+	indexTexts = map[byte]string{
+		'M': "Index Modified", 'A': "Index Added", 'D': "Index Deleted", 'R': "Index Renamed", 'C': "Index Copied", 'T': "Type Changed",
+	}
+	workTreeTexts = map[byte]string{
+		'D': "Deleted", 'A': "Intent to Add", 'R': "Intent to Rename", 'T': "Type Changed",
+	}
+)
+
+func (r changeRow) conflict() string {
+	return string([]byte{r.file.Index, r.file.WorkTree})
+}
+
+func statusText(r changeRow) string {
+	switch {
+	case r.group == groupMerge:
+		return conflictTexts[r.conflict()]
+	case r.untracked():
+		return "Untracked"
+	case r.group == groupStaged:
+		return indexTexts[r.file.Index]
+	}
+	if text, ok := workTreeTexts[r.file.WorkTree]; ok {
+		return text
+	}
+	return "Modified"
+}
+
+func sortRows(rows []changeRow, key sortKey) []changeRow {
+	if key == sortPath {
+		return rows
+	}
+	out := slices.Clone(rows)
+	slices.SortStableFunc(out, func(a, b changeRow) int {
+		var c int
+		if key == sortName {
+			c = strings.Compare(strings.ToLower(path.Base(a.file.Path)), strings.ToLower(path.Base(b.file.Path)))
+		} else {
+			c = strings.Compare(statusText(a), statusText(b))
+		}
+		if c != 0 {
+			return c
+		}
+		return strings.Compare(a.file.Path, b.file.Path)
+	})
+	return out
+}
+
 func changeGroups(st *git.Status) [groupCount][]changeRow {
 	var out [groupCount][]changeRow
 	if st == nil {
@@ -239,7 +311,7 @@ func fileEntry(r changeRow, depth int) changeEntry {
 	return changeEntry{kind: entryFile, key: r.key(), group: r.group, depth: depth, label: name, path: dir, rows: []changeRow{r}}
 }
 
-func flattenChanges(groups [groupCount][]changeRow, tree bool, closed map[string]bool) []changeEntry {
+func flattenChanges(groups [groupCount][]changeRow, tree bool, order sortKey, closed map[string]bool) []changeEntry {
 	var out []changeEntry
 	for gi, rows := range groups {
 		gr := group(gi)
@@ -253,7 +325,7 @@ func flattenChanges(groups [groupCount][]changeRow, tree bool, closed map[string
 			continue
 		}
 		if !tree {
-			for _, r := range rows {
+			for _, r := range sortRows(rows, order) {
 				out = append(out, fileEntry(r, 1))
 			}
 			continue

@@ -69,11 +69,11 @@ func splitPath(rel string) (name, dir string) {
 
 func syncLabel(ahead, behind int) string {
 	var parts []string
-	if ahead > 0 {
-		parts = append(parts, fmt.Sprintf("↑%d", ahead))
-	}
 	if behind > 0 {
-		parts = append(parts, fmt.Sprintf("↓%d", behind))
+		parts = append(parts, fmt.Sprintf("%d↓", behind))
+	}
+	if ahead > 0 {
+		parts = append(parts, fmt.Sprintf("%d↑", ahead))
 	}
 	return strings.Join(parts, " ")
 }

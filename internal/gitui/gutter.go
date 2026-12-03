@@ -2,64 +2,97 @@ package gitui
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/egoist/mygo/ui/editor"
 )
 
-const maxBases = 64
+const (
+	maxBases      = 64
+	indexFileName = "index"
+)
 
 type baseEntry struct {
-	oid     string
+	key     string
 	buf     *editor.Buffer
 	loading bool
 	missing bool
 }
 
 type untrackedCache struct {
-	status *git.Status
-	set    map[string]bool
+	status     *git.Status
+	set        map[string]bool
+	conflicted map[string]bool
+	index      string
+}
+
+func (g *Git) statusFacts() *untrackedCache {
+	st := g.snap.status
+	if g.untracked.status != st {
+		set, conflicted := map[string]bool{}, map[string]bool{}
+		for _, f := range st.Files {
+			switch {
+			case f.Conflict:
+				conflicted[f.Path] = true
+			case f.Index == codeUntracked:
+				set[f.Path] = true
+			}
+		}
+		g.untracked = untrackedCache{status: st, set: set, conflicted: conflicted, index: indexStamp(g.repo.MetaDir())}
+	}
+	return &g.untracked
+}
+
+func indexStamp(gitDir string) string {
+	info, err := os.Stat(filepath.Join(gitDir, indexFileName))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
 }
 
 func (g *Git) isUntracked(rel string) bool {
-	st := g.snap.status
-	if st == nil {
+	if g.snap.status == nil {
 		return false
 	}
-	if g.untracked.status != st {
-		set := map[string]bool{}
-		for _, f := range st.Untracked() {
-			set[f.Path] = true
-		}
-		g.untracked = untrackedCache{status: st, set: set}
-	}
-	return g.untracked.set[rel]
+	return g.statusFacts().set[rel]
 }
 
 func (g *Git) Base(path string) *editor.Buffer {
-	if !g.ready() || g.snap.status == nil || g.snap.status.OID == "" {
+	if !g.ready() || g.snap.status == nil {
 		return nil
 	}
 	rel, ok := g.paths.rel(path)
-	if !ok || g.isUntracked(rel) {
+	if !ok {
 		return nil
 	}
-	oid := g.snap.status.OID
-	if e, ok := g.bases[rel]; ok && e.oid == oid {
-		return e.buf
+	facts := g.statusFacts()
+	if facts.set[rel] || facts.conflicted[rel] {
+		return nil
 	}
-	if len(g.bases) >= maxBases {
+	key := g.snap.status.OID + ":" + facts.index
+	prev, ok := g.bases[rel]
+	if ok && prev.key == key {
+		return prev.buf
+	}
+	if !ok && len(g.bases) >= maxBases {
 		for k := range g.bases {
 			delete(g.bases, k)
 			break
 		}
 	}
-	e := &baseEntry{oid: oid, loading: true}
+	e := &baseEntry{key: key, loading: true}
+	if ok {
+		e.buf = prev.buf
+	}
 	g.bases[rel] = e
 	r := g.repo
 	applog.Go(func() {
-		data, err := r.Show(g.ctx, oid, rel)
+		data, err := r.Show(g.ctx, indexRev, rel)
 		if err == nil {
 			err = checkText(data)
 		}
@@ -69,6 +102,7 @@ func (g *Git) Base(path string) *editor.Buffer {
 			}
 			e.loading = false
 			if err != nil {
+				e.buf = nil
 				e.missing = errors.Is(err, git.ErrNotFound) || errors.Is(err, errBinary) || errors.Is(err, errTooLarge)
 				if !e.missing {
 					delete(g.bases, rel)
@@ -76,10 +110,13 @@ func (g *Git) Base(path string) *editor.Buffer {
 				return
 			}
 			text := string(data)
+			if e.buf != nil && e.buf.String() == text {
+				return
+			}
 			buf := editor.NewBuffer(text)
 			buf.SetLanguage(g.h.Language(path, text))
 			e.buf = buf
 		})
 	})
-	return nil
+	return e.buf
 }

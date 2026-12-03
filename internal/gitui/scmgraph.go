@@ -458,7 +458,7 @@ func (g *Git) graphActions(c *ui.Context) {
 		g.pull()
 	}
 	if iconButton(c, "Push", icons.Push, busy) {
-		g.pushOrOpen()
+		g.pushCurrent()
 	}
 	refreshLabel := "Refresh Graph"
 	if g.graph.outdated {

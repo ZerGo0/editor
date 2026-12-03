@@ -1,47 +1,140 @@
 package gitui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/quickinput"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	refHashLength   = 7
+	detailSeparator = " \u2022 "
+	separatorGroup  = "\u00a0"
+	moreActions     = "More Actions"
+	noMatches       = "No matching results"
+)
+
+type pickItem struct {
+	label       string
+	description string
+	icon        *ui.SVG
+	run         func()
+}
+
+type popupCommand struct {
+	label string
+	icon  *ui.SVG
+	run   func()
+}
+
+type refSpec struct {
+	title       string
+	placeholder string
+	query       refQuery
+	withHead    bool
+	actionsPage bool
+	pinCommands bool
+	emptyRow    string
+	commands    func(text string) []popupCommand
+	pick        func(e branchEntry)
+	items       []pickItem
+}
+
 type branchesState struct {
-	open      bool
-	query     string
-	input     quickinput.State
-	page      *branchEntry
-	actions   quickinput.State
-	tags      []git.Tag
-	tagsErr   error
-	gen       int
-	pick      func(ref string)
-	pickTitle string
-	choices   []string
+	open    bool
+	query   string
+	input   quickinput.State
+	page    *branchEntry
+	actions quickinput.State
+	tags    []git.Tag
+	tagsErr error
+	loaded  bool
+	gen     int
+	spec    refSpec
+}
+
+type pickRow struct {
+	item quickinput.Item
+	run  func()
+	more *branchEntry
 }
 
 func (g *Git) openBranches() {
-	g.openBranchPopup("Branches", nil, nil)
+	g.openCheckout(false)
+}
+
+func (g *Git) openCheckout(detached bool) {
+	spec := refSpec{
+		title:       checkoutTitle,
+		placeholder: "Select a branch or tag to checkout",
+		query:       refQuery{kinds: allRefKinds},
+		actionsPage: true,
+		pick:        func(e branchEntry) { g.checkoutEntry(e, detached) },
+	}
+	if detached {
+		spec.title, spec.placeholder = checkoutDetachedTitle, "Select a branch to checkout in detached mode"
+		spec.query.kinds = []branchKind{kindLocal, kindRemote}
+		spec.actionsPage = false
+	} else {
+		spec.commands = g.checkoutCommands
+	}
+	g.openRefs(spec)
+}
+
+func (g *Git) checkoutCommands(text string) []popupCommand {
+	return []popupCommand{
+		{label: "Create new branch...", icon: icons.Plus, run: func() { g.newBranchNamed(text, headRev) }},
+		{label: "Create new branch from...", icon: icons.Plus, run: func() { g.pickBranchFrom(text) }},
+		{label: "Checkout detached...", icon: icons.Commit, run: func() { g.openCheckout(true) }},
+	}
 }
 
 func (g *Git) openBranchPicker(title string, pick func(ref string), choices ...string) {
-	g.openBranchPopup(title, pick, choices)
+	spec := refSpec{title: title, placeholder: title, query: refQuery{kinds: allRefKinds}, pick: func(e branchEntry) { pick(e.name) }}
+	if len(choices) > 0 {
+		spec.pinCommands = true
+		spec.commands = func(text string) []popupCommand {
+			var cmds []popupCommand
+			for _, i := range matchOrder(text, len(choices), func(i int) string { return choices[i] }) {
+				choice := choices[i]
+				cmds = append(cmds, popupCommand{label: choice, icon: icons.History, run: func() { pick(choice) }})
+			}
+			return cmds
+		}
+	}
+	g.openRefs(spec)
 }
 
-func (g *Git) openBranchPopup(title string, pick func(ref string), choices []string) {
+func (g *Git) openItems(title, placeholder string, items []pickItem) {
+	g.openRefs(refSpec{title: title, placeholder: placeholder, items: items})
+}
+
+func (g *Git) openRefs(spec refSpec) {
 	if !g.ready() {
 		return
 	}
 	s := &g.branches
 	s.open, s.query, s.page = true, "", nil
 	s.input, s.actions = quickinput.State{}, quickinput.State{}
-	s.pick, s.pickTitle, s.choices = pick, title, choices
+	s.tags, s.tagsErr = nil, nil
+	s.spec = spec
+	if spec.withHead && g.snap.status != nil {
+		s.spec.query.head = g.snap.status.OID
+	}
 	g.refreshNow()
-	g.loadTags()
+	needTags := spec.items == nil && slices.Contains(spec.query.kinds, kindTag)
+	s.loaded = !needTags
+	if needTags {
+		g.loadTags()
+	}
 }
 
 func (g *Git) loadTags() {
@@ -52,42 +145,132 @@ func (g *Git) loadTags() {
 		tags, err := r.Tags(g.ctx)
 		g.post(func() {
 			if gen == s.gen {
-				s.tags, s.tagsErr = tags, err
+				s.tags, s.tagsErr, s.loaded = tags, err, true
 			}
 		})
 	})
 }
 
-type popupCommand struct {
-	label string
-	icon  *ui.SVG
-	run   func()
+func (g *Git) currentRefSkip() map[string]bool {
+	skip := map[string]bool{}
+	if st := g.snap.status; st != nil {
+		if st.Branch != "" {
+			skip[st.Branch] = true
+		}
+		if st.Upstream != "" {
+			skip[st.Upstream] = true
+		}
+	}
+	return skip
 }
 
-func (g *Git) popupCommands() []popupCommand {
+func (g *Git) pickRows(c *ui.Context) []pickRow {
 	s := &g.branches
-	if s.pick != nil {
-		return g.pickChoices()
+	text := strings.TrimSpace(s.query)
+	if s.spec.items != nil {
+		var rows []pickRow
+		for _, i := range matchOrder(text, len(s.spec.items), func(i int) string { return s.spec.items[i].label }) {
+			it := s.spec.items[i]
+			rows = append(rows, pickRow{item: quickinput.Item{Label: it.label, Description: it.description, Icon: it.icon}, run: it.run})
+		}
+		return rows
 	}
-	if strings.TrimSpace(s.query) != "" {
-		return nil
+	var cmds []pickRow
+	if s.spec.commands != nil {
+		for _, cmd := range s.spec.commands(text) {
+			cmds = append(cmds, pickRow{item: quickinput.Item{Label: cmd.label, Icon: cmd.icon}, run: cmd.run})
+		}
 	}
-	return []popupCommand{
-		{label: "Create Branch...", icon: icons.Plus, run: func() { g.newBranch("") }},
-		{label: "Checkout Tag or Revision...", icon: icons.Tag, run: g.checkoutRevision},
-		{label: "Manage Remotes...", icon: icons.Settings, run: g.openRemotes},
-		{label: "Fetch", icon: icons.Fetch, run: g.fetch},
+	q := s.spec.query
+	q.text = s.query
+	var picks []pickRow
+	group := ""
+	for _, e := range buildBranchEntries(g.snap.branches, s.tags, q) {
+		if e.header {
+			group = e.title
+			continue
+		}
+		picks = append(picks, g.entryRow(e, group, c.Now()))
 	}
+	if len(picks) == 0 && s.spec.emptyRow != "" && s.loaded && text == "" {
+		picks = append(picks, pickRow{item: quickinput.Item{Label: s.spec.emptyRow, Icon: icons.Info}})
+	}
+	if text == "" || s.spec.pinCommands {
+		return append(cmds, picks...)
+	}
+	if len(picks) > 0 && len(cmds) > 0 {
+		cmds[0].item.Group = separatorGroup
+	}
+	return append(picks, cmds...)
 }
 
-func (g *Git) pickChoices() []popupCommand {
+func (g *Git) entryRow(e branchEntry, group string, now time.Time) pickRow {
 	s := &g.branches
-	var cmds []popupCommand
-	for _, i := range matchOrder(strings.TrimSpace(s.query), len(s.choices), func(i int) string { return s.choices[i] }) {
-		choice, pick := s.choices[i], s.pick
-		cmds = append(cmds, popupCommand{label: choice, icon: icons.History, run: func() { pick(choice) }})
+	pick := s.spec.pick
+	it := quickinput.Item{Label: e.name, Group: group, Icon: refIcon(e.kind), Description: refDescription(e, now)}
+	row := pickRow{item: it, run: func() { pick(e) }}
+	if s.spec.actionsPage && e.kind != kindHead {
+		row.item.Action = &quickinput.Action{Icon: icons.More, Label: moreActions}
+		row.more = &e
 	}
-	return cmds
+	return row
+}
+
+func refIcon(kind branchKind) *ui.SVG {
+	switch kind {
+	case kindRemote:
+		return icons.Github
+	case kindTag:
+		return icons.Tag
+	case kindHead:
+		return icons.Commit
+	}
+	return icons.GitBranch
+}
+
+func refDescription(e branchEntry, now time.Time) string {
+	hash := refShortHash(e.oid())
+	if e.kind == kindHead {
+		return hash
+	}
+	if e.note != "" {
+		return e.note
+	}
+	var parts []string
+	when := e.branch.Time
+	if e.kind == kindTag {
+		when = e.tag.Time
+	}
+	if e.kind != kindTag && (e.branch.Upstream != "" && !e.branch.Gone) {
+		parts = append(parts, fmt.Sprintf("%d\u2193 %d\u2191", e.branch.Behind, e.branch.Ahead))
+	}
+	if !when.IsZero() {
+		parts = append(parts, ghshared.RelativeTime(now, when))
+	}
+	desc := hash
+	switch {
+	case len(parts) > 0:
+		desc = strings.Join(parts, detailSeparator)
+	case e.kind == kindTag:
+		desc = "Tag at " + hash
+	case e.kind == kindRemote:
+		desc = "Remote branch at " + hash
+	}
+	author, subject := e.branch.Author, e.branch.Subject
+	if e.kind == kindTag {
+		author, subject = e.tag.Author, e.tag.Subject
+	}
+	if author != "" && subject != "" {
+		desc += detailSeparator + strings.Join([]string{author, hash, subject}, detailSeparator)
+	}
+	return desc
+}
+
+func refShortHash(oid string) string {
+	if len(oid) > refHashLength {
+		return oid[:refHashLength]
+	}
+	return oid
 }
 
 func (g *Git) branchesPopup(c *ui.Context) {
@@ -103,76 +286,28 @@ func (g *Git) branchesPopup(c *ui.Context) {
 		g.branchPage(c, *s.page)
 		return
 	}
-	cmds := g.popupCommands()
-	entries := buildBranchEntries(g.snap.branches, s.tags, s.query)
-	items := make([]quickinput.Item, 0, len(cmds)+len(entries))
-	refs := make([]int, 0, len(entries))
-	for _, cmd := range cmds {
-		items = append(items, quickinput.Item{Label: cmd.label, Icon: cmd.icon})
+	rows := g.pickRows(c)
+	items := make([]quickinput.Item, len(rows))
+	for i, row := range rows {
+		items[i] = row.item
 	}
-	group := ""
-	for i, e := range entries {
-		if e.header {
-			group = e.title
-			continue
-		}
-		items = append(items, branchItem(e, group))
-		refs = append(refs, i)
-	}
-	empty := "No matching results"
+	empty := noMatches
 	if s.tagsErr != nil {
 		empty = "Cannot load tags: " + s.tagsErr.Error()
 	}
-	placeholder := "Select a branch or tag to check out"
-	if s.pick != nil {
-		placeholder = s.pickTitle
-	}
-	res := quickinput.View(c, s.pickTitle, &s.input, items, quickinput.Options{Placeholder: placeholder, Busy: g.busy != "", Empty: empty})
+	res := quickinput.View(c, s.spec.title, &s.input, items, quickinput.Options{Placeholder: s.spec.placeholder, Busy: g.busy != "", Empty: empty})
 	s.query = s.input.Query
 	switch {
 	case res.Closed:
 		s.open = false
-	case res.Accepted >= 0 && res.Accepted < len(cmds):
+	case res.Pressed >= 0 && res.Pressed < len(rows):
+		s.page, s.actions = rows[res.Pressed].more, quickinput.State{}
+	case res.Accepted >= 0 && res.Accepted < len(rows):
 		s.open = false
-		cmds[res.Accepted].run()
-	case res.Accepted >= len(cmds):
-		g.chooseEntry(entries[refs[res.Accepted-len(cmds)]])
+		if run := rows[res.Accepted].run; run != nil {
+			run()
+		}
 	}
-}
-
-func branchItem(e branchEntry, group string) quickinput.Item {
-	it := quickinput.Item{Label: e.name, Group: group, Icon: icons.GitBranch}
-	var details []string
-	switch {
-	case e.kind == kindTag:
-		it.Icon = icons.Tag
-	case e.branch.Current:
-		it.Icon = icons.Check
-	}
-	if s := syncLabel(e.branch.Ahead, e.branch.Behind); s != "" {
-		details = append(details, s)
-	}
-	if e.branch.Upstream != "" {
-		details = append(details, e.branch.Upstream)
-	}
-	if e.branch.Gone {
-		details = append(details, "gone")
-	}
-	it.Description = strings.Join(details, " \u2022 ")
-	return it
-}
-
-func (g *Git) chooseEntry(e branchEntry) {
-	s := &g.branches
-	if e.header {
-		return
-	}
-	if s.pick != nil {
-		s.open = false
-		s.pick(e.name)
-		return
-	}
-	s.page, s.actions = &e, quickinput.State{}
 }
 
 func (g *Git) branchPage(c *ui.Context, e branchEntry) {

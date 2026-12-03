@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -11,6 +12,12 @@ const (
 	remoteFetchSuffix = " (fetch)"
 	remotePushSuffix  = " (push)"
 	upstreamRef       = "@{upstream}"
+	rebasedMarker     = "="
+)
+
+var (
+	noUpstreamPush = regexp.MustCompile(`(?m)^fatal: The current branch .* has no upstream branch`)
+	tagClobber     = regexp.MustCompile(`(?m)^ ! \[rejected\]\s+(\S+)\s+->\s+(\S+)\s+\(would clobber existing tag\)$`)
 )
 
 type Remote struct {
@@ -19,17 +26,31 @@ type Remote struct {
 	PushURL  string
 }
 
+type ForceMode int
+
+const (
+	ForceNone ForceMode = iota
+	ForceAlways
+	ForceWithLease
+	ForceWithLeaseIfIncludes
+)
+
 type PullOptions struct {
-	Rebase   bool
-	FFOnly   bool
-	Progress func(line string)
+	Rebase    bool
+	FFOnly    bool
+	Tags      bool
+	AutoStash bool
+	Remote    string
+	Branch    string
+	Progress  func(line string)
 }
 
 type PushOptions struct {
 	Remote      string
 	Branch      string
 	SetUpstream bool
-	Force       bool
+	Force       ForceMode
+	FollowTags  bool
 	Tags        bool
 	Progress    func(line string)
 }
@@ -79,34 +100,90 @@ func progressArgs(progress func(string)) []string {
 }
 
 func (r *Repo) Fetch(ctx context.Context, remote string, prune bool, progress func(line string)) error {
-	args := append([]string{"fetch"}, progressArgs(progress)...)
-	if prune {
-		args = append(args, "--prune")
-	}
-	if remote == "" {
-		args = append(args, "--all")
-	} else {
+	var target []string
+	if remote != "" {
 		if err := checkRef(remote); err != nil {
 			return err
 		}
-		args = append(args, remote)
+		target = []string{remote}
+	}
+	return r.fetch(ctx, target, prune, progress)
+}
+
+func (r *Repo) FetchAll(ctx context.Context, prune bool, progress func(line string)) error {
+	return r.fetch(ctx, []string{"--all"}, prune, progress)
+}
+
+func (r *Repo) fetch(ctx context.Context, target []string, prune bool, progress func(line string)) error {
+	args := append([]string{"fetch"}, progressArgs(progress)...)
+	args = append(args, target...)
+	if prune {
+		args = append(args, "--prune")
 	}
 	_, err := r.run(ctx, call{progress: progress}, args...)
 	return err
+}
+
+func (r *Repo) FetchTags(ctx context.Context, remote string, tags []string) error {
+	if err := checkRef(remote); err != nil {
+		return err
+	}
+	args := []string{"fetch", "--force", remote}
+	for _, tag := range tags {
+		if err := checkRef(tag); err != nil {
+			return err
+		}
+		args = append(args, "refs/tags/"+tag+":refs/tags/"+tag)
+	}
+	_, err := r.write(ctx, args...)
+	return err
+}
+
+func TagConflicts(err error) []string {
+	var ge *Error
+	if !errors.As(err, &ge) {
+		return nil
+	}
+	var tags []string
+	for _, m := range tagClobber.FindAllStringSubmatch(ge.Stderr, -1) {
+		tags = append(tags, m[1])
+	}
+	return tags
+}
+
+func (r *Repo) LooksRebased(ctx context.Context, branch string) bool {
+	if branch != "" && checkRef(branch) != nil {
+		return false
+	}
+	out, err := r.read(ctx, "log", "--oneline", "--cherry", branch+"..."+branch+upstreamRef, "--")
+	return err == nil && strings.HasPrefix(string(out), rebasedMarker)
 }
 
 func (r *Repo) Pull(ctx context.Context, o PullOptions) (OpResult, error) {
 	if o.Rebase && o.FFOnly {
 		return OpResult{}, errors.New("git pull: rebase and fast-forward only are exclusive")
 	}
-	args := append([]string{"pull", "--no-edit"}, progressArgs(o.Progress)...)
+	args := append([]string{"pull"}, progressArgs(o.Progress)...)
+	if o.Tags {
+		args = append(args, "--tags")
+	}
+	if o.AutoStash {
+		args = append(args, "--autostash")
+	}
 	switch {
 	case o.Rebase:
-		args = append(args, "--rebase")
+		args = append(args, "-r")
 	case o.FFOnly:
 		args = append(args, "--ff-only")
-	default:
-		args = append(args, "--no-rebase")
+	}
+	if o.Remote != "" && o.Branch != "" {
+		if err := checkRef(o.Remote); err != nil {
+			return OpResult{}, err
+		}
+		if err := checkRef(o.Branch); err != nil {
+			return OpResult{}, err
+		}
+		args = append(args, o.Remote, o.Branch)
 	}
 	out, err := r.run(ctx, call{progress: o.Progress}, args...)
 	return r.finishOp(ctx, out, err)
@@ -114,11 +191,19 @@ func (r *Repo) Pull(ctx context.Context, o PullOptions) (OpResult, error) {
 
 func (r *Repo) Push(ctx context.Context, o PushOptions) error {
 	args := append([]string{"push"}, progressArgs(o.Progress)...)
-	if o.SetUpstream {
-		args = append(args, "--set-upstream")
-	}
-	if o.Force {
+	switch o.Force {
+	case ForceAlways:
+		args = append(args, "--force")
+	case ForceWithLease:
 		args = append(args, "--force-with-lease")
+	case ForceWithLeaseIfIncludes:
+		args = append(args, "--force-with-lease", "--force-if-includes")
+	}
+	if o.SetUpstream {
+		args = append(args, "-u")
+	}
+	if o.FollowTags {
+		args = append(args, "--follow-tags")
 	}
 	if o.Tags {
 		args = append(args, "--tags")
@@ -140,6 +225,10 @@ func (r *Repo) Push(ctx context.Context, o PushOptions) error {
 		}
 	}
 	_, err := r.run(ctx, call{progress: o.Progress}, args...)
+	var ge *Error
+	if errors.As(err, &ge) && noUpstreamPush.MatchString(ge.Stderr) {
+		return fmt.Errorf("%w: %w", ErrNoUpstream, err)
+	}
 	return err
 }
 

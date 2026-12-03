@@ -3,6 +3,8 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -11,6 +13,8 @@ import (
 const (
 	cloneSuffix      = ".git"
 	cloneDefaultName = "repository"
+
+	cloneSuffixLimit = 20
 )
 
 var (
@@ -40,14 +44,29 @@ func CloneDirName(u string) string {
 	return u
 }
 
-func Clone(ctx context.Context, u, dest string, progress func(string)) error {
+func FreeCloneDir(parent, name string) string {
+	dir := filepath.Join(parent, name)
+	for count := 1; count < cloneSuffixLimit; count++ {
+		if _, err := os.Lstat(dir); err != nil {
+			break
+		}
+		dir = filepath.Join(parent, fmt.Sprintf("%s-%d", name, count))
+	}
+	return dir
+}
+
+func Clone(ctx context.Context, u, dest string, recursive bool, progress func(string)) error {
 	if err := CheckCloneURL(u); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(dest) {
 		return errors.New("git clone: destination must be an absolute path")
 	}
-	args := append(append([]string{"clone"}, progressArgs(progress)...), "--", u, dest)
+	args := append([]string{"clone"}, progressArgs(progress)...)
+	if recursive {
+		args = append(args, "--recursive")
+	}
+	args = append(args, "--", u, dest)
 	_, err := execGit(ctx, filepath.Dir(dest), call{progress: progress}, args...)
 	return err
 }

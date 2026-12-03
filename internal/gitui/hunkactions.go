@@ -3,10 +3,16 @@ package gitui
 import (
 	"context"
 
-	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+)
+
+const (
+	stageBlockLabel   = "Stage Block"
+	revertBlockLabel  = "Revert Block"
+	unstageBlockLabel = "Unstage Block"
 )
 
 type hunkOps struct {
@@ -30,18 +36,18 @@ func (h *hunkOps) render(c *ui.Context, bar ui.Element, a *editor.DiffHunkAction
 	bar.Gap(token.GapInline.Px()).Children(func() {
 		switch h.src.kind {
 		case diffWorkTree:
-			if smallButton(c, "Revert", busy) {
-				h.revert(a)
-			}
-			if action.Button(c, "Stage", action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: busy}).Clicked() && !busy {
+			if iconButton(c, stageBlockLabel, icons.Plus, busy) {
 				h.apply(a.Hunk, false, true, false)
 			}
+			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
+				h.revert(a)
+			}
 		case diffStaged:
-			if smallButton(c, "Unstage", busy) {
+			if iconButton(c, unstageBlockLabel, icons.Minus, busy) {
 				h.apply(a.Hunk, true, true, true)
 			}
 		case diffHead:
-			if smallButton(c, "Revert", busy) {
+			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
 				h.revert(a)
 			}
 		}
@@ -61,7 +67,7 @@ func (h *hunkOps) apply(hunk editor.DiffHunk, contextFromNew, cached, reverse bo
 	if d == nil {
 		return
 	}
-	patch := hunkPatch(h.src.path, d.Old.String(), d.New.String(), hunk, contextFromNew)
+	patch := hunkPatch(h.src.path, d.Old.String(), d.New.String(), []editor.DiffHunk{hunk}, contextFromNew)
 	if patch == nil {
 		h.g.h.Notify("This change cannot be applied on its own.")
 		return

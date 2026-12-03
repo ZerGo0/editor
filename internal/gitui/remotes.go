@@ -2,6 +2,8 @@ package gitui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design"
@@ -13,6 +15,11 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/ui"
+)
+
+const (
+	remoteURLPrompt  = "Add remote from URL"
+	remoteNamePrompt = "Please provide a remote name"
 )
 
 type remotesState struct {
@@ -105,10 +112,11 @@ func (g *Git) remoteForm(c *ui.Context) {
 	dialogButtons(c, func() { s.editing = false }, action, disabled, func() {
 		s.editing = false
 		original := s.original
+		if original == "" {
+			g.addRemote(name, url)
+			return
+		}
 		g.doSimple("Save Remote", func(ctx context.Context, r repo) error {
-			if original == "" {
-				return r.AddRemote(ctx, name, url)
-			}
 			if original != name {
 				if err := r.RenameRemote(ctx, original, name); err != nil {
 					return err
@@ -120,12 +128,71 @@ func (g *Git) remoteForm(c *ui.Context) {
 }
 
 func (g *Git) removeRemote(name string) {
-	g.confirm(question{
-		message:     "Remove remote " + quoted(name) + "?",
-		detail:      "Its remote-tracking branches are removed too.",
-		action:      "Remove",
-		destructive: true,
-	}, func() {
-		g.doSimple("Remove Remote", func(ctx context.Context, r repo) error { return r.RemoveRemote(ctx, name) }, nil)
+	g.doSimple("Remove Remote", func(ctx context.Context, r repo) error { return r.RemoveRemote(ctx, name) }, nil)
+}
+
+func (g *Git) addRemote(name, url string) {
+	g.do(op{
+		title:   "Add Remote",
+		banner:  true,
+		network: true,
+		run: func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error) {
+			if err := r.AddRemote(ctx, name, url); err != nil {
+				return git.OpResult{}, err
+			}
+			return git.OpResult{}, r.Fetch(ctx, name, false, progress)
+		},
 	})
+}
+
+func (g *Git) addRemoteFromURL() {
+	if !g.ready() {
+		return
+	}
+	g.h.Ask(remoteURLPrompt, promptAction, "", func(input string) error {
+		url := strings.TrimSpace(input)
+		if url == "" {
+			return nil
+		}
+		if err := checkURL(url); err != nil {
+			return err
+		}
+		g.post(func() { g.askRemoteName(url) })
+		return nil
+	})
+}
+
+func (g *Git) askRemoteName(url string) {
+	g.h.Ask(remoteNamePrompt, promptAction, "", func(input string) error {
+		name := sanitizeRemoteName(input)
+		if name == "" {
+			if strings.TrimSpace(input) == "" {
+				return nil
+			}
+			return errors.New("Remote name format invalid")
+		}
+		for _, rm := range g.snap.remotes {
+			if rm.Name == input {
+				return fmt.Errorf("Remote \"%s\" already exists.", input)
+			}
+		}
+		g.addRemote(name, url)
+		return nil
+	})
+}
+
+func (g *Git) pickRemote(title, placeholder string, then func(name string)) {
+	items := make([]pickItem, len(g.snap.remotes))
+	for i, rm := range g.snap.remotes {
+		items[i] = pickItem{label: rm.Name, description: rm.FetchURL, icon: icons.Github, run: func() { then(rm.Name) }}
+	}
+	g.openItems(title, placeholder, items)
+}
+
+func (g *Git) removeRemoteFromPicker() {
+	if len(g.snap.remotes) == 0 {
+		g.showError(removeRemoteTitle, errors.New("Your repository has no remotes."))
+		return
+	}
+	g.pickRemote(removeRemoteTitle, "Pick a remote to remove", g.removeRemote)
 }

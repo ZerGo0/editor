@@ -28,7 +28,10 @@ const (
 	scrollToTop      = 1000000
 )
 
-const graphLoadingLabel = "Loading commits"
+const (
+	graphLoadingLabel = "Loading commits"
+	diffLoadingLabel  = "Loading diff"
+)
 
 func (q *QAApp) TryWait(match func(qa.Node) bool, timeout time.Duration) (qa.Node, error) {
 	deadline := time.Now().Add(timeout)
@@ -171,12 +174,16 @@ func demoViewSteps() []viewStep {
 			if err := q.Command("Show Source Control", viewMenu, "Source Control"); err != nil {
 				return err
 			}
-			row, err := q.waitChangedRow(isDemoChangedFile)
-			if err != nil {
+			if _, err := q.waitChangedRow(isDemoChangedFile); err != nil {
 				return err
 			}
-			q.ClickNode(row)
-			if _, err = q.TryWait(RoleLabel("toggleButton", "Toggle File Tree"), navTimeout); err != nil {
+			if err := q.Palette("Git: Open Staged Changes"); err != nil {
+				return err
+			}
+			if _, err := q.TryWait(RoleLabel("toggleButton", "Toggle File Tree"), navTimeout); err != nil {
+				return err
+			}
+			if err := q.TryWaitGone(Label(diffLoadingLabel), navTimeout); err != nil {
 				return err
 			}
 			q.Send(map[string]any{"type": pointerMoveEvent, "x": 0, "y": 0})

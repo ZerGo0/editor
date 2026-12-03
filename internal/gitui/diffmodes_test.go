@@ -33,9 +33,9 @@ func newRealGit(t *testing.T, dir string) (*Git, *fakeHost) {
 	g := newGit(h, deps{
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return r, nil },
-		initRepo:  func(context.Context, string) error { return nil },
+		initRepo:  func(context.Context, string, string) error { return nil },
 		watch:     func(context.Context, string, func()) {},
-		ask:       func(*mygo.Window, question) bool { return true },
+		ask:       func(*mygo.Window, question) int { return 0 },
 	})
 	t.Cleanup(g.Close)
 	h.drain(t, func() bool { return g.ready() && g.snap.status != nil })

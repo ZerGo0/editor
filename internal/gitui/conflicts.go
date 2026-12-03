@@ -18,11 +18,16 @@ import (
 
 type conflictsState struct {
 	listState[git.ConflictFile]
-	auto      bool
 	focusList bool
 }
 
-func (g *Git) openConflicts() { g.showConflicts(false) }
+func (g *Git) openConflicts() {
+	if !g.ready() {
+		return
+	}
+	g.conflicts = conflictsState{listState: openList[git.ConflictFile](), focusList: true}
+	g.loadConflicts()
+}
 
 func (g *Git) loadConflicts() {
 	s := &g.conflicts
@@ -34,23 +39,9 @@ func (g *Git) loadConflicts() {
 			if !s.apply(gen, items, err) {
 				return
 			}
-			if s.auto && err == nil && len(items) == 0 {
-				s.open = false
-			}
-			s.auto = false
 			s.clampSelection()
 		})
 	})
-}
-
-func (g *Git) openConflictsIfAny() { g.showConflicts(true) }
-
-func (g *Git) showConflicts(auto bool) {
-	if !g.ready() {
-		return
-	}
-	g.conflicts = conflictsState{listState: openList[git.ConflictFile](), auto: auto, focusList: true}
-	g.loadConflicts()
 }
 
 func sideState(present bool) string {

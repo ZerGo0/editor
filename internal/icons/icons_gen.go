@@ -17,6 +17,7 @@ var (
 	ChevronUp     = load("chevron-up")
 	ClearAll      = load("clear-all")
 	Close         = load("close")
+	CloudUpload   = load("cloud-upload")
 	CollapseAll   = load("collapse-all")
 	Comment       = load("comment")
 	Commit        = load("commit")

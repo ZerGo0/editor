@@ -157,6 +157,7 @@ func (w *Workspace) dropUnused() {
 	w.dropUnusedWrapping(open)
 	w.dropUnusedViews(open)
 	w.dropUnusedViewers(open)
+	w.finishCommitMessages(open)
 	for path := range w.symbols {
 		if !open[path] {
 			delete(w.symbols, path)

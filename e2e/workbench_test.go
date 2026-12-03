@@ -58,6 +58,7 @@ func TestSourceControlCommitsChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	testutil.RunGit(t, root, "add", "main.go")
 	app := Launch(t, root)
 	win := app.WaitWindow(filepath.Base(root))
 	app.Idle(win)

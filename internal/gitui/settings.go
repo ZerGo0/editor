@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/ZerGo0/editor/internal/settings"
 )
 
 type PullMode int
@@ -15,17 +16,80 @@ const (
 	PullFFOnly
 )
 
-const defaultLogPageSize = 300
+const (
+	defaultLogPageSize = 300
+	defaultBranchName  = "main"
+)
+
+type PostCommit int
+
+const (
+	PostCommitNone PostCommit = iota
+	PostCommitPush
+	PostCommitSync
+)
+
+type SaveBeforeCommit int
+
+const (
+	SaveBeforeCommitAlways SaveBeforeCommit = iota
+	SaveBeforeCommitStaged
+	SaveBeforeCommitNever
+)
 
 type Settings struct {
 	AutoFetch   time.Duration
 	PullMode    PullMode
 	LogPageSize int
 	Unified     bool
+
+	ConfirmSync             bool
+	RebaseWhenSync          bool
+	EnableStatusBarSync     bool
+	FollowTagsWhenSync      bool
+	ReplaceTagsWhenPull     bool
+	IgnoreRebaseWarning     bool
+	FetchOnPull             bool
+	PruneOnFetch            bool
+	PullTags                bool
+	AutoStash               bool
+	AllowForcePush          bool
+	UseForcePushWithLease   bool
+	UseForcePushIfIncludes  bool
+	ConfirmForcePush        bool
+	PushSuccessMessage      bool
+	DiscardUntrackedToTrash bool
+	OpenDiffOnClick         bool
+	ShowInlineOpenFile      bool
+
+	SmartCommit         bool
+	SuggestSmartCommit  bool
+	SmartCommitTracked  bool
+	PostCommit          PostCommit
+	RememberPostCommit  bool
+	SaveBeforeCommit    SaveBeforeCommit
+	EditorCommitInput   bool
+	AllowNoVerifyCommit bool
+	ConfirmNoVerify     bool
+	AlwaysSignOff       bool
+	CommitSigning       bool
+	ConfirmEmptyCommits bool
+	SaveBeforeStash     SaveBeforeCommit
+	DefaultBranchName   string
+
+	BlameStatusBar          bool
+	BlameStatusTemplate     string
+	BlameDecoration         bool
+	BlameDecorationTemplate string
+	ShortHashLength         int
 }
 
 func DefaultSettings() Settings {
-	return Settings{PullMode: PullMerge, LogPageSize: defaultLogPageSize}
+	return Settings{PullMode: PullMerge, LogPageSize: defaultLogPageSize, SuggestSmartCommit: true, EditorCommitInput: true,
+		ConfirmNoVerify: true, ConfirmEmptyCommits: true, ConfirmSync: true, EnableStatusBarSync: true, PullTags: true,
+		UseForcePushWithLease: true, UseForcePushIfIncludes: true, ConfirmForcePush: true,
+		BlameStatusBar: true, BlameStatusTemplate: settings.DefaultBlameStatusBarTemplate, BlameDecorationTemplate: settings.DefaultBlameDecorationTemplate,
+		ShortHashLength: defaultShortHashLength, DiscardUntrackedToTrash: true, OpenDiffOnClick: true, ShowInlineOpenFile: true, DefaultBranchName: defaultBranchName}
 }
 
 func (g *Git) SetSettings(s Settings) {
@@ -34,6 +98,9 @@ func (g *Git) SetSettings(s Settings) {
 	}
 	changed := g.settings.AutoFetch != s.AutoFetch
 	g.settings = s
+	if !s.RememberPostCommit {
+		g.commit.post = postDefault
+	}
 	if !g.diffOpts.layoutSet {
 		g.diffOpts.layout = layoutSideBySide
 		if s.Unified {
@@ -52,8 +119,14 @@ func (g *Git) logPageSize() int {
 	return g.settings.LogPageSize
 }
 
-func (g *Git) pullOptions() git.PullOptions {
-	return git.PullOptions{Rebase: g.settings.PullMode == PullRebase, FFOnly: g.settings.PullMode == PullFFOnly}
+func (g *Git) pullOptions(rebase bool) git.PullOptions {
+	s := g.settings
+	return git.PullOptions{
+		Rebase:    rebase || s.PullMode == PullRebase,
+		FFOnly:    !rebase && s.PullMode == PullFFOnly,
+		Tags:      s.PullTags,
+		AutoStash: s.AutoStash,
+	}
 }
 
 func (g *Git) scheduleAutoFetch() {
@@ -77,7 +150,7 @@ func (g *Git) fetchQuietly() {
 	}
 	r := g.repo
 	applog.Go(func() {
-		err := r.Fetch(g.ctx, "", true, nil)
+		err := r.Fetch(g.ctx, "", g.settings.PruneOnFetch, nil)
 		g.post(func() {
 			if err == nil {
 				g.refreshNow()

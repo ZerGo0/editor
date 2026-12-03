@@ -35,18 +35,24 @@ type repo interface {
 	CommitFiles(ctx context.Context, oid string) ([]git.ChangedFile, error)
 	Show(ctx context.Context, rev, path string) ([]byte, error)
 	Commit(ctx context.Context, o git.CommitOptions) (string, error)
-	LastCommitMessage(ctx context.Context) (string, error)
+	StageAll(ctx context.Context, trackedOnly bool) error
+	UndoRootCommit(ctx context.Context) error
 	StageFiles(ctx context.Context, paths ...string) error
 	UnstageFiles(ctx context.Context, paths ...string) error
 	Discard(ctx context.Context, paths ...string) error
 	DiscardUntracked(ctx context.Context, paths ...string) error
+	Remove(ctx context.Context, paths ...string) error
 	Apply(ctx context.Context, patch []byte, cached, reverse bool) error
 	Fetch(ctx context.Context, remote string, prune bool, progress func(line string)) error
+	FetchAll(ctx context.Context, prune bool, progress func(line string)) error
+	FetchTags(ctx context.Context, remote string, tags []string) error
+	LooksRebased(ctx context.Context, branch string) bool
 	Pull(ctx context.Context, o git.PullOptions) (git.OpResult, error)
 	Push(ctx context.Context, o git.PushOptions) error
 	OutgoingCommits(ctx context.Context) ([]git.Commit, error)
 	IncomingCommits(ctx context.Context) ([]git.Commit, error)
 	Checkout(ctx context.Context, ref string, force bool) error
+	CheckoutDetached(ctx context.Context, ref string) error
 	CheckoutNewTracking(ctx context.Context, remoteBranch string) error
 	CreateBranch(ctx context.Context, name, start string, checkout bool) error
 	RenameBranch(ctx context.Context, oldName, newName string) error
@@ -72,12 +78,13 @@ type repo interface {
 	DiffWorkTree(ctx context.Context, paths ...string) ([]git.FileDiff, error)
 	DiffStaged(ctx context.Context, paths ...string) ([]git.FileDiff, error)
 	Stashes(ctx context.Context) ([]git.Stash, error)
-	StashPush(ctx context.Context, message string, includeUntracked, keepIndex bool, paths ...string) (bool, error)
+	StashPush(ctx context.Context, message string, includeUntracked, staged bool, paths ...string) (bool, error)
 	StashApply(ctx context.Context, index int, pop bool) (git.OpResult, error)
 	StashDrop(ctx context.Context, index int) error
+	StashClear(ctx context.Context) error
 	StashShow(ctx context.Context, index int) ([]git.FileDiff, error)
 	Worktrees(ctx context.Context) ([]git.Worktree, error)
-	AddWorktree(ctx context.Context, path, branch string, newBranch bool) error
+	AddWorktree(ctx context.Context, path, commitish, newBranch string) error
 	RemoveWorktree(ctx context.Context, path string, force bool) error
 	Submodules(ctx context.Context) ([]git.Submodule, error)
 	UpdateSubmodules(ctx context.Context, initialize, recursive bool) error
@@ -85,6 +92,8 @@ type repo interface {
 	CreateTag(ctx context.Context, name, rev, message string) error
 	DeleteTag(ctx context.Context, name string) error
 	PushRef(ctx context.Context, remote, refspec string) error
+	DeleteRemoteRef(ctx context.Context, remote, ref string) error
+	RemoteTags(ctx context.Context, remote string) ([]git.Tag, error)
 	AddRemote(ctx context.Context, name, url string) error
 	SetRemoteURL(ctx context.Context, name, url string) error
 	RenameRemote(ctx context.Context, oldName, newName string) error
@@ -161,19 +170,31 @@ func dirSize(dir string) (int64, error) {
 type deps struct {
 	available func() bool
 	open      func(ctx context.Context, dir, dataDir string) (repo, error)
-	initRepo  func(ctx context.Context, dir string) error
+	initRepo  func(ctx context.Context, dir, branch string) error
 	watch     func(ctx context.Context, dir string, changed func())
-	ask       func(win *mygo.Window, q question) bool
+	ask       func(win *mygo.Window, q question) int
+	trash     func(path string) error
+	reveal    func(path string)
 }
 
 func defaultDeps() deps {
 	return deps{
 		available: git.Available,
 		open:      openCLI,
-		initRepo:  func(ctx context.Context, dir string) error { return runGit(ctx, dir, "init", "--quiet") },
+		initRepo:  gitInit,
 		watch:     watchDir,
 		ask:       askNative,
+		trash:     mygo.Shell.TrashItem,
+		reveal:    mygo.Shell.ShowItemInFolder,
 	}
+}
+
+func gitInit(ctx context.Context, dir, branch string) error {
+	args := []string{"init"}
+	if branch != "" {
+		args = append(args, "-b", branch)
+	}
+	return runGit(ctx, dir, args...)
 }
 
 func openCLI(ctx context.Context, dir, dataDir string) (repo, error) {

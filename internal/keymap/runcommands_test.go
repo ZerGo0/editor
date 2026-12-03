@@ -3,7 +3,6 @@ package keymap_test
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/command"
@@ -89,14 +88,5 @@ func TestRunCommandsBindingsFollowWhenClauses(t *testing.T) {
 	b, ok = k.Resolve(chord, ctx)
 	if !ok || b.Command != command.SequenceID([]string{"workbench.action.toggleSidebarVisibility"}) {
 		t.Errorf("hidden side bar: %q, %v", b.Command, ok)
-	}
-}
-
-func TestGitCheckoutIsTheBranchPicker(t *testing.T) {
-	if got := keymap.CanonicalID("git.checkout"); got != "git.branches" {
-		t.Errorf("CanonicalID(git.checkout) = %q, want git.branches", got)
-	}
-	if got, err := keymap.ResolveCommand("git.checkout", nil); err != nil || strings.HasPrefix(got, "git.checkout") {
-		t.Errorf("ResolveCommand = %q, %v", got, err)
 	}
 }

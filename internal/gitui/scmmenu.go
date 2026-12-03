@@ -10,8 +10,8 @@ func (g *Git) TitleActions(c *ui.Context) {
 	if !g.ready() {
 		return
 	}
-	if iconButton(c, "Commit Changes", icons.Check, g.commitBlocker(g.snap.status, commitSmart) != "") {
-		g.doCommit(commitSmart, afterNone)
+	if iconButton(c, commitLabel, icons.Check, g.busy != "") {
+		g.startCommit(commitOpts{})
 	}
 	if iconButton(c, "Refresh", icons.Refresh, false) {
 		g.refreshNow()
@@ -36,74 +36,100 @@ func (g *Git) menuRun(m *ui.Menu, id string, disabled bool) {
 
 func (g *Git) moreMenu(m *ui.Menu) {
 	busy := g.busy != ""
-	g.menuRun(m, "git.pull", busy)
-	g.menuRun(m, "git.push", busy)
-	g.menuRun(m, "git.fetch", busy)
+	m.Submenu("View & Sort", g.viewSortMenu)
 	m.Separator()
-	m.Submenu("Commit", func(m *ui.Menu) {
-		st := g.snap.status
-		if m.Item(commitLabel).Disabled(g.commitBlocker(st, commitSmart) != "").Chosen() {
-			g.doCommit(commitSmart, afterNone)
-		}
-		if m.Item("Commit Staged").Disabled(g.commitBlocker(st, commitStaged) != "").Chosen() {
-			g.doCommit(commitStaged, afterNone)
-		}
-		if m.Item("Commit All").Disabled(g.commitBlocker(st, commitAllFiles) != "").Chosen() {
-			g.doCommit(commitAllFiles, afterNone)
-		}
-		if m.Item("Commit and Push").Disabled(g.commitBlocker(st, commitSmart) != "").Chosen() {
-			g.doCommit(commitSmart, afterPush)
-		}
-		m.Separator()
-		if m.Item("Amend").Checked(g.commit.amend).Chosen() {
-			g.toggleAmend()
-		}
-	})
+	for _, id := range []string{"git.pull", "git.push", cloneCommand, "git.checkout", "git.fetch"} {
+		g.menuRun(m, id, busy && id != cloneCommand)
+	}
+	m.Separator()
+	m.Submenu("Commit", g.commitMenu)
 	m.Submenu("Changes", func(m *ui.Menu) {
 		groups := changeGroups(g.snap.status)
-		if m.Item("Stage All Changes").Disabled(busy || len(groups[groupChanges]) == 0).Chosen() {
-			g.stage(rowPaths(groups[groupChanges])...)
-		}
-		if m.Item("Unstage All Changes").Disabled(busy || len(groups[groupStaged]) == 0).Chosen() {
-			g.unstage(rowPaths(groups[groupStaged])...)
-		}
-		if m.Item("Discard All Changes").Danger().Disabled(busy || len(groups[groupChanges]) == 0).Chosen() {
-			g.rollback(groups[groupChanges])
-		}
+		g.menuRun(m, "git.stageAll", busy || len(groups[groupChanges]) == 0)
+		g.menuRun(m, "git.unstageAll", busy || len(groups[groupStaged]) == 0)
+		g.menuRun(m, "git.cleanAll", busy || len(groups[groupChanges]) == 0)
 		m.Separator()
 		g.menuRun(m, "git.shelve", busy)
 		g.menuRun(m, "git.shelf", false)
 	})
 	m.Submenu("Pull, Push", func(m *ui.Menu) {
-		if m.Item("Sync").Disabled(busy).Chosen() {
-			g.syncChanges()
-		}
-		for _, id := range []string{"git.pull", "git.pullRebase", "git.update", "git.push", "git.fetch"} {
-			g.menuRun(m, id, busy)
-		}
+		g.menuGroups(m, busy, [][]string{
+			{"git.sync", "git.syncRebase"},
+			{"git.pull", "git.pullRebase", "git.pullFrom"},
+			g.pushIDs(),
+			{"git.fetch", "git.fetchPrune", "git.fetchAll"},
+			{"git.update"},
+		})
 	})
 	m.Submenu("Branch", func(m *ui.Menu) {
-		for _, id := range []string{"git.branches", "git.newBranch", "git.merge", "git.rebase", "git.rebaseInteractive", "git.checkoutRevision", "git.compareWithBranch"} {
-			g.menuRun(m, id, false)
-		}
+		g.menuGroups(m, busy, [][]string{
+			{"git.merge", "git.rebase"},
+			{"git.branch", "git.branchFrom"},
+			{"git.renameBranch", "git.deleteBranch", "git.deleteRemoteBranch"},
+			{"git.publish"},
+			{"git.rebaseInteractive", "git.checkoutRevision", "git.compareWithBranch"},
+		})
 	})
-	m.Submenu("Remote", func(m *ui.Menu) { g.menuRun(m, "git.remotes", false) })
+	m.Submenu("Remote", func(m *ui.Menu) { g.menuGroups(m, busy, [][]string{{"git.addRemote", "git.removeRemote"}}) })
 	m.Submenu("Stash", func(m *ui.Menu) {
-		g.menuRun(m, "git.stash", busy)
-		g.menuRun(m, "git.stashes", false)
+		g.menuGroups(m, busy, [][]string{
+			{"git.stash", "git.stashIncludeUntracked", "git.stashStaged"},
+			{"git.stashApplyLatest", "git.stashApply"},
+			{"git.stashPopLatest", "git.stashPop"},
+			{"git.stashDrop", "git.stashDropAll"},
+			{"git.stashView"},
+		})
 	})
-	m.Submenu("Tags", func(m *ui.Menu) { g.menuRun(m, "git.newTag", false) })
+	m.Submenu("Tags", func(m *ui.Menu) {
+		g.menuGroups(m, busy, [][]string{{"git.createTag", "git.deleteTag", "git.deleteRemoteTag"}, {"git.pushTags"}})
+	})
+	m.Submenu("Worktrees", func(m *ui.Menu) { g.menuGroups(m, false, [][]string{{"git.createWorktree"}, {"git.worktrees"}}) })
 	m.Separator()
 	g.menuRun(m, "git.showLog", false)
 	g.menuRun(m, "git.annotate", false)
 	g.menuRun(m, "git.resolveConflicts", g.conflictCount() == 0)
-	g.menuRun(m, "git.worktrees", false)
 	g.menuRun(m, "git.submodules", false)
-	m.Separator()
-	if m.Item("View as List").Checked(g.changes.listMode).Chosen() {
-		g.changes.setListMode(true)
+}
+
+func (g *Git) pushIDs() []string {
+	if g.settings.AllowForcePush {
+		return []string{"git.push", "git.pushForce", "git.pushTo", "git.pushToForce"}
 	}
-	if m.Item("View as Tree").Checked(!g.changes.listMode).Chosen() {
-		g.changes.setListMode(false)
+	return []string{"git.push", "git.pushTo"}
+}
+
+func (g *Git) menuGroups(m *ui.Menu, disabled bool, groups [][]string) {
+	for i, ids := range groups {
+		if i > 0 {
+			m.Separator()
+		}
+		for _, id := range ids {
+			g.menuRun(m, id, disabled)
+		}
+	}
+}
+
+var sortChoices = []struct {
+	key   sortKey
+	title string
+}{
+	{sortName, "Sort Changes by Name"},
+	{sortPath, "Sort Changes by Path"},
+	{sortStatus, "Sort Changes by Status"},
+}
+
+func (g *Git) viewSortMenu(m *ui.Menu) {
+	s := &g.changes
+	if m.Item("View as List").Checked(!s.tree).Chosen() {
+		s.setTree(false)
+	}
+	if m.Item("View as Tree").Checked(s.tree).Chosen() {
+		s.setTree(true)
+	}
+	m.Separator()
+	for _, choice := range sortChoices {
+		if m.Item(choice.title).Checked(s.sort == choice.key).Disabled(s.tree).Chosen() {
+			s.setSort(choice.key)
+		}
 	}
 }

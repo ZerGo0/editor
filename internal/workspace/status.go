@@ -75,6 +75,7 @@ func (w *Workspace) statusBar(c *ui.Context) {
 		})
 		ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).FillHeight().Children(func() {
 			ui.Row(c).FillHeight().AlignItems(ui.Center).Children(func() {
+				w.gitBlameStatus(c)
 				w.activeStatus(c)
 				w.notificationsStatus(c)
 			})

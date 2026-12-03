@@ -19,7 +19,7 @@ import (
 
 const (
 	pushPreviewLimit = 100
-	forcePushNote    = "Force push replaces the remote history. The lease stops it if the remote changed since the last fetch."
+	forcePushNote    = "Force push replaces the remote history."
 )
 
 type pushState struct {
@@ -109,15 +109,17 @@ func (g *Git) pushDialog(c *ui.Context) {
 		g.pushTarget(c)
 		g.pushPreview(c)
 		ui.Row(c).Gap(token.GapGroup.Px()).Wrap().Children(func() {
-			action.Checkbox(c, "Force push (with lease)", &s.force, action.ChoiceOptions{})
+			if g.settings.AllowForcePush {
+				action.Checkbox(c, "Force push", &s.force, action.ChoiceOptions{})
+			}
 			action.Checkbox(c, "Push tags", &s.tags, action.ChoiceOptions{})
 		})
-		if s.force {
+		if s.force && g.settings.AllowForcePush {
 			feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneWarning, Text: forcePushNote})
 		}
 		target := strings.TrimSpace(s.target)
 		action := "Push"
-		if s.force {
+		if s.force && g.settings.AllowForcePush {
 			action = "Force Push"
 		}
 		disabled := g.busy != "" || target == "" || s.remote == "" || checkName(target) != nil
@@ -201,19 +203,6 @@ func pushColumn(c *ui.Context, body func()) {
 	bordered(c, ui.Column(c).Grow(1).Basis(0).FillHeight().MinWidth(0)).Children(body)
 }
 
-func (g *Git) startPush(opts git.PushOptions, done func()) {
-	g.do(op{
-		title:   "Push",
-		banner:  true,
-		network: true,
-		run: func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error) {
-			opts.Progress = progress
-			return git.OpResult{}, r.Push(ctx, opts)
-		},
-		done: func(git.OpResult) { done() },
-	})
-}
-
 func (g *Git) runPush(target string) {
 	s := &g.push
 	branch := g.currentBranch()
@@ -221,21 +210,12 @@ func (g *Git) runPush(target string) {
 	if branch == "" || branch != target {
 		refspec = headRev + ":" + headsPrefix + target
 	}
-	opts := git.PushOptions{Remote: s.remote, Branch: refspec, Force: s.force, Tags: s.tags, SetUpstream: s.newBranch && branch != ""}
-	run := func() {
+	opts := git.PushOptions{Remote: s.remote, Branch: refspec, Tags: s.tags, SetUpstream: s.newBranch && branch != ""}
+	g.withForceMode(s.force && g.settings.AllowForcePush, func(mode git.ForceMode) {
 		s.open = false
-		g.startPush(opts, func() { g.h.Notify("Pushed to " + opts.Remote + "/" + target) })
-	}
-	if !s.force {
-		run()
-		return
-	}
-	g.confirm(question{
-		message:     "Force push to " + s.remote + "/" + target + "?",
-		detail:      "Commits on the remote that you do not have can be lost. The push uses --force-with-lease.",
-		action:      "Force Push",
-		destructive: true,
-	}, run)
+		opts.Force = mode
+		g.startPush(opts, false)
+	})
 }
 
 func (g *Git) defineRemote(c *ui.Context) {

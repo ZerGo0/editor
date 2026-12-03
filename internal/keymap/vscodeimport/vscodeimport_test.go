@@ -23,7 +23,7 @@ func knownCommands(id string) bool {
 	switch id {
 	case "workbench.action.gotoLine", "workbench.action.quickOpen", "workbench.action.showCommands",
 		"editor.action.startFindReplaceAction", "editor.action.commentLine", "cursorUp",
-		"workbench.action.closeSidebar", "workbench.action.toggleSidebarVisibility", "git.branches":
+		"workbench.action.closeSidebar", "workbench.action.toggleSidebarVisibility", "git.checkout":
 		return true
 	}
 	return false

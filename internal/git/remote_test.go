@@ -176,6 +176,7 @@ func TestPullMergeAndConflict(t *testing.T) {
 	ctx := context.Background()
 	s := setupRemote(t)
 	repo := s.repo
+	g(t, repo, "config", "pull.rebase", "false")
 	other := cloneOf(t, s.remote)
 	commitFile(t, other, "a.txt", "theirs\n", "theirs edit")
 	commitFile(t, other, "t.txt", "t\n", "theirs file")
@@ -233,7 +234,7 @@ func TestPushForceAndTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	g(t, repo, "commit", "--quiet", "--allow-empty", "-m", "diverge")
-	if err := repo.Push(ctx, PushOptions{Force: true}); err != nil {
+	if err := repo.Push(ctx, PushOptions{Force: ForceWithLease}); err != nil {
 		t.Fatalf("force-with-lease after fetch: %v", err)
 	}
 	if got := rawGit(t, s.remote, "", "log", "-1", "--format=%s", "main"); got != "diverge" {
@@ -243,11 +244,11 @@ func TestPushForceAndTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitFile(t, other, "y.txt", "y\n", "sneaky")
-	if err := other.Push(ctx, PushOptions{Force: true}); err != nil {
+	if err := other.Push(ctx, PushOptions{Force: ForceWithLease}); err != nil {
 		t.Fatal(err)
 	}
 	g(t, repo, "commit", "--quiet", "--allow-empty", "-m", "stale")
-	if err := repo.Push(ctx, PushOptions{Force: true}); err == nil {
+	if err := repo.Push(ctx, PushOptions{Force: ForceWithLease}); err == nil {
 		t.Fatal("force-with-lease must refuse when the remote moved after the last fetch")
 	}
 }
@@ -282,5 +283,66 @@ func TestOutgoingWithoutUpstream(t *testing.T) {
 	}
 	if err := other.CheckoutNewTracking(ctx, "nodash"); err == nil {
 		t.Fatal("name without remote must fail")
+	}
+}
+
+func TestPushWithoutUpstreamAndRejections(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := setupRemote(t)
+	repo := s.repo
+	g(t, repo, "switch", "--quiet", "--create", "feature")
+	commitFile(t, repo, "f.txt", "f\n", "feature commit")
+	if err := repo.Push(ctx, PushOptions{}); !errors.Is(err, ErrNoUpstream) {
+		t.Fatalf("push without upstream: %v", err)
+	}
+	g(t, repo, "switch", "--quiet", "main")
+	other := cloneOf(t, s.remote)
+	commitFile(t, other, "x.txt", "x\n", "remote only")
+	if err := other.Push(ctx, PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, repo, "y.txt", "y\n", "local only")
+	err := repo.Push(ctx, PushOptions{Remote: "origin", Branch: "main:main"})
+	if text, _ := Describe(err); text != pushRejectText {
+		t.Fatalf("rejected push text: %q (%v)", text, err)
+	}
+	if err := repo.Fetch(ctx, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, other, "z.txt", "z\n", "remote again")
+	if err := other.Push(ctx, PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	err = repo.Push(ctx, PushOptions{Force: ForceWithLeaseIfIncludes})
+	if text, _ := Describe(err); text != forceRejectText {
+		t.Fatalf("rejected force push text: %q (%v)", text, err)
+	}
+}
+
+func TestPullTagConflictAndRebasedCheck(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := setupRemote(t)
+	repo := s.repo
+	if repo.LooksRebased(ctx, "main") {
+		t.Fatal("an unchanged branch does not look rebased")
+	}
+	g(t, repo, "tag", "v1")
+	other := cloneOf(t, s.remote)
+	commitFile(t, other, "t.txt", "t\n", "tagged")
+	g(t, other, "tag", "v1")
+	if err := other.Push(ctx, PushOptions{Remote: "origin", Branch: "main", Tags: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := repo.Pull(ctx, PullOptions{Tags: true, FFOnly: true, Remote: "origin", Branch: "main"})
+	if tags := TagConflicts(err); len(tags) != 1 || tags[0] != "v1" {
+		t.Fatalf("tag conflicts: %v (%v)", tags, err)
+	}
+	if err := repo.FetchTags(ctx, "origin", []string{"v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Pull(ctx, PullOptions{Tags: true, FFOnly: true, Remote: "origin", Branch: "main"}); err != nil {
+		t.Fatal(err)
 	}
 }

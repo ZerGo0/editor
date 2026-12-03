@@ -36,8 +36,8 @@ func (q *QAApp) showSourceControl() {
 func (q *QAApp) openChangesStack() {
 	q.t.Helper()
 	q.showSourceControl()
-	row := q.WaitNode(q.Win, "changed file", func(n Node) bool { return hasName(n.Label, gitStateFile) && n.Role != "treeItem" })
-	q.Click(q.Win, row, 1)
+	q.WaitNode(q.Win, "changed file", func(n Node) bool { return hasName(n.Label, gitStateFile) && n.Role != "treeItem" })
+	openStackedChanges(q.App, q.Win)
 	q.WaitNode(q.Win, "stacked diff toolbar", Label("Diff Toolbar"))
 }
 

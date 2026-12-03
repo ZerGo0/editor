@@ -37,10 +37,10 @@ func (g *Git) commitActions(c *ui.Context, m *ui.Menu, cm git.Commit) {
 	}
 	m.Separator()
 	if m.Item("Cherry-Pick").Disabled(busy).Chosen() {
-		g.cherryPick(cm)
+		g.cherryPick(cm.OID)
 	}
 	if m.Item("Checkout Revision").Disabled(busy).Chosen() {
-		g.checkout(cm.OID, shortHash(cm.OID))
+		g.checkoutRef(cm.OID)
 	}
 	m.Submenu("Reset Current Branch to Here", func(m *ui.Menu) {
 		for _, mode := range resetModes {

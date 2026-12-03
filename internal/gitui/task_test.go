@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/git"
@@ -36,13 +35,13 @@ func newSlowGit(t *testing.T) (*Git, *fakeHost, *slowRepo) {
 	t.Helper()
 	st := testStatus()
 	st.Files = st.Files[:4]
-	r := &slowRepo{fakeRepo: &fakeRepo{dir: tempDir(t), status: st, branches: []git.Branch{{Name: "main", Current: true}}}, release: make(chan struct{})}
+	r := &slowRepo{fakeRepo: &fakeRepo{dir: tempDir(t), status: st, remotes: []git.Remote{originRemote}, branches: []git.Branch{{Name: "main", Current: true}}}, release: make(chan struct{})}
 	h := newFakeHost(r.dir)
 	g := newGit(h, deps{
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return r, nil },
 		watch:     func(context.Context, string, func()) {},
-		ask:       func(*mygo.Window, question) bool { return true },
+		ask:       func(*mygo.Window, question) int { return 0 },
 	})
 	t.Cleanup(g.Close)
 	h.drain(t, func() bool { return g.ready() && g.snap.status != nil })
@@ -60,8 +59,7 @@ func TestFetchRunsInBackgroundAndCancelsQuietly(t *testing.T) {
 	if got := tk.statusText(); got != "Fetch 45%" {
 		t.Errorf("status text = %q", got)
 	}
-	g.commit.message = "Fix"
-	if reason := g.commitBlocker(g.snap.status, commitSmart); reason != "" {
+	if reason := g.blocked(op{banner: true}); reason != "" {
 		t.Errorf("commit is blocked during a fetch: %q", reason)
 	}
 	g.Run("git.pull")
@@ -94,7 +92,7 @@ func TestCancelCommandStopsTheRunningFetch(t *testing.T) {
 func TestCommitShowsBusyWhileHooksRun(t *testing.T) {
 	g, h, r := newSlowGit(t)
 	g.commit.message = "Fix"
-	g.doCommit(commitSmart, afterNone)
+	g.startCommit(commitOpts{})
 	if g.busy != "Commit" {
 		t.Fatalf("busy = %q, want Commit", g.busy)
 	}
@@ -102,7 +100,7 @@ func TestCommitShowsBusyWhileHooksRun(t *testing.T) {
 	if _, ok := tt.Access("Commit..."); !ok {
 		t.Error("no progress bar while the commit runs")
 	}
-	if reason := g.commitBlocker(g.snap.status, commitSmart); reason != "Commit is running." {
+	if reason := g.blocked(op{banner: true}); reason != "Commit is still running." {
 		t.Errorf("commit blocker = %q", reason)
 	}
 	close(r.release)
@@ -123,39 +121,41 @@ func TestFailedOpShowsDescribedError(t *testing.T) {
 type cloneHost struct {
 	*fakeHost
 	parent string
-	acted  []string
-	opened []string
 }
 
 func (h *cloneHost) PickFolder(string) (string, error) { return h.parent, nil }
-func (h *cloneHost) OpenFolder(root string)            { h.opened = append(h.opened, root) }
-func (h *cloneHost) NotifyAction(title, _, _ string, onAction func()) {
-	h.acted = append(h.acted, title)
-	onAction()
+func (h *cloneHost) OpenFolder(root string, newWindow bool) {
+	if !newWindow {
+		root = "here:" + root
+	}
+	h.opened = append(h.opened, root)
 }
 
-func TestCloneRepositoryOpensTheClone(t *testing.T) {
+func TestCloneRepositoryOffersToOpenTheClone(t *testing.T) {
 	src := newTempRepo(t)
 	testutil.WriteFile(t, filepath.Join(src, "a.txt"), "a")
 	commitAll(t, src, "first")
 	h := &cloneHost{fakeHost: newFakeHost(tempDir(t)), parent: tempDir(t)}
-	h.answer = "file://" + src
-	g := newGit(h, deps{available: func() bool { return false }})
+	h.answer = "git clone file://" + src
+	h.choice = 1
+	g := newGit(h, deps{available: func() bool { return false }, ask: func(_ *mygo.Window, q question) int { return h.choose(q) }})
 	t.Cleanup(g.Close)
 	if !g.Run(cloneCommand) {
 		t.Fatal("clone not handled without a repository")
 	}
-	h.drain(t, func() bool { return len(h.acted) > 0 || len(h.errs) > 0 })
 	dest := filepath.Join(h.parent, filepath.Base(src))
-	if len(h.opened) != 1 || h.opened[0] != dest {
-		t.Fatalf("opened %v, errors %v", h.opened, h.errs)
+	waitOpened := func(n int) { h.drain(t, func() bool { return len(h.opened) >= n || len(h.errs) > 0 }) }
+	waitOpened(1)
+	if len(h.opened) != 1 || h.opened[0] != dest || len(h.questions()) != 1 || h.questions()[0] != cloneOpenMessage {
+		t.Fatalf("opened %v, asks %v, errors %v", h.opened, h.questions(), h.errs)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "a.txt")); err != nil {
 		t.Fatal(err)
 	}
-	g.startClone(h.answer, h.parent)
-	if len(h.errs) != 1 || !strings.Contains(h.errs[0], "already has a file or folder named") {
-		t.Fatalf("second clone into the same folder: %v", h.errs)
+	g.startClone(h.answer[len("git clone "):], h.parent, false)
+	waitOpened(2)
+	if h.opened[1] != dest+"-1" {
+		t.Fatalf("second clone opened %v, want the suffixed folder", h.opened)
 	}
 }
 

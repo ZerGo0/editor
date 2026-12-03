@@ -40,7 +40,7 @@ func TestCloneCopiesARepositoryWithProgress(t *testing.T) {
 	commitFile(t, src, "a.txt", "a\n", "first")
 	dest := filepath.Join(t.TempDir(), "copy")
 	var lines []string
-	if err := Clone(context.Background(), "file://"+src.Root, dest, func(s string) { lines = append(lines, s) }); err != nil {
+	if err := Clone(context.Background(), "file://"+src.Root, dest, false, func(s string) { lines = append(lines, s) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "a.txt")); err != nil {
@@ -76,5 +76,21 @@ func TestCancelStopsAHangingFetch(t *testing.T) {
 		}
 	case <-time.After(cancelWithin):
 		t.Fatal("Fetch did not stop after cancel")
+	}
+}
+
+func TestFreeCloneDirSuffixesExistingFolders(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	if got := FreeCloneDir(parent, "app"); got != filepath.Join(parent, "app") {
+		t.Fatalf("free folder = %q", got)
+	}
+	for _, name := range []string{"app", "app-1"} {
+		if err := os.Mkdir(filepath.Join(parent, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := FreeCloneDir(parent, "app"); got != filepath.Join(parent, "app-2") {
+		t.Fatalf("taken folders = %q", got)
 	}
 }

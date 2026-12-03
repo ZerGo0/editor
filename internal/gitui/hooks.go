@@ -37,7 +37,7 @@ func (g *Git) HasChangeAt(path string, buf *editor.Buffer, line int) bool {
 }
 
 func (g *Git) applyTemplate() {
-	if g.template == nil || g.commit.amend {
+	if g.template == nil {
 		return
 	}
 	t := g.template()

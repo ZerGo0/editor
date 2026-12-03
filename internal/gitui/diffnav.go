@@ -3,6 +3,7 @@ package gitui
 import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -13,6 +14,8 @@ const (
 	previousChangeCommand     = "workbench.action.compareEditor.previousChange"
 	openFileCommand           = "git.openFile2"
 	noDiffToStep              = "Open a diff first."
+	fileScheme                = "file"
+	gitScheme                 = "git"
 )
 
 func (g *Git) activeView() string {
@@ -31,6 +34,18 @@ func (g *Git) DiffContext() (active, focused bool) {
 		return true, t.view.Focused()
 	}
 	return false, false
+}
+
+func (g *Git) DiffResource() (scheme string, right bool) {
+	t, ok := g.tabs[g.activeView()]
+	if !ok || t.state == nil {
+		return "", false
+	}
+	scheme = fileScheme
+	if !t.src.usesWorkTree() {
+		scheme = gitScheme
+	}
+	return scheme, t.focused && t.state.ActiveSide() == editor.DiffNew
 }
 
 func (g *Git) stepActiveDiff(delta int) {

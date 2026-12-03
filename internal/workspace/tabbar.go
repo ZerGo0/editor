@@ -73,6 +73,9 @@ func (w *Workspace) editorActions(c *ui.Context, g *layout.Group) {
 			w.OpenPreviewToSide()
 		}
 	}
+	if tab != nil && w.git != nil && onDisk(tab.Path) {
+		w.git.EditorTitleActions(c, tab.Path)
+	}
 	if action.IconButton(c, icons.Split, splitRightLabel, action.IconOptions{Keys: w.keyLabel(splitRightID), ID: "split-group"}).Clicked() {
 		w.active = g
 		w.SplitEditor(layout.Right)

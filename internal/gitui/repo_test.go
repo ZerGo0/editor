@@ -41,7 +41,7 @@ func TestHunkPatchStagesOneHunk(t *testing.T) {
 	}
 	r := openTemp(t, dir)
 	ctx := context.Background()
-	if err := r.Apply(ctx, hunkPatch("f.txt", old, next, hunks[0], false), true, false); err != nil {
+	if err := r.Apply(ctx, hunkPatch("f.txt", old, next, hunks[:1], false), true, false); err != nil {
 		t.Fatal(err)
 	}
 	staged, err := r.Show(ctx, indexRev, "f.txt")
@@ -51,11 +51,32 @@ func TestHunkPatchStagesOneHunk(t *testing.T) {
 	if !strings.Contains(string(staged), "first") || strings.Contains(string(staged), "second") {
 		t.Fatalf("index = %q", staged)
 	}
-	if err := r.Apply(ctx, hunkPatch("f.txt", old, string(staged), editor.DiffHunk{OldStart: 1, OldEnd: 2, NewStart: 1, NewEnd: 2}, true), true, true); err != nil {
+	if err := r.Apply(ctx, hunkPatch("f.txt", old, string(staged), []editor.DiffHunk{{OldStart: 1, OldEnd: 2, NewStart: 1, NewEnd: 2}}, true), true, true); err != nil {
 		t.Fatal(err)
 	}
 	if back, _ := r.Show(ctx, indexRev, "f.txt"); string(back) != old {
 		t.Fatalf("unstage left %q", back)
+	}
+}
+
+func TestTextPatchStagesSeveralHunks(t *testing.T) {
+	dir := newTempRepo(t)
+	lines := make([]string, 20)
+	for i := range lines {
+		lines[i] = "line " + strconv.Itoa(i)
+	}
+	old := strings.Join(lines, "\n") + "\n"
+	testutil.WriteFile(t, filepath.Join(dir, "f.txt"), old)
+	commitAll(t, dir, "init")
+	lines[1], lines[9], lines[18] = "one", "two", "three"
+	next := strings.Join(lines, "\n") + "\n"
+	r := openTemp(t, dir)
+	ctx := context.Background()
+	if err := r.Apply(ctx, textPatch("f.txt", old, next), true, false); err != nil {
+		t.Fatal(err)
+	}
+	if staged, _ := r.Show(ctx, indexRev, "f.txt"); string(staged) != next {
+		t.Fatalf("index = %q", staged)
 	}
 }
 

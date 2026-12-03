@@ -1,7 +1,6 @@
 package gitui
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 
@@ -99,7 +98,7 @@ func (g *Git) worktreesDialog(c *ui.Context) {
 				c.WriteClipboard(w.Path)
 			}
 			if button(c, "Remove", !ok || main || g.busy != "") {
-				g.removeWorktree(w)
+				g.deleteWorktree(w.Path)
 			}
 			design.Spacer(c)
 			if button(c, "Close", false) {
@@ -158,25 +157,10 @@ func (g *Git) worktreeForm(c *ui.Context) {
 	disabled := !filepath.IsAbs(path) || (branch != "" && checkName(branch) != nil) || (s.newBranch && branch == "") || g.busy != ""
 	dialogButtons(c, func() { s.adding = false }, "Create Worktree", disabled, func() {
 		s.adding = false
-		newBranch := s.newBranch
-		g.doSimple("New Worktree", func(ctx context.Context, r repo) error {
-			return r.AddWorktree(ctx, path, branch, newBranch)
-		}, func() {
-			g.h.Notify("Created the worktree at " + path)
-			g.loadWorktrees()
-		})
-	})
-}
-
-func (g *Git) removeWorktree(w git.Worktree) {
-	g.confirm(question{
-		message:     "Remove the worktree at " + w.Path + "?",
-		detail:      "Its folder is deleted. Uncommitted changes in it are lost.",
-		action:      "Remove",
-		destructive: true,
-	}, func() {
-		g.doSimple("Remove Worktree", func(ctx context.Context, r repo) error {
-			return r.RemoveWorktree(ctx, w.Path, true)
-		}, g.loadWorktrees)
+		commitish, created := branch, ""
+		if s.newBranch {
+			commitish, created = "", branch
+		}
+		g.addWorktree(path, commitish, created, g.loadWorktrees)
 	})
 }

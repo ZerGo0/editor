@@ -19,6 +19,7 @@ const (
 	SourceControlView = "scm"
 	GitPanel          = "git"
 	annotateLabel     = "Annotate with Git Blame"
+	fileScheme        = "file"
 )
 
 var errNoFolderPicker = errors.New("no folder picker in this window")
@@ -27,6 +28,18 @@ var pullModes = map[string]gitui.PullMode{
 	settings.PullMerge:  gitui.PullMerge,
 	settings.PullRebase: gitui.PullRebase,
 	settings.PullFFOnly: gitui.PullFFOnly,
+}
+
+var postCommitCommands = map[string]gitui.PostCommit{
+	settings.PostCommitNone: gitui.PostCommitNone,
+	settings.PostCommitPush: gitui.PostCommitPush,
+	settings.PostCommitSync: gitui.PostCommitSync,
+}
+
+var saveBeforeCommit = map[string]gitui.SaveBeforeCommit{
+	settings.SaveBeforeCommitAlways: gitui.SaveBeforeCommitAlways,
+	settings.SaveBeforeCommitStaged: gitui.SaveBeforeCommitStaged,
+	settings.SaveBeforeCommitNever:  gitui.SaveBeforeCommitNever,
 }
 
 func (w *Workspace) initGit() {
@@ -53,6 +66,46 @@ func (w *Workspace) applyGitSettings() {
 		PullMode:    pullModes[s.String(settings.GitPullMode)],
 		LogPageSize: s.Int(settings.GitLogPageSize),
 		Unified:     !s.Bool(settings.DiffSideBySide),
+
+		ConfirmSync:             s.Bool(settings.GitConfirmSync),
+		RebaseWhenSync:          s.Bool(settings.GitRebaseWhenSync),
+		EnableStatusBarSync:     s.Bool(settings.GitEnableStatusBarSync),
+		FollowTagsWhenSync:      s.Bool(settings.GitFollowTagsWhenSync),
+		ReplaceTagsWhenPull:     s.Bool(settings.GitReplaceTagsWhenPull),
+		IgnoreRebaseWarning:     s.Bool(settings.GitIgnoreRebaseWarning),
+		FetchOnPull:             s.Bool(settings.GitFetchOnPull),
+		PruneOnFetch:            s.Bool(settings.GitPruneOnFetch),
+		PullTags:                s.Bool(settings.GitPullTags),
+		AutoStash:               s.Bool(settings.GitAutoStash),
+		AllowForcePush:          s.Bool(settings.GitAllowForcePush),
+		UseForcePushWithLease:   s.Bool(settings.GitUseForcePushWithLease),
+		UseForcePushIfIncludes:  s.Bool(settings.GitUseForcePushIfIncludes),
+		ConfirmForcePush:        s.Bool(settings.GitConfirmForcePush),
+		PushSuccessMessage:      s.Bool(settings.GitShowPushSuccessNotification),
+		DiscardUntrackedToTrash: s.Bool(settings.GitDiscardUntrackedToTrash),
+		OpenDiffOnClick:         s.Bool(settings.GitOpenDiffOnClick),
+		ShowInlineOpenFile:      s.Bool(settings.GitShowInlineOpenFileAction),
+
+		SmartCommit:         s.Bool(settings.GitEnableSmartCommit),
+		SuggestSmartCommit:  s.Bool(settings.GitSuggestSmartCommit),
+		SmartCommitTracked:  s.String(settings.GitSmartCommitChanges) == settings.SmartCommitTracked,
+		PostCommit:          postCommitCommands[s.String(settings.GitPostCommitCommand)],
+		RememberPostCommit:  s.Bool(settings.GitRememberPostCommitCommand),
+		SaveBeforeCommit:    saveBeforeCommit[s.String(settings.GitPromptToSaveFilesBeforeCommit)],
+		EditorCommitInput:   s.Bool(settings.GitUseEditorAsCommitInput),
+		AllowNoVerifyCommit: s.Bool(settings.GitAllowNoVerifyCommit),
+		ConfirmNoVerify:     s.Bool(settings.GitConfirmNoVerifyCommit),
+		AlwaysSignOff:       s.Bool(settings.GitAlwaysSignOff),
+		CommitSigning:       s.Bool(settings.GitEnableCommitSigning),
+		ConfirmEmptyCommits: s.Bool(settings.GitConfirmEmptyCommits),
+		SaveBeforeStash:     saveBeforeCommit[s.String(settings.GitPromptToSaveFilesBeforeStash)],
+		DefaultBranchName:   s.String(settings.GitDefaultBranchName),
+
+		BlameStatusBar:          s.Bool(settings.GitBlameStatusBarItem),
+		BlameStatusTemplate:     s.String(settings.GitBlameStatusBarTemplate),
+		BlameDecoration:         s.Bool(settings.GitBlameEditorDecoration),
+		BlameDecorationTemplate: s.String(settings.GitBlameDecorationTemplate),
+		ShortHashLength:         s.Int(settings.GitCommitShortHashLength),
 	})
 }
 
@@ -67,11 +120,13 @@ func (w *Workspace) PickFolder(title string) (string, error) {
 	return paths[0], nil
 }
 
-func (w *Workspace) OpenFolder(root string) {
+func (w *Workspace) OpenFolder(root string, newWindow bool) {
 	if w.env.OpenFolder != nil {
-		w.env.OpenFolder(w.win, root, false)
+		w.env.OpenFolder(w.win, root, !newWindow)
 	}
 }
+
+func (w *Workspace) ShowSourceControl() { w.ShowSideView(SourceControlView) }
 
 func (w *Workspace) focusCommitMessage() bool {
 	return w.git != nil && w.git.FocusCommitMessage()
@@ -109,6 +164,18 @@ func (w *Workspace) diffContext() (active, focused bool) {
 	return w.git.DiffContext()
 }
 
+func (w *Workspace) resourceScheme(t *layout.Tab) (string, bool) {
+	if w.git != nil {
+		if scheme, right := w.git.DiffResource(); scheme != "" {
+			return scheme, right
+		}
+	}
+	if t != nil && onDisk(t.Path) {
+		return fileScheme, false
+	}
+	return "", false
+}
+
 func (w *Workspace) SourceControlFocused() bool {
 	return !w.sidebarHidden && w.focus.side && w.tools.side == SourceControlView
 }
@@ -137,6 +204,12 @@ func (w *Workspace) gitChangeCount() int {
 func (w *Workspace) gitStatusItems(c *ui.Context) {
 	if w.git != nil {
 		w.git.StatusItems(c)
+	}
+}
+
+func (w *Workspace) gitBlameStatus(c *ui.Context) {
+	if w.git != nil {
+		w.git.BlameStatusItem(c)
 	}
 }
 
@@ -213,7 +286,7 @@ func (w *Workspace) gitEditorItems(m *ui.Menu) {
 	}
 	w.commandItem(m, "Show History for Current File", "git.fileHistory")
 	w.commandItem(m, "Show Diff with HEAD", "git.showDiff")
-	w.commandItem(m, "Rollback Changed Lines", "git.rollbackLines")
+	w.commandItem(m, "Revert Selected Ranges", "git.revertSelectedRanges")
 }
 
 func (w *Workspace) headChanged() {

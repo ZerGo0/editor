@@ -20,6 +20,7 @@ const (
 	remoteRefs     = "refs/remotes/"
 	localRefs      = "refs/heads/"
 	fallbackBranch = "master"
+	peeledSuffix   = "^{}"
 )
 
 var defaultBranchRefs = []string{remoteRefs + "origin/main", localRefs + "main", remoteRefs + "origin/master"}
@@ -65,13 +66,17 @@ func (r *cliRepo) CreateTag(ctx context.Context, name, rev, message string) erro
 	if err := checkName(name); err != nil {
 		return err
 	}
-	if err := checkName(rev); err != nil {
-		return err
+	args := []string{"tag", name}
+	if strings.TrimSpace(message) != "" {
+		args = []string{"tag", "-a", name, "-m", message}
 	}
-	if strings.TrimSpace(message) == "" {
-		return runGit(ctx, r.Root, "tag", name, rev)
+	if rev != "" {
+		if err := checkName(rev); err != nil {
+			return err
+		}
+		args = append(args, rev)
 	}
-	return runGit(ctx, r.Root, "tag", "-a", "-m", message, name, rev)
+	return runGit(ctx, r.Root, args...)
 }
 
 func (r *cliRepo) DeleteTag(ctx context.Context, name string) error {
@@ -89,6 +94,43 @@ func (r *cliRepo) PushRef(ctx context.Context, remote, refspec string) error {
 		return err
 	}
 	return runGit(ctx, r.Root, "push", remote, refspec)
+}
+
+func (r *cliRepo) DeleteRemoteRef(ctx context.Context, remote, ref string) error {
+	if err := checkName(remote); err != nil {
+		return err
+	}
+	if err := checkName(ref); err != nil {
+		return err
+	}
+	return runGit(ctx, r.Root, "push", remote, "--delete", ref)
+}
+
+func (r *cliRepo) RemoteTags(ctx context.Context, remote string) ([]git.Tag, error) {
+	if err := checkName(remote); err != nil {
+		return nil, err
+	}
+	out, err := gitOutput(ctx, r.Root, "ls-remote", "--tags", remote)
+	if err != nil {
+		return nil, err
+	}
+	return parseRemoteTags(out), nil
+}
+
+func parseRemoteTags(out string) []git.Tag {
+	var tags []git.Tag
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		oid, ref, ok := strings.Cut(line, "\t")
+		name, isTag := strings.CutPrefix(ref, tagsPrefix)
+		name = strings.TrimSuffix(name, peeledSuffix)
+		if !ok || !isTag || seen[name] {
+			continue
+		}
+		seen[name] = true
+		tags = append(tags, git.Tag{Name: name, OID: oid})
+	}
+	return tags
 }
 
 func (r *cliRepo) AddRemote(ctx context.Context, name, url string) error {

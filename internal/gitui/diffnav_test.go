@@ -111,7 +111,7 @@ func TestSourceControlRowKeys(t *testing.T) {
 	}
 	tt.Key(showDiffMods, showDiffKey)
 	tt.Frame()
-	if _, ok := h.views["git-changes:changes"]; !ok {
+	if _, ok := h.views[diffSource{kind: diffWorkTree, path: "work.go"}.id()]; !ok {
 		t.Errorf("Cmd+D opened %v, want the changes diff", h.views)
 	}
 }

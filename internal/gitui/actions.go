@@ -1,7 +1,7 @@
 package gitui
 
 import (
-	"github.com/ZerGo0/editor/internal/git"
+	"slices"
 )
 
 type Action struct {
@@ -13,26 +13,14 @@ type Action struct {
 
 const category = "Git"
 
-var Actions = []Action{
-	{ID: "git.commit", Title: "Commit", Category: category},
-	{ID: "git.commitAndPush", Title: "Commit and Push", Category: category},
-	{ID: "git.amend", Title: "Toggle Amend Commit", Category: category, Key: "ctrl+alt+m"},
+var Actions = slices.Concat(commitActions(), remoteActions, refActions, viewActions, editorActions, []Action{
+	{ID: "git.commitEmpty", Title: "Commit Empty", Category: category},
+	{ID: undoCommitCommand, Title: "Undo Last Commit", Category: category},
+	{ID: rebaseAbortCommand, Title: "Abort Rebase", Category: category},
 	{ID: "git.refresh", Title: "Refresh", Category: category},
-	{ID: "git.fetch", Title: "Fetch", Category: category},
-	{ID: "git.pull", Title: "Pull", Category: category},
-	{ID: "git.pullRebase", Title: "Pull (Rebase)", Category: category},
 	{ID: "git.update", Title: "Update Project", Category: category},
-	{ID: "git.push", Title: "Push...", Category: category},
-	{ID: "git.branches", Title: "Checkout to...", Category: category, Key: "ctrl+shift+`"},
-	{ID: "git.newBranch", Title: "Create Branch...", Category: category, Key: "ctrl+alt+n"},
-	{ID: "git.branchFrom", Title: "Create Branch from...", Category: category},
 	{ID: "git.checkoutRevision", Title: "Checkout Tag or Revision...", Category: category},
-	{ID: "git.merge", Title: "Merge Branch...", Category: category},
-	{ID: "git.rebase", Title: "Rebase Branch...", Category: category},
-	{ID: "git.newTag", Title: "Create Tag...", Category: category},
 	{ID: "git.remotes", Title: "Manage Remotes...", Category: category},
-	{ID: "git.stash", Title: "Stash", Category: category},
-	{ID: "git.stashes", Title: "Pop Stash...", Category: category},
 	{ID: "git.shelve", Title: "Shelve Changes...", Category: category},
 	{ID: "git.shelf", Title: "Shelf...", Category: category},
 	{ID: "git.showLog", Title: "Show Log", Category: category},
@@ -40,7 +28,6 @@ var Actions = []Action{
 	{ID: "git.selectionHistory", Title: "Show History for Selection", Category: category},
 	{ID: "git.annotate", Title: "Annotate with Git Blame", Category: category},
 	{ID: "git.rollback", Title: "Rollback Current File...", Category: category},
-	{ID: "git.rollbackLines", Title: "Rollback Changed Lines", Category: category},
 	{ID: "git.showChange", Title: "Show Change at Caret", Category: category},
 	{ID: openFileCommand, Title: "Open File", Category: category},
 	{ID: "git.stageFile", Title: "Stage Current File", Category: category},
@@ -51,7 +38,6 @@ var Actions = []Action{
 	{ID: "git.continue", Title: "Continue Operation", Category: category},
 	{ID: "git.skip", Title: "Skip Commit", Category: category},
 	{ID: "git.abort", Title: "Abort Operation", Category: category},
-	{ID: "git.addToIgnore", Title: "Add Current File to .gitignore", Category: category},
 	{ID: "git.addToExclude", Title: "Add Current File to .git/info/exclude", Category: category},
 	{ID: "git.worktrees", Title: "Worktrees...", Category: category},
 	{ID: "git.submodules", Title: "Submodules...", Category: category},
@@ -62,7 +48,7 @@ var Actions = []Action{
 	{ID: previousDifferenceCommand, Title: "Go to Previous Difference", Category: diffCategory},
 	{ID: nextChangeCommand, Title: "Go to Next Change", Category: diffCategory},
 	{ID: previousChangeCommand, Title: "Go to Previous Change", Category: diffCategory},
-}
+})
 
 func (g *Git) Run(id string) bool {
 	if id == "git.init" {
@@ -73,7 +59,7 @@ func (g *Git) Run(id string) bool {
 	if !ok {
 		return false
 	}
-	if !g.ready() && id != cloneCommand && id != cancelCommand {
+	if !g.ready() && id != cloneCommand && id != cloneRecursiveCommand && id != cancelCommand {
 		g.notReady()
 		return true
 	}
@@ -97,26 +83,14 @@ func (g *Git) notReady() {
 }
 
 func (g *Git) actionTable() map[string]func() {
-	return map[string]func(){
-		"git.commit":              g.focusCommit,
-		"git.commitAndPush":       func() { g.doCommit(commitSmart, afterPush) },
-		"git.amend":               g.toggleAmend,
+	table := map[string]func(){
+		"git.commitEmpty":         g.commitEmpty,
+		undoCommitCommand:         g.undoLastCommit,
+		rebaseAbortCommand:        g.abortRebase,
 		"git.refresh":             g.refreshNow,
-		"git.fetch":               g.fetch,
-		"git.pull":                g.pull,
-		"git.pullRebase":          func() { g.pullWith(git.PullOptions{Rebase: true}) },
 		"git.update":              g.update,
-		"git.push":                g.openPush,
-		"git.branches":            g.openBranches,
-		"git.newBranch":           func() { g.newBranch("") },
-		"git.branchFrom":          func() { g.openBranchPicker("Create Branch From", g.newBranch) },
 		"git.checkoutRevision":    g.checkoutRevision,
-		"git.merge":               func() { g.openBranchPicker("Merge into "+g.headLabel(), g.mergeInto) },
-		"git.rebase":              func() { g.openBranchPicker("Rebase "+g.headLabel()+" onto", g.rebaseOnto) },
-		"git.newTag":              func() { g.newTag("") },
 		"git.remotes":             g.openRemotes,
-		"git.stash":               g.openStash,
-		"git.stashes":             g.openStashes,
 		"git.shelve":              func() { g.askShelve(g.changedTrackedPaths()) },
 		"git.shelf":               g.openShelf,
 		"git.showLog":             g.showLog,
@@ -124,7 +98,6 @@ func (g *Git) actionTable() map[string]func() {
 		"git.selectionHistory":    g.selectionHistory,
 		"git.annotate":            g.annotateActive,
 		"git.rollback":            g.rollbackActive,
-		"git.rollbackLines":       g.rollbackLines,
 		"git.showChange":          g.showChange,
 		openFileCommand:           g.openWorkingFile,
 		"git.stageFile":           g.stageActive,
@@ -135,7 +108,6 @@ func (g *Git) actionTable() map[string]func() {
 		"git.continue":            g.continueOp,
 		"git.skip":                g.skipOp,
 		"git.abort":               g.abortOp,
-		"git.addToIgnore":         func() { g.ignoreActive(false) },
 		"git.addToExclude":        func() { g.ignoreActive(true) },
 		"git.worktrees":           g.openWorktrees,
 		"git.submodules":          g.openSubmodules,
@@ -146,6 +118,12 @@ func (g *Git) actionTable() map[string]func() {
 		nextChangeCommand:         func() { g.stepActiveDiff(1) },
 		previousChangeCommand:     func() { g.stepActiveDiff(-1) },
 	}
+	g.commitCommands(table)
+	g.remoteCommands(table)
+	g.refCommands(table)
+	g.viewCommands(table)
+	g.editorCommands(table)
+	return table
 }
 
 func (g *Git) activeFileHistory() {

@@ -16,12 +16,14 @@ const (
 	hookPerm          = 0o755
 	progressMessage   = "Fix the bug"
 	cancelFetchLabel  = "Cancel Fetch"
+	commitMessageFile = "COMMIT_EDITMSG"
 )
 
 func changedGitProject(t *testing.T) string {
 	t.Helper()
 	root := gitProject(t, map[string]string{"main.go": "package main\n"})
 	testutil.WriteFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	testutil.RunGit(t, root, "add", "main.go")
 	return root
 }
 
@@ -78,7 +80,27 @@ func TestCommitShowsProgressWhileHookRuns(t *testing.T) {
 	})
 }
 
-func TestCloneRepositoryOpensInNewWindow(t *testing.T) {
+func TestEmptyMessageCommitsFromTheEditorTab(t *testing.T) {
+	t.Parallel()
+	root := changedGitProject(t)
+	app := Launch(t, root)
+	win := app.WaitWindow(filepath.Base(root))
+	app.Idle(win)
+	app.Menu(win, "View", "Source Control")
+	app.Click(win, app.WaitNode(win, "commit button", commitButton(false)), 1)
+	app.WaitNode(win, "commit message tab", RoleLabel("tab", commitMessageFile))
+	app.Type(win, progressMessage)
+	app.Click(win, app.WaitNode(win, "accept button", commitButton(false)), 1)
+	app.Eventually("commit in history", func() bool {
+		return testutil.RunGit(t, root, "log", "-1", "--format=%s") == progressMessage
+	})
+	app.Eventually("message tab closes", func() bool {
+		_, open := app.Find(win, RoleLabel("tab", commitMessageFile))
+		return !open
+	})
+}
+
+func TestCloneRepositoryAsksToOpenTheClone(t *testing.T) {
 	t.Parallel()
 	src := gitProject(t, map[string]string{"README.md": "# widgets\n"})
 	parent, err := filepath.EvalSymlinks(t.TempDir())
@@ -90,16 +112,14 @@ func TestCloneRepositoryOpensInNewWindow(t *testing.T) {
 	win := app.WaitWindow(filepath.Base(root))
 	app.Idle(win)
 	runPalette(app, win, "git clone", "Git: Clone")
-	app.WaitNode(win, "repository URL field", Label("Repository URL"))
+	app.WaitNode(win, "clone URL field", Label("Clone from URL"))
 	app.Type(win, "file://"+src)
 	app.Key(win, "Enter")
-	name := filepath.Base(src)
-	app.WaitNode(win, "clone notice", func(n Node) bool { return strings.Contains(n.Label, "Cloned "+name) })
-	app.Click(win, app.WaitNode(win, "open action", RoleLabel("button", "Open in New Window")), 1)
-	app.WaitWindow(name)
-	if _, err := os.Stat(filepath.Join(parent, name, "README.md")); err != nil {
-		t.Fatal(err)
-	}
+	readme := filepath.Join(parent, filepath.Base(src), "README.md")
+	app.Eventually("the repository is cloned", func() bool {
+		_, err := os.Stat(readme)
+		return err == nil
+	})
 }
 
 func commitButton(disabled bool) func(Node) bool {

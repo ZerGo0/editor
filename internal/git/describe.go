@@ -24,6 +24,8 @@ const (
 	offlineText     = "Cannot reach %s. Check your network connection and try again."
 	ownershipText   = "Git does not trust this folder because another user owns it. To trust it, run git config --global --add safe.directory with the folder path."
 	exitText        = "Git stopped with exit code %d and printed no message."
+	pushRejectText  = "Can't push refs to remote. Try running \"Pull\" first to integrate your changes."
+	forceRejectText = "Can't force push refs to remote. The tip of the remote-tracking branch has been updated since the last checkout. Try running \"Pull\" first to pull the latest changes from the remote branch first."
 )
 
 var (
@@ -33,6 +35,8 @@ var (
 	resolveHost  = regexp.MustCompile(`Could not resolve host: ([^\s']+)`)
 	sshHost      = regexp.MustCompile(`(?:[\w.-]+@)?([\w.-]+): Permission denied \(publickey`)
 	signInMarker = []string{"could not read Username", "could not read Password", "Authentication failed", "terminal prompts disabled", "Invalid username or password", "HTTP Basic: Access denied"}
+	pushFailed   = regexp.MustCompile(`(?m)^error: failed to push some refs to\b`)
+	staleLease   = regexp.MustCompile(`(?m)! \[rejected\].*\((?:stale info|remote ref updated since checkout)\)`)
 	offlineMark  = []string{"Could not resolve host", "Failed to connect", "Connection refused", "Connection timed out", "Operation timed out", "Network is unreachable", "Could not read from remote repository"}
 )
 
@@ -46,6 +50,12 @@ func Describe(err error) (string, bool) {
 	var ge *Error
 	if !errors.As(err, &ge) {
 		return "", false
+	}
+	if pushFailed.MatchString(ge.Stderr) {
+		if staleLease.MatchString(ge.Stderr) {
+			return forceRejectText, true
+		}
+		return pushRejectText, true
 	}
 	out := cleanOutput(ge.Stderr, ge.Dir)
 	hint := hintFor(ge.Stderr, errors.Is(err, ErrDamaged))

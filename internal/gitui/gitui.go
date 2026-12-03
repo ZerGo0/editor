@@ -8,7 +8,6 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
-	"github.com/ZerGo0/editor/internal/host"
 	"github.com/ZerGo0/editor/internal/multidiff"
 )
 
@@ -23,7 +22,7 @@ const (
 )
 
 type Git struct {
-	h      host.Host
+	h      Host
 	deps   deps
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -48,8 +47,7 @@ type Git struct {
 	log        *logState
 	branches   branchesState
 	push       pushState
-	stash      stashState
-	stashes    stashListState
+	picker     quickPickState
 	shelf      shelfState
 	rebase     rebaseState
 	conflicts  conflictsState
@@ -57,9 +55,7 @@ type Git struct {
 	submodules submoduleState
 	remotes    remotesState
 	change     changeState
-
-	newBranchDlg newBranchState
-	tagDlg       tagState
+	caret      caretBlame
 
 	bases      map[string]*baseEntry
 	untracked  untrackedCache
@@ -85,11 +81,11 @@ type Git struct {
 	toggleWrap func()
 }
 
-func New(h host.Host) *Git {
+func New(h Host) *Git {
 	return newGit(h, defaultDeps())
 }
 
-func newGit(h host.Host, d deps) *Git {
+func newGit(h Host, d deps) *Git {
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Git{
 		h: h, deps: d, ctx: ctx, cancel: cancel,
@@ -212,14 +208,13 @@ func (g *Git) initRepository() {
 	root := g.h.RootDir()
 	g.phase = phaseLoading
 	applog.Go(func() {
-		err := g.deps.initRepo(g.ctx, root)
+		err := g.deps.initRepo(g.ctx, root, g.settings.DefaultBranchName)
 		g.post(func() {
 			if err != nil {
 				g.phase, g.openErr = phaseError, err
 				g.h.ShowError("Cannot initialize the repository", err)
 				return
 			}
-			g.h.Notify("Initialized a Git repository")
 			g.open()
 		})
 	})

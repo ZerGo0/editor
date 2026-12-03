@@ -64,11 +64,13 @@ func CheckTitle(title string, opensInput bool, classified bool) []Issue {
 			add(RuleEllipsis, "%q opens no dialog or picker, so it has no %q", title, Ellipsis)
 		}
 	}
-	if word, ok := notTitleCase(body); !ok {
+	if word, ok := notTitleCase(body); !ok && !vscodeTitleCase[body] {
 		add(RuleTitleCase, "%q: %q is not in Title Case (capitalize it, except a, an, and, as, at, but, by, for, from, in, of, on, or, the, to, with)", title, word)
 	}
 	return issues
 }
+
+var vscodeTitleCase = map[string]bool{"Create Branch From": true, "Fetch From All Remotes": true, "Push to... (Force)": true}
 
 var particleVerbs = map[string]bool{"Zoom": true, "Log": true, "Sign": true, "Check": true, "Turn": true}
 

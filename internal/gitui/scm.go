@@ -22,20 +22,21 @@ const (
 )
 
 type changesState struct {
-	list     ui.ListState
-	sel      ui.Selection[string]
-	cursor   int
-	closed   map[string]bool
-	listMode bool
-	stack    pane.StackState
-	entries  []changeEntry
-	source   *git.Status
-	fresh    bool
+	list    ui.ListState
+	sel     ui.Selection[string]
+	cursor  int
+	closed  map[string]bool
+	tree    bool
+	sort    sortKey
+	stack   pane.StackState
+	entries []changeEntry
+	source  *git.Status
+	fresh   bool
 }
 
 func (s *changesState) current(st *git.Status) []changeEntry {
 	if !s.fresh || s.source != st {
-		s.entries = flattenChanges(changeGroups(st), !s.listMode, s.closed)
+		s.entries = flattenChanges(changeGroups(st), s.tree, s.sort, s.closed)
 		s.source, s.fresh = st, true
 	}
 	return s.entries
@@ -60,8 +61,20 @@ func (s *changesState) setOpen(key string, open bool) {
 	s.fresh = false
 }
 
-func (s *changesState) setListMode(on bool) {
-	s.listMode, s.fresh = on, false
+func (s *changesState) setTree(on bool) {
+	s.tree, s.fresh = on, false
+}
+
+func (s *changesState) setSort(key sortKey) {
+	s.sort, s.fresh = key, false
+}
+
+func (s *changesState) collapseGroup(gr group) {
+	for _, e := range s.entries {
+		if e.group == gr && e.kind == entryDir {
+			s.setOpen(e.key, false)
+		}
+	}
 }
 
 func (g *Git) SideView(c *ui.Context) {
@@ -201,7 +214,7 @@ func (g *Git) changeItem(c *ui.Context, e changeEntry) list.Item {
 		r := e.rows[0]
 		code := r.code()
 		it.Description, it.Git, it.Strike = e.path, gitStatus(code), code == codeDeleted
-		it.Tooltip = r.file.Path + " \u2022 " + statusName(code)
+		it.Tooltip = statusText(r)
 		it.Leading = func(c *ui.Context) { icons.FileIcon(c, e.label, false, false, token.IconSize.Px()) }
 		it.Actions = func(c *ui.Context) { g.rowActions(c, e) }
 		it.OnClick = func() { g.openRowDiffWith(r, true, false) }
@@ -221,33 +234,30 @@ func (g *Git) targets(e changeEntry) []changeRow {
 func (g *Git) rowActions(c *ui.Context, e changeEntry) {
 	busy := g.busy != ""
 	file := e.kind == entryFile
+	if file && g.settings.ShowInlineOpenFile {
+		if g.settings.OpenDiffOnClick {
+			if iconButton(c, "Open File", icons.File, false) {
+				g.openFiles(g.targets(e))
+			}
+		} else if iconButton(c, "Open Changes", icons.Preview, false) {
+			g.openRowChanges(g.targets(e))
+		}
+	}
 	switch e.group {
 	case groupMerge:
-		if file && iconButton(c, "Open Merge Editor", icons.Merge, busy) {
-			g.openMergeTool(e.rows[0].file.Path)
-		}
-		if file && iconButton(c, "Open File", icons.File, false) {
-			g.openFile(e.rows[0])
-		}
 		if iconButton(c, "Stage Changes", icons.Plus, busy) {
-			g.stage(rowPaths(rowsIn(g.targets(e), groupMerge))...)
+			g.stageRows(rowsIn(g.targets(e), groupMerge))
 		}
 	case groupStaged:
-		if file && iconButton(c, "Open File", icons.File, false) {
-			g.openFile(e.rows[0])
-		}
 		if iconButton(c, "Unstage Changes", icons.Minus, busy) {
 			g.unstage(rowPaths(rowsIn(g.targets(e), groupStaged))...)
 		}
 	default:
-		if file && iconButton(c, "Open File", icons.File, e.rows[0].code() == codeDeleted) {
-			g.openFile(e.rows[0])
-		}
 		if iconButton(c, "Discard Changes", icons.Undo, busy) {
 			g.rollback(rowsIn(g.targets(e), groupChanges))
 		}
 		if iconButton(c, "Stage Changes", icons.Plus, busy) {
-			g.stage(rowPaths(rowsIn(g.targets(e), groupChanges))...)
+			g.stageRows(rowsIn(g.targets(e), groupChanges))
 		}
 	}
 }
@@ -260,7 +270,7 @@ func (g *Git) groupActions(c *ui.Context, e changeEntry) {
 			g.openConflicts()
 		}
 		if iconButton(c, "Stage All Merge Changes", icons.Plus, busy) {
-			g.stage(rowPaths(e.rows)...)
+			g.stageRows(e.rows)
 		}
 	case groupStaged:
 		if iconButton(c, "Open Staged Changes", icons.Preview, len(e.rows) == 0) {
@@ -277,13 +287,9 @@ func (g *Git) groupActions(c *ui.Context, e changeEntry) {
 			g.rollback(e.rows)
 		}
 		if iconButton(c, "Stage All Changes", icons.Plus, busy) {
-			g.stage(rowPaths(e.rows)...)
+			g.stageRows(e.rows)
 		}
 	}
-}
-
-func (g *Git) openFile(r changeRow) {
-	g.h.OpenAt(g.paths.abs(r.file.Path), -1, -1)
 }
 
 func (g *Git) openGroupChanges(gr group) {
@@ -302,21 +308,4 @@ func (g *Git) unstage(paths ...string) {
 		return
 	}
 	g.doSimple("Unstage", func(ctx context.Context, r repo) error { return r.UnstageFiles(ctx, paths...) }, nil)
-}
-
-func (g *Git) openRowDiff(r changeRow) {
-	g.openRowDiffWith(r, false, true)
-}
-
-func (g *Git) openRowDiffWith(r changeRow, preview, focus bool) {
-	switch {
-	case r.group == groupMerge:
-		g.openMergeTool(r.file.Path)
-	case r.group == groupStaged:
-		g.openDiffWith(diffSource{kind: diffStaged, path: r.file.Path, oldPath: r.file.OrigPath}, preview, focus)
-	case r.untracked():
-		g.openDiffWith(diffSource{kind: diffUntracked, path: r.file.Path}, preview, focus)
-	default:
-		g.openDiffWith(diffSource{kind: diffWorkTree, path: r.file.Path}, preview, focus)
-	}
 }

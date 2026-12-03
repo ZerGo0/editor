@@ -134,6 +134,7 @@ func (w *Workspace) whenContext(c *ui.Context) when.Context {
 		ctx[key] = on
 	}
 	ctx["editorLangId"] = w.languageID(t)
+	ctx["resourceScheme"], ctx["isInDiffRightEditor"] = w.resourceScheme(t)
 	return ctx
 }
 

@@ -262,6 +262,17 @@ func (r *Repo) Discard(ctx context.Context, paths ...string) error {
 	return err
 }
 
+func (r *Repo) Remove(ctx context.Context, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if err := checkPaths(paths); err != nil {
+		return err
+	}
+	_, err := r.write(ctx, withPaths([]string{"rm", "--quiet"}, paths)...)
+	return err
+}
+
 func (r *Repo) DiscardUntracked(ctx context.Context, paths ...string) error {
 	if len(paths) == 0 {
 		return nil

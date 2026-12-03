@@ -59,9 +59,9 @@ func (s diffSource) title() string {
 	name, _ := splitPath(s.path)
 	switch s.kind {
 	case diffStaged:
-		return name + " (Staged)"
+		return name + " (Index)"
 	case diffUntracked:
-		return name + " (New)"
+		return name + " (Untracked)"
 	case diffHead:
 		return name + " (HEAD)"
 	case diffCommit:
@@ -69,7 +69,19 @@ func (s diffSource) title() string {
 	case diffCompare:
 		return name + " (" + shortHash(s.rev) + " vs Local)"
 	}
-	return name + " (Changes)"
+	return name + " (Working Tree)"
+}
+
+func (g *Git) diffTitle(s diffSource) string {
+	if st := g.snap.status; st != nil && (s.kind == diffWorkTree || s.kind == diffStaged) {
+		for _, f := range st.Files {
+			if f.Path == s.path && (s.kind == diffWorkTree && f.WorkTree == codeDeleted || s.kind == diffStaged && f.Index == codeDeleted) {
+				name, _ := splitPath(s.path)
+				return name + " (Deleted)"
+			}
+		}
+	}
+	return s.title()
 }
 
 func (s diffSource) old() string {

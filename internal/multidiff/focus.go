@@ -9,12 +9,13 @@ type focusState struct {
 	caret  string
 }
 
-func (s *focusState) claim(key string, d *editor.DiffState) {
+func (s *focusState) claim(key string, d *editor.DiffState) bool {
 	if !s.wanted || s.key != "" && s.key != key {
-		return
+		return false
 	}
 	d.Focus()
 	s.wanted, s.key = false, ""
+	return true
 }
 
 func (v *View) Focus() { v.focus = focusState{wanted: true} }

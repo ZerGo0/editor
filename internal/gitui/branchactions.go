@@ -2,22 +2,29 @@ package gitui
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/git"
 )
 
 const (
-	overwriteMarker   = "would be overwritten"
+	dirtyMarker       = "commit your changes or stash them"
 	notMergedMarker   = "not fully merged"
 	defaultRemoteName = "origin"
 	headsPrefix       = "refs/heads/"
 	tagsPrefix        = "refs/tags/"
+
+	dirtyCheckoutMessage = "Your local changes would be overwritten by checkout."
+	stashCheckoutLabel   = "Stash & Checkout"
+	migrateLabel         = "Migrate Changes"
+	forceCheckoutLabel   = "Force Checkout"
+	deleteBranchLabel    = "Delete Branch"
 )
 
-var errBranchName = errors.New("Enter a branch name without spaces.")
+var worktreeBranchUsed = regexp.MustCompile("fatal: '([^']+)' is already used by worktree at '([^']+)'")
 
 type branchAction struct {
 	label     string
@@ -47,11 +54,10 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 		)
 		return acts
 	}
-	checkout := branchAction{label: "Checkout", disabled: busy, run: func() { g.checkout(e.name, e.name) }}
-	if e.kind == kindRemote {
-		checkout.run = func() { g.checkoutRemote(e.name) }
-	}
-	add(checkout, branchAction{label: "New Branch from " + name + "...", run: func() { g.newBranch(e.name) }})
+	add(
+		branchAction{label: "Checkout", disabled: busy, run: func() { g.checkoutEntry(e, false) }},
+		branchAction{label: "New Branch from " + name + "...", run: func() { g.newBranch(e.name) }},
+	)
 	if e.kind == kindLocal && cur != "" {
 		add(branchAction{label: "Checkout and Rebase onto " + curLabel, disabled: busy, run: func() { g.checkoutAndRebase(e.name, cur) }})
 	}
@@ -82,7 +88,7 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 		add(
 			branchAction{label: "Push to " + quoted(g.defaultRemote()), disabled: busy || g.defaultRemote() == "", run: func() { g.pushTag(e.name) }},
 			branchAction{label: "Delete", danger: true, disabled: busy, run: func() { g.deleteTag(e.name) }},
-			branchAction{label: "Delete on Remote", danger: true, disabled: busy || g.defaultRemote() == "", run: func() { g.deleteRemoteTag(e.name) }},
+			branchAction{label: "Delete on Remote", danger: true, disabled: busy || g.defaultRemote() == "", run: func() { g.deleteRemoteTag(g.defaultRemote(), e.name) }},
 		)
 	}
 	return acts
@@ -105,75 +111,161 @@ func (g *Git) defaultRemote() string {
 	return ""
 }
 
-func (g *Git) checkout(ref, label string) {
-	dirty := false
+type checkoutTarget struct {
+	run   func(ctx context.Context, r repo) error
+	final bool
+	then  func()
+}
+
+type checkoutBlock struct {
+	dirty  bool
+	branch string
+	path   string
+}
+
+func classifyCheckout(err error) checkoutBlock {
+	msg := err.Error()
+	if m := worktreeBranchUsed.FindStringSubmatch(msg); m != nil {
+		return checkoutBlock{branch: m[1], path: m[2]}
+	}
+	return checkoutBlock{dirty: strings.Contains(msg, dirtyMarker)}
+}
+
+func (b checkoutBlock) blocked() bool { return b.dirty || b.path != "" }
+
+func (g *Git) trackingBranch(remoteBranch string) string {
+	for _, b := range g.snap.branches {
+		if !b.Remote && b.Upstream == remoteBranch {
+			return b.Name
+		}
+	}
+	return ""
+}
+
+func (g *Git) checkoutEntry(e branchEntry, detached bool) {
+	name := e.name
+	switch {
+	case detached && e.kind != kindTag:
+		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, e.oid()) }})
+	case detached:
+		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, name) }})
+	case e.kind == kindRemote:
+		if local := g.trackingBranch(name); local != "" {
+			g.checkoutRef(local)
+			return
+		}
+		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutNewTracking(ctx, name) }})
+	default:
+		g.checkoutRef(name)
+	}
+}
+
+func (g *Git) checkoutRef(ref string) {
+	g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.Checkout(ctx, ref, false) }})
+}
+
+func (g *Git) runCheckout(t checkoutTarget) {
+	var block checkoutBlock
 	g.do(op{
 		title:  "Checkout",
 		banner: true,
 		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			err := r.Checkout(ctx, ref, false)
-			if err != nil && strings.Contains(err.Error(), overwriteMarker) {
-				dirty = true
+			err := t.run(ctx, r)
+			if err == nil || t.final {
+				return git.OpResult{}, err
+			}
+			if block = classifyCheckout(err); block.blocked() {
 				return git.OpResult{}, nil
 			}
 			return git.OpResult{}, err
 		},
 		done: func(git.OpResult) {
-			if dirty {
-				g.offerSmartCheckout(ref, label)
+			switch {
+			case block.dirty:
+				g.offerDirtyCheckout(t)
+			case block.path != "":
+				g.worktreeInUse(fmt.Sprintf("Branch \"%s\" is already checked out in the worktree at \"%s\".", block.branch, block.path), block.path)
+			default:
+				g.headChanged()
+				if t.then != nil {
+					t.then()
+				}
+			}
+		},
+	})
+}
+
+func (g *Git) offerDirtyCheckout(t checkoutTarget) {
+	t.final = true
+	g.choose(question{
+		message: dirtyCheckoutMessage,
+		actions: []string{stashCheckoutLabel, migrateLabel, forceCheckoutLabel},
+	}, func(i int) {
+		if i == 2 {
+			g.cleanAllThen(func() { g.runCheckout(t) })
+			return
+		}
+		if i == 1 {
+			t.then = func() { g.applyLatestStash(true) }
+		}
+		g.stashChanges(stashRequest{untracked: true}, func() { g.runCheckout(t) })
+	})
+}
+
+func (g *Git) cleanAllThen(done func()) {
+	st := g.snap.status
+	if st == nil {
+		return
+	}
+	rows := changeGroups(st)[groupChanges]
+	if len(rows) == 0 {
+		done()
+		return
+	}
+	p := planRollback(rows)
+	discard := func(rows []changeRow) {
+		plan := planRollback(rows)
+		g.doSimple("Discard", func(ctx context.Context, r repo) error {
+			if err := r.UnstageFiles(ctx, plan.unstage...); err != nil {
+				return err
+			}
+			if err := r.Discard(ctx, plan.discard...); err != nil {
+				return err
+			}
+			return r.DiscardUntracked(ctx, plan.untracked...)
+		}, func() {
+			g.reloadBuffers(append(plan.discard, plan.untracked...))
+			done()
+		})
+	}
+	var tracked []changeRow
+	for _, row := range rows {
+		if !row.untracked() {
+			tracked = append(tracked, row)
+		}
+	}
+	trackedText, trackedAction := fmt.Sprintf("Are you sure you want to discard ALL changes in %d files?", len(tracked)), fmt.Sprintf("Discard All %d Files", len(tracked))
+	if len(tracked) == 1 {
+		trackedText, trackedAction = fmt.Sprintf("Are you sure you want to discard changes in '%s'?", filepath.Base(tracked[0].file.Path)), "Discard File"
+	}
+	const irreversible = "\n\nThis is IRREVERSIBLE!\nYour current working set will be FOREVER LOST if you proceed."
+	switch {
+	case len(p.untracked) == 0:
+		g.confirm(question{message: trackedText + irreversible, action: trackedAction, destructive: true}, func() { discard(rows) })
+	case len(tracked) == 0:
+		g.confirm(question{message: fmt.Sprintf("Are you sure you want to DELETE the %d untracked files?", len(p.untracked)), action: fmt.Sprintf("Delete All %d Files", len(p.untracked)), destructive: true}, func() { discard(rows) })
+	default:
+		g.choose(question{
+			message: fmt.Sprintf("Are you sure you want to DELETE the %d untracked files?\n\n%s%s", len(p.untracked), trackedText, irreversible),
+			actions: []string{fmt.Sprintf("Discard All %d Tracked Files", len(tracked)), fmt.Sprintf("Discard All %d Files", len(rows))},
+		}, func(i int) {
+			if i == 0 {
+				discard(tracked)
 				return
 			}
-			g.h.Notify("Checked out " + label)
-			g.headChanged()
-		},
-	})
-}
-
-func (g *Git) offerSmartCheckout(ref, label string) {
-	g.confirm(question{
-		message: "Your local changes would be overwritten by the checkout of " + label + ".",
-		detail:  "Smart Checkout stashes the changes, checks out " + label + ", and applies the stash again.",
-		action:  "Smart Checkout",
-	}, func() {
-		g.do(op{
-			title:  "Smart Checkout",
-			banner: true,
-			run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-				saved, err := r.StashPush(ctx, "Smart checkout to "+label, true, false)
-				if err != nil {
-					return git.OpResult{}, err
-				}
-				if err := r.Checkout(ctx, ref, false); err != nil {
-					if saved {
-						_, _ = r.StashApply(ctx, 0, true)
-					}
-					return git.OpResult{}, err
-				}
-				if !saved {
-					return git.OpResult{}, nil
-				}
-				return r.StashApply(ctx, 0, true)
-			},
-			done: func(git.OpResult) {
-				g.h.Notify("Checked out " + label)
-				g.headChanged()
-			},
+			discard(rows)
 		})
-	})
-}
-
-func (g *Git) checkoutRemote(name string) {
-	g.do(op{
-		title:  "Checkout",
-		banner: true,
-		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			return git.OpResult{}, r.CheckoutNewTracking(ctx, name)
-		},
-		done: func(git.OpResult) {
-			g.h.Notify("Checked out " + name)
-			g.headChanged()
-		},
-	})
+	}
 }
 
 func (g *Git) checkoutRevision() {
@@ -182,7 +274,7 @@ func (g *Git) checkoutRevision() {
 		if err := checkName(rev); err != nil {
 			return err
 		}
-		g.checkout(rev, rev)
+		g.checkoutRef(rev)
 		return nil
 	})
 }
@@ -192,8 +284,10 @@ func (g *Git) checkoutAndRebase(name, onto string) {
 		title:  "Rebase",
 		banner: true,
 		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			if err := r.Checkout(ctx, name, false); err != nil {
-				return git.OpResult{}, err
+			if name != "" {
+				if err := r.Checkout(ctx, name, false); err != nil {
+					return git.OpResult{}, err
+				}
 			}
 			return r.Rebase(ctx, onto)
 		},
@@ -201,20 +295,30 @@ func (g *Git) checkoutAndRebase(name, onto string) {
 	})
 }
 
-func (g *Git) rebaseOnto(ref string) {
-	g.do(op{
-		title:  "Rebase",
-		banner: true,
-		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			return r.Rebase(ctx, ref)
-		},
-		done: func(res git.OpResult) {
-			if !res.Stopped {
-				g.h.Notify("Rebased " + g.headLabel() + " onto " + ref)
-			}
-			g.headChanged()
-		},
+func (g *Git) openMerge() {
+	g.openRefs(refSpec{
+		title:       mergeTitle,
+		placeholder: "Select a branch or tag to merge from",
+		query:       refQuery{kinds: allRefKinds, skip: g.currentRefSkip()},
+		pick:        func(e branchEntry) { g.mergeInto(e.name) },
 	})
+}
+
+func (g *Git) openRebasePicker() {
+	q := refQuery{kinds: []branchKind{kindLocal, kindRemote}, skip: g.currentRefSkip()}
+	if st := g.snap.status; st != nil {
+		q.upstream = st.Upstream
+	}
+	g.openRefs(refSpec{
+		title:       rebaseTitle,
+		placeholder: "Select a branch to rebase onto",
+		query:       q,
+		pick:        func(e branchEntry) { g.rebaseOnto(e.name) },
+	})
+}
+
+func (g *Git) rebaseOnto(ref string) {
+	g.checkoutAndRebase("", ref)
 }
 
 func (g *Git) mergeInto(ref string) {
@@ -224,74 +328,55 @@ func (g *Git) mergeInto(ref string) {
 		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
 			return r.Merge(ctx, ref, git.MergeOptions{})
 		},
-		done: func(res git.OpResult) {
-			if !res.Stopped {
-				g.h.Notify("Merged " + ref + " into " + g.headLabel())
-			}
-			g.headChanged()
-		},
+		done: func(git.OpResult) { g.headChanged() },
 	})
 }
 
 func (g *Git) renameBranch(name string) {
-	g.h.Ask("Rename Branch", "Rename", name, func(next string) error {
-		next = strings.TrimSpace(next)
-		if err := g.validBranchName(next); err != nil {
-			return err
-		}
-		g.doSimple("Rename Branch", func(ctx context.Context, r repo) error { return r.RenameBranch(ctx, name, next) }, nil)
-		return nil
+	g.promptBranchName(name, func(next string) {
+		g.doSimple("Rename Branch", func(ctx context.Context, r repo) error { return r.RenameBranch(ctx, name, next) }, g.headChanged)
 	})
 }
 
-func (g *Git) validBranchName(name string) error {
-	if err := checkName(name); err != nil {
-		return errBranchName
+func (g *Git) openDeleteBranch(remote bool) {
+	spec := refSpec{
+		title:       deleteBranchTitle,
+		placeholder: "Select a branch to delete",
+		query:       refQuery{kinds: []branchKind{kindLocal}, skip: g.currentRefSkip()},
+		pick:        func(e branchEntry) { g.deleteBranch(e.name) },
 	}
-	if strings.Contains(name, "..") || strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".lock") {
-		return fmt.Errorf("%q is not a valid branch name.", name)
+	if remote {
+		spec.title, spec.placeholder = deleteRemoteBranchTitle, "Select a remote branch to delete"
+		spec.query.kinds = []branchKind{kindRemote}
+		spec.pick = func(e branchEntry) { g.deleteRemoteBranch(e.name) }
 	}
-	for _, b := range g.snap.branches {
-		if !b.Remote && b.Name == name {
-			return fmt.Errorf("A branch named %q already exists.", name)
-		}
-	}
-	return nil
+	g.openRefs(spec)
 }
 
 func (g *Git) deleteBranch(name string) {
-	g.confirm(question{
-		message:     "Delete branch " + quoted(name) + "?",
-		action:      "Delete",
-		destructive: true,
-	}, func() {
-		unmerged := false
-		g.do(op{
-			title: "Delete Branch",
-			run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-				err := r.DeleteBranch(ctx, name, false)
-				if err != nil && strings.Contains(err.Error(), notMergedMarker) {
-					unmerged = true
-					return git.OpResult{}, nil
-				}
-				return git.OpResult{}, err
-			},
-			done: func(git.OpResult) {
-				if !unmerged {
-					g.h.Notify("Deleted branch " + name)
-					return
-				}
-				g.confirm(question{
-					message:     "Branch " + quoted(name) + " is not fully merged.",
-					detail:      "Its unmerged commits can be lost.",
-					action:      "Force Delete",
-					destructive: true,
-				}, func() {
-					g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) },
-						func() { g.h.Notify("Deleted branch " + name) })
-				})
-			},
-		})
+	unmerged := false
+	g.do(op{
+		title: "Delete Branch",
+		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
+			err := r.DeleteBranch(ctx, name, false)
+			if err != nil && strings.Contains(err.Error(), notMergedMarker) {
+				unmerged = true
+				return git.OpResult{}, nil
+			}
+			return git.OpResult{}, err
+		},
+		done: func(git.OpResult) {
+			if !unmerged {
+				return
+			}
+			g.confirm(question{
+				message:     fmt.Sprintf("The branch \"%s\" is not fully merged. Delete anyway?", name),
+				action:      deleteBranchLabel,
+				destructive: true,
+			}, func() {
+				g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) }, nil)
+			})
+		},
 	})
 }
 
@@ -300,25 +385,17 @@ func (g *Git) deleteRemoteBranch(name string) {
 	if !ok {
 		return
 	}
-	g.confirm(question{
-		message:     "Delete remote branch " + quoted(name) + "?",
-		detail:      "The branch is deleted on " + remote + ".",
-		action:      "Delete",
-		destructive: true,
-	}, func() {
-		g.remoteRef("Delete Remote Branch", remote, ":"+headsPrefix+branch, "Deleted "+name)
-	})
+	g.deleteRemoteRef("Delete Remote Branch", remote, branch)
 }
 
-func (g *Git) remoteRef(title, remote, refspec, notice string) {
+func (g *Git) deleteRemoteRef(title, remote, ref string) {
 	g.do(op{
 		title:   title,
 		banner:  true,
 		network: true,
 		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
-			return git.OpResult{}, r.PushRef(ctx, remote, refspec)
+			return git.OpResult{}, r.DeleteRemoteRef(ctx, remote, ref)
 		},
-		done: func(git.OpResult) { g.h.Notify(notice) },
 	})
 }
 
@@ -335,31 +412,21 @@ func (g *Git) pushBranch(b git.Branch) {
 		run: func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error) {
 			return git.OpResult{}, r.Push(ctx, git.PushOptions{Remote: remote, Branch: b.Name, SetUpstream: b.Upstream == "", Progress: progress})
 		},
-		done: func(git.OpResult) { g.h.Notify("Pushed " + b.Name + " to " + remote) },
 	})
 }
 
 func (g *Git) pushTag(name string) {
 	remote := g.defaultRemote()
-	g.remoteRef("Push Tag", remote, tagsPrefix+name, "Pushed tag "+name+" to "+remote)
+	g.do(op{
+		title:   "Push Tag",
+		banner:  true,
+		network: true,
+		run: func(ctx context.Context, r repo, _ func(string)) (git.OpResult, error) {
+			return git.OpResult{}, r.PushRef(ctx, remote, tagsPrefix+name)
+		},
+	})
 }
 
 func (g *Git) deleteTag(name string) {
-	g.confirm(question{message: "Delete tag " + quoted(name) + "?", action: "Delete", destructive: true}, func() {
-		g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, func() {
-			g.h.Notify("Deleted tag " + name)
-			g.loadTags()
-		})
-	})
-}
-
-func (g *Git) deleteRemoteTag(name string) {
-	remote := g.defaultRemote()
-	g.confirm(question{
-		message:     "Delete tag " + quoted(name) + " on " + remote + "?",
-		action:      "Delete",
-		destructive: true,
-	}, func() {
-		g.remoteRef("Delete Remote Tag", remote, ":"+tagsPrefix+name, "Deleted tag "+name+" on "+remote)
-	})
+	g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, g.loadTags)
 }

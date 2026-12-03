@@ -293,3 +293,25 @@ func TestStageUnstageDiscard(t *testing.T) {
 		t.Fatal("absolute path must be rejected")
 	}
 }
+
+func TestRemoveDeletesTrackedFilesLiterally(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	ctx := context.Background()
+	put(t, repo, "star*.txt", "literal\n")
+	put(t, repo, "starX.txt", "other\n")
+	commitAll(t, repo, "init")
+	if err := repo.Remove(ctx, "star*.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(repo, "star*.txt") || !exists(repo, "starX.txt") {
+		t.Fatal("Remove deleted the wrong files")
+	}
+	st, _ := repo.Status(ctx)
+	if got := paths(st.Staged()); !equalStrings(got, []string{"star*.txt"}) {
+		t.Fatalf("staged: %v", got)
+	}
+	if err := repo.Remove(ctx, "/etc/passwd"); err == nil {
+		t.Fatal("absolute path must be rejected")
+	}
+}
