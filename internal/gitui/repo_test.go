@@ -15,6 +15,7 @@ import (
 
 func openTemp(t *testing.T, dir string) *cliRepo {
 	t.Helper()
+	testutil.RunGit(t, dir, "commit-graph", "write", "--reachable", "--no-progress")
 	r, err := openCLI(context.Background(), dir, tempDir(t))
 	if err != nil {
 		t.Fatal(err)

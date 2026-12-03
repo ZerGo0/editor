@@ -135,7 +135,7 @@ func TestPushPublishPromptAndDontAskAgain(t *testing.T) {
 	r.pushErr = fmt.Errorf("%w: boom", git.ErrNoUpstream)
 	h.choice = confirmNeverAgain
 	g.Run("git.push")
-	h.drain(t, func() bool { return r.callCount("push") == 2 })
+	h.drain(t, func() bool { return r.callCount("push") == 2 && g.busy == "" })
 	if !r.pushed.SetUpstream || r.pushed.Remote != "origin" || r.pushed.Branch != "feature" {
 		t.Fatalf("publish push = %+v", r.pushed)
 	}
@@ -180,7 +180,7 @@ func TestForcePushFollowsSettings(t *testing.T) {
 	g.SetSettings(s)
 	h.choice = confirmNeverAgain
 	g.Run("git.pushForce")
-	h.drain(t, func() bool { return r.called("push") })
+	h.drain(t, func() bool { return r.called("push") && g.busy == "" })
 	if r.pushed.Force != git.ForceWithLeaseIfIncludes || h.setting[settings.GitConfirmForcePush] != false {
 		t.Fatalf("push = %+v settings %v", r.pushed, h.setting)
 	}
@@ -201,7 +201,7 @@ func TestPushToPicksRemoteAndTagsPush(t *testing.T) {
 		t.Fatalf("picker = %+v", p)
 	}
 	p.choices[1].run()
-	h.drain(t, func() bool { return r.called("push") })
+	h.drain(t, func() bool { return r.called("push") && g.busy == "" })
 	if r.pushed.Remote != "fork" || r.pushed.Branch != "main" || r.pushed.SetUpstream {
 		t.Fatalf("push = %+v", r.pushed)
 	}

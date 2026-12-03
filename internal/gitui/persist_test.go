@@ -35,6 +35,8 @@ func TestProjectStateRoundTripsThroughTheSession(t *testing.T) {
 	g.layout.DiffSplit, g.layout.TreeWidth, g.layout.TreeHidden = 30, 260, true
 	g.layout.MergeSplit, g.layout.ResultSplit = 25, 60
 	g.layout.Columns[colDate] = 150
+	g.changes.setTree(true)
+	g.changes.setSort(sortStatus)
 
 	g2, _ := newFakeGitOn(t, r, restartedHost(t, h))
 	if g2.commit.message != savedDraft || len(g2.commit.history) != 1 || g2.commit.history[0] != "fix: first" {
@@ -48,6 +50,9 @@ func TestProjectStateRoundTripsThroughTheSession(t *testing.T) {
 	}
 	if g2.changes.stack.Weights[paneGraph] != 300 || !g2.changes.stack.Collapsed[paneGraph] {
 		t.Errorf("sections = %+v", g2.changes.stack)
+	}
+	if !g2.changes.tree || g2.changes.sort != sortStatus {
+		t.Errorf("changes view = tree %v, sort %v", g2.changes.tree, g2.changes.sort)
 	}
 	if g2.log.split != 40 || g2.log.details.split != 70 {
 		t.Errorf("log splits = %v %v", g2.log.split, g2.log.details.split)

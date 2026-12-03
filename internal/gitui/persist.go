@@ -39,6 +39,8 @@ type viewLayout struct {
 	MergeSplit  float32            `json:"mergeSplit,omitempty"`
 	ResultSplit float32            `json:"resultSplit,omitempty"`
 	Columns     logWidths          `json:"columns"`
+	Tree        bool               `json:"tree,omitempty"`
+	Sort        sortKey            `json:"sort,omitempty"`
 }
 
 type diffPrefs struct {
@@ -98,6 +100,10 @@ func (g *Git) restoreLayout() {
 			g.log.split = l.LogSplit
 		}
 		g.log.details.split = l.FilesSplit
+		g.changes.setTree(l.Tree)
+		if l.Sort >= sortPath && l.Sort <= sortStatus {
+			g.changes.setSort(l.Sort)
+		}
 	}
 	if l.MergeSplit <= 0 {
 		l.MergeSplit = mergeSplitDefault
@@ -114,6 +120,7 @@ func (g *Git) saveLayout() any {
 	l := g.layout
 	l.Collapsed, l.Weights = g.changes.stack.Collapsed, g.changes.stack.Weights
 	l.LogSplit, l.FilesSplit = g.log.split, g.log.details.split
+	l.Tree, l.Sort = g.changes.tree, g.changes.sort
 	return l
 }
 
