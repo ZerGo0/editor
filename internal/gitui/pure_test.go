@@ -136,21 +136,18 @@ func TestChangeTree(t *testing.T) {
 
 func TestCommitPaths(t *testing.T) {
 	st := testStatus()
-	if got := commitPaths(st, commitSmart, false); got != nil {
+	if got := commitPaths(st, commitSmart); got != nil {
 		t.Fatalf("smart with staged files = %v", got)
 	}
-	if got := commitPaths(st, commitStaged, false); got != nil {
+	if got := commitPaths(st, commitStaged); got != nil {
 		t.Fatalf("staged = %v", got)
 	}
-	if got := strings.Join(commitPaths(st, commitAllFiles, false), ","); got != "staged.go,both.go,work.go" {
+	if got := strings.Join(commitPaths(st, commitAllFiles), ","); got != "staged.go,both.go,work.go" {
 		t.Fatalf("all = %s", got)
 	}
 	unstaged := &git.Status{Files: []git.FileStatus{{Path: "new.go", OrigPath: "old.go", Index: '.', WorkTree: 'M'}}}
-	if got := strings.Join(commitPaths(unstaged, commitSmart, false), ","); got != "new.go,old.go" {
+	if got := strings.Join(commitPaths(unstaged, commitSmart), ","); got != "new.go,old.go" {
 		t.Fatalf("smart without staged files = %s", got)
-	}
-	if got := commitPaths(unstaged, commitSmart, true); got != nil {
-		t.Fatalf("amend = %v", got)
 	}
 }
 

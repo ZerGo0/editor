@@ -74,7 +74,7 @@ func (g *Git) restoreState() {
 	g.viewed = multidiff.NewMemory(marks...)
 	g.restoreLayout()
 	g.loadDiffPrefs()
-	project.Track(commitStateKey, func() any { return savedCommit{Message: g.commit.message, History: g.commit.history} })
+	project.Track(commitStateKey, func() any { return savedCommit{Message: g.messageWithoutAmend(), History: g.commit.history} })
 	project.Track(logFilterKey, func() any {
 		f := g.log.filter
 		return savedLogFilter{Text: f.text, Branch: f.branch, Author: f.author, Path: f.path}

@@ -148,14 +148,6 @@ func (g *Git) actionTable() map[string]func() {
 	}
 }
 
-func (g *Git) toggleAmend() {
-	g.commit.amend = !g.commit.amend
-	if g.commit.amend {
-		g.loadAmendMessage()
-	}
-	g.focusCommit()
-}
-
 func (g *Git) activeFileHistory() {
 	if rel, ok := g.activeRel(); ok {
 		g.fileHistory(rel)

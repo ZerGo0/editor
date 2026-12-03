@@ -239,6 +239,10 @@ func (r *fakeRepo) Commit(_ context.Context, o git.CommitOptions) (string, error
 	return "abcdef1234567890", nil
 }
 
+func (r *fakeRepo) LastCommitMessage(context.Context) (string, error) {
+	return lastCommitMessage, nil
+}
+
 func (r *fakeRepo) CreateBranch(_ context.Context, name, start string, checkout bool) error {
 	r.record(fmt.Sprintf("branch %s from %s checkout %t", name, start, checkout))
 	return nil

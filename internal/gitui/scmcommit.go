@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/field"
@@ -58,6 +57,8 @@ const (
 type commitState struct {
 	message   string
 	amend     bool
+	preAmend  string
+	amendText string
 	signOff   bool
 	noVerify  bool
 	author    string
@@ -195,6 +196,8 @@ func (g *Git) commitBlocker(st *git.Status, mode commitMode) string {
 		return g.busy + " is running."
 	case len(st.Conflicted()) > 0:
 		return "Resolve the conflicts before you commit."
+	case g.commit.amend && st.OID == "":
+		return noCommitToAmend
 	case strings.TrimSpace(g.commit.message) == "" && !g.commit.amend:
 		return "Enter a commit message."
 	case g.commit.amend:
@@ -207,7 +210,7 @@ func (g *Git) commitBlocker(st *git.Status, mode commitMode) string {
 	return ""
 }
 
-func commitPaths(st *git.Status, mode commitMode, amend bool) []string {
+func commitPaths(st *git.Status, mode commitMode) []string {
 	var files []git.FileStatus
 	switch {
 	case mode == commitStaged:
@@ -217,7 +220,7 @@ func commitPaths(st *git.Status, mode commitMode, amend bool) []string {
 			return nil
 		}
 		files = append(st.Staged(), st.Unstaged()...)
-	case len(st.Staged()) > 0 || amend:
+	case len(st.Staged()) > 0:
 		return nil
 	default:
 		files = st.Unstaged()
@@ -235,27 +238,10 @@ func commitPaths(st *git.Status, mode commitMode, amend bool) []string {
 	return paths
 }
 
-func (g *Git) loadAmendMessage() {
-	if strings.TrimSpace(g.commit.message) != "" || !g.ready() {
-		return
-	}
-	r := g.repo
-	applog.Go(func() {
-		msg, err := r.LastCommitMessage(g.ctx)
-		g.post(func() {
-			if err == nil && g.commit.amend && strings.TrimSpace(g.commit.message) == "" {
-				g.commit.message = msg
-			}
-		})
-	})
-}
-
 func (g *Git) doCommit(mode commitMode, after afterCommit) {
 	st := g.snap.status
 	if reason := g.commitBlocker(st, mode); reason != "" {
-		if after != afterNone || mode != commitSmart {
-			g.h.Notify(reason)
-		}
+		g.h.Notify(reason)
 		return
 	}
 	if !g.h.SaveAllFiles() {
@@ -267,7 +253,7 @@ func (g *Git) doCommit(mode commitMode, after afterCommit) {
 		SignOff:  g.commit.signOff,
 		NoVerify: g.commit.noVerify,
 		Author:   g.commit.author,
-		Paths:    commitPaths(st, mode, g.commit.amend),
+		Paths:    commitPaths(st, mode),
 	}
 	upstream := st.Upstream != ""
 	var oid string
@@ -281,8 +267,13 @@ func (g *Git) doCommit(mode commitMode, after afterCommit) {
 		},
 		done: func(git.OpResult) {
 			g.rememberMessage(opts.Message)
-			g.commit.message, g.commit.amend = "", false
-			g.h.Notify("Committed " + shortHash(oid))
+			g.stopAmend()
+			g.commit.message = ""
+			verb := "Committed "
+			if opts.Amend {
+				verb = "Amended "
+			}
+			g.h.Notify(verb + shortHash(oid))
 			g.headChanged()
 			switch {
 			case after == afterSync:
