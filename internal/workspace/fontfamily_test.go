@@ -43,8 +43,8 @@ func TestDefaultEditorFontIsOpenMonoNerd16(t *testing.T) {
 	)
 	env := newTestEnv(t)
 	w := newTestWorkspace(t, t.TempDir(), env, session.Project{})
-	if f := w.editorFont(); f.Family != wantFamily || f.Size != wantSize {
-		t.Errorf("default editor font = %q %v, want %q %d", f.Family, f.Size, wantFamily, wantSize)
+	if f := w.editorFont(); f.Family != wantFamily || f.Size != wantSize || f.Features != noLigatures {
+		t.Errorf("default editor font = %q %v %q, want %q %d %q", f.Family, f.Size, f.Features, wantFamily, wantSize, noLigatures)
 	}
 	for _, key := range []string{settings.ScmInputFontSize, settings.MarkdownFontSize} {
 		if got := env.Settings.Int(key); got != wantSize {
@@ -53,5 +53,11 @@ func TestDefaultEditorFontIsOpenMonoNerd16(t *testing.T) {
 	}
 	if got := w.viewerOptions().PreviewSize; got != wantSize {
 		t.Errorf("Markdown preview font size = %v, want %d", got, wantSize)
+	}
+	if err := env.Settings.Set(settings.FontLigatures, true); err != nil {
+		t.Fatal(err)
+	}
+	if f := w.editorFont(); f.Features != "" {
+		t.Errorf("editor font features with ligatures on = %q, want none", f.Features)
 	}
 }

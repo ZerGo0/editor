@@ -45,6 +45,7 @@ var Categories = []string{CategoryEditor, CategoryFiles, CategorySearch, Categor
 const (
 	FontFamily           = "editor.fontFamily"
 	FontSize             = "editor.fontSize"
+	FontLigatures        = "editor.fontLigatures"
 	ScmInputFontSize     = "scm.inputFontSize"
 	MarkdownFontSize     = "markdown.preview.fontSize"
 	LineHeight           = "editor.lineHeight"
@@ -171,6 +172,7 @@ const (
 var Defs = []Def{
 	{Key: FontFamily, Title: "Font Family", Description: "Controls the font families of the text editor, separated by commas, for example 'Fira Code', Menlo. The first installed family is used. Empty, or no installed family, uses the bundled OpenMono Nerd.", Category: CategoryEditor, Kind: String, Default: ""},
 	{Key: FontSize, Title: "Font Size", Description: "Controls the font size of the text editor, in points.", Category: CategoryEditor, Kind: Int, Default: defaultFontSize, Min: minFontSize, Max: maxFontSize},
+	{Key: FontLigatures, Title: "Font Ligatures", Description: "Controls whether the font joins characters such as => and != into one symbol.", Category: CategoryEditor, Kind: Bool, Default: false},
 	{Key: LineHeight, Title: "Line Height", Description: "Controls the height of a line as a multiple of the font size.", Category: CategoryEditor, Kind: Number, Default: defaultLineHeight, Min: minLineHeight, Max: maxLineHeight},
 	{Key: DetectIndentation, Title: "Detect Indentation", Description: "Controls whether to use the indentation of the language and the file. When off, Tab Size and Insert Spaces apply.", Category: CategoryEditor, Kind: Bool, Default: true},
 	{Key: TabSize, Title: "Tab Size", Description: "Controls the number of columns a tab takes.", Category: CategoryEditor, Kind: Int, Default: defaultTabSize, Min: 1, Max: maxTabSize},

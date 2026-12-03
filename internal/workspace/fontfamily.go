@@ -12,6 +12,7 @@ import (
 const (
 	fontListSeparator = ","
 	fontQuotes        = "'\""
+	noLigatures       = "liga=0, calt=0"
 )
 
 type fontChoice struct {
@@ -57,7 +58,11 @@ func (w *Workspace) editorFont() ui.Font {
 	if w.font.family == "" || w.font.list != list {
 		w.font = fontChoice{list: list, family: pickFontFamily(list, installedFonts)}
 	}
-	return ui.Font{Family: w.font.family, Size: float32(w.settings.Int(settings.FontSize))}
+	f := ui.Font{Family: w.font.family, Size: float32(w.settings.Int(settings.FontSize))}
+	if !w.settings.Bool(settings.FontLigatures) {
+		f.Features = noLigatures
+	}
+	return f
 }
 
 func (w *Workspace) viewerOptions() viewer.Options {
