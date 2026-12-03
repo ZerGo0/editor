@@ -111,6 +111,9 @@ func (w *Workspace) CommandEnabled(id string) bool {
 		return w.canNavigate(false)
 	case compareFilesID:
 		return w.canCompareWith(w.selectedFile())
+	case compareSelectedID:
+		_, _, ok := w.filePair(w.tree.SelectedPaths())
+		return ok
 	}
 	return true
 }

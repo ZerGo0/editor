@@ -53,17 +53,29 @@ func (w *Workspace) SelectForCompare() {
 
 func (w *Workspace) CompareWithSelected() {
 	if p := w.selectedFile(); p != "" {
-		w.compareWith(p)
+		w.compareWith(w.compareSource, p)
 	}
+}
+
+func (w *Workspace) CompareSelected() {
+	if left, right, ok := w.filePair(w.tree.SelectedPaths()); ok {
+		w.compareWith(left, right)
+	}
+}
+
+func (w *Workspace) filePair(paths []string) (left, right string, ok bool) {
+	if len(paths) != 2 || w.tree.IsDir(paths[0]) || w.tree.IsDir(paths[1]) {
+		return "", "", false
+	}
+	return paths[0], paths[1], true
 }
 
 func (w *Workspace) canCompareWith(p string) bool {
 	return w.compareSource != "" && w.compareSource != p
 }
 
-func (w *Workspace) compareWith(right string) {
-	left := w.compareSource
-	if !w.canCompareWith(right) {
+func (w *Workspace) compareWith(left, right string) {
+	if left == "" || left == right {
 		return
 	}
 	w.openIn(w.active, right, false, false)

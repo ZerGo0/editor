@@ -24,6 +24,15 @@ func TestTreeShiftDownSelectsSeveralAndTrashesThem(t *testing.T) {
 	if !slices.Equal(got.trashed, want) {
 		t.Fatalf("trashed %v; want %v", got.trashed, want)
 	}
+	tt.Key(0, ui.KeyDelete)
+	if !slices.Equal(got.trashed, append(want, want...)) {
+		t.Fatalf("Delete trashed %v; want %v twice", got.trashed, want)
+	}
+	tt.Key(ui.Cmd|ui.Alt, ui.KeyBackspace)
+	tt.Key(ui.Shift, ui.KeyDelete)
+	if !slices.Equal(got.deleted, append(want, want...)) {
+		t.Fatalf("deleted %v; want %v twice", got.deleted, want)
+	}
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Key(ui.Cmd, ui.KeyV)
 	if !slices.Equal(got.pasted, append(want, root)) {

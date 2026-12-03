@@ -7,7 +7,6 @@ import (
 
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/layout"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -164,21 +163,28 @@ func (w *Workspace) ActivePath() string {
 	return ""
 }
 
-func (w *Workspace) RevealActiveInFinder() {
+func (w *Workspace) commandPaths() []string {
+	if w.explorerFocused() {
+		if paths := w.tree.SelectedPaths(); len(paths) > 0 {
+			return paths
+		}
+	}
 	if p := w.ActivePath(); p != "" {
-		mygo.Shell.ShowItemInFolder(p)
+		return []string{p}
+	}
+	return nil
+}
+
+func (w *Workspace) RevealActiveInFinder() {
+	for _, p := range w.commandPaths() {
+		w.revealInFinder(p)
 	}
 }
 
 func (w *Workspace) CopyActivePath(relative bool) {
-	p := w.ActivePath()
-	if p == "" {
-		return
+	if paths := w.commandPaths(); len(paths) > 0 {
+		w.copyPaths(paths, relative)
 	}
-	if relative {
-		p = w.rel(p)
-	}
-	mygo.Clipboard.WriteText(p)
 }
 
 func (w *Workspace) keyLabel(id string) string {

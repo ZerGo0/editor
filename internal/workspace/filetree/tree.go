@@ -35,6 +35,8 @@ type Tree struct {
 	history   history
 	top       int
 	rootErr   error
+
+	doubleClicked bool
 }
 
 type edit struct {

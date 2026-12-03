@@ -27,6 +27,7 @@ type calls struct {
 	renamed []string
 	pasted  []string
 	trashed []string
+	deleted []string
 }
 
 func newTestTree(t *testing.T, files ...string) (*Tree, *ui.Tester, *calls, string) {
@@ -57,7 +58,8 @@ func newTestTree(t *testing.T, files ...string) (*Tree, *ui.Tester, *calls, stri
 			got.renamed = append(got.renamed, from+"->"+name)
 			return nil
 		},
-		Trash: func(paths []string) { got.trashed = append(got.trashed, paths...) },
+		Trash:  func(paths []string) { got.trashed = append(got.trashed, paths...) },
+		Delete: func(paths []string) { got.deleted = append(got.deleted, paths...) },
 		Paste: func(paths []string, dir string, _ bool) {
 			got.pasted = append(got.pasted, paths...)
 			got.pasted = append(got.pasted, dir)
@@ -94,20 +96,24 @@ func TestTreeShowsIgnoredFiles(t *testing.T) {
 	}
 }
 
-func TestTreeClickPreviewsAndEnterPins(t *testing.T) {
-	_, tt, got, root := newTestTree(t, "a.txt")
+func TestTreeClickPreviewsAndEnterRenames(t *testing.T) {
+	tree, tt, got, root := newTestTree(t, "a.txt")
 	if err := tt.Click("a.txt"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
 	want := filepath.Join(root, "a.txt")
-	if len(got.opened) != 2 || got.opened[0] != want || !got.preview[0] || got.preview[1] {
+	if len(got.opened) != 1 || got.opened[0] != want || !got.preview[0] {
 		t.Fatalf("opened %v preview %v", got.opened, got.preview)
+	}
+	if !tree.Editing() {
+		t.Fatal("Enter does not start a rename")
 	}
 }
 
 func TestTreeDoubleClickOpensPermanently(t *testing.T) {
-	_, tt, got, _ := newTestTree(t, "a.txt")
+	tree, tt, got, _ := newTestTree(t, "a.txt")
 	row, ok := tt.AccessByRole(ui.RoleTreeItem, "a.txt")
 	if !ok {
 		t.Fatal("no row for a.txt")
@@ -117,6 +123,10 @@ func TestTreeDoubleClickOpensPermanently(t *testing.T) {
 	tt.ClickAt(x, y)
 	if len(got.preview) == 0 || got.preview[len(got.preview)-1] {
 		t.Fatalf("double click opened with preview %v", got.preview)
+	}
+	tt.Frame()
+	if tree.Editing() {
+		t.Fatal("double click starts a rename")
 	}
 }
 

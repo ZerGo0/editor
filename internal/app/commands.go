@@ -95,6 +95,7 @@ func (a *App) registerWorkbenchCommands() {
 	add("filesExplorer.findInFolder", categoryExplorer, "Find in Folder...", ws((*workspace.Workspace).FindInSelectedFolder))
 	add("selectForCompare", categoryExplorer, "Select for Compare", ws((*workspace.Workspace).SelectForCompare))
 	add("compareFiles", categoryExplorer, "Compare with Selected", ws((*workspace.Workspace).CompareWithSelected))
+	add("compareSelected", categoryExplorer, "Compare Selected", ws((*workspace.Workspace).CompareSelected))
 	add("workbench.files.action.showActiveFileInExplorer", categoryExplorer, "Reveal Active File in Explorer View", ws((*workspace.Workspace).RevealInSidebar))
 }
 

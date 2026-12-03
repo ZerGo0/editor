@@ -14,13 +14,22 @@ func (w *Workspace) iconButton(c *ui.Context, icon *ui.SVG, label, command strin
 }
 
 func (w *Workspace) commandItem(m *ui.Menu, label, command string) {
-	o := action.ItemOptions{ID: command}
-	if chords := w.env.Keys.Current.For(command); len(chords) > 0 && len(chords[0]) == 1 && !chords[0][0].ByCode() {
-		o.Mods, o.Key = chords[0][0].Mods, chords[0][0].Key
-	} else if len(chords) > 0 {
-		o.Detail = chords[0].Label()
-	}
-	if action.Item(m, label, o).Chosen() {
+	if action.Item(m, label, w.commandOptions(command)).Chosen() {
 		w.run(command)
 	}
+}
+
+func (w *Workspace) commandOptions(command string) action.ItemOptions {
+	o := action.ItemOptions{ID: command}
+	chords := w.env.Keys.Current.For(command)
+	for _, ch := range chords {
+		if len(ch) == 1 && !ch[0].ByCode() {
+			o.Mods, o.Key = ch[0].Mods, ch[0].Key
+			return o
+		}
+	}
+	if len(chords) > 0 {
+		o.Detail = chords[0].Label()
+	}
+	return o
 }

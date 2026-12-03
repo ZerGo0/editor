@@ -77,6 +77,7 @@ const (
 	FinalNewline                     = "files.insertFinalNewline"
 	HotExit                          = "files.hotExit"
 	Exclude                          = "files.exclude"
+	ConfirmDelete                    = "explorer.confirmDelete"
 	SearchExclude                    = "search.exclude"
 	SearchUseIgnoreFiles             = "search.useIgnoreFiles"
 	SearchSmartCase                  = "search.smartCase"
@@ -258,6 +259,7 @@ var Defs = []Def{
 	{Key: FinalNewline, Title: "Insert Final Newline", Description: "Controls whether a file ends with a newline when it saves.", Category: CategoryFiles, Kind: Bool, Default: false},
 	{Key: HotExit, Title: "Hot Exit", Description: "Controls whether unsaved files are remembered between sessions, so the save prompt is skipped on exit. On Exit applies when the app quits. On Exit and Window Close also applies when a single window closes.", Category: CategoryFiles, Kind: Enum, Default: HotExitOnExit, Options: []string{HotExitOff, HotExitOnExit, HotExitOnClose}, Labels: map[string]string{HotExitOff: "Off", HotExitOnExit: "On Exit", HotExitOnClose: "On Exit and Window Close"}},
 	{Key: Exclude, Title: "Excluded Files and Folders", Description: "Controls the glob patterns of files and folders to hide, for example **/node_modules.", Category: CategoryFiles, Kind: StringList, Default: []string{"**/.git", "**/.DS_Store"}},
+	{Key: ConfirmDelete, Title: "Confirm Delete", Description: "Controls whether the Explorer asks for confirmation before it deletes a file or folder.", Category: CategoryFiles, Kind: Bool, Default: true},
 	{Key: SearchExclude, Title: "Skipped Files and Folders", Description: "Controls the glob patterns of files and folders that Search skips, besides Excluded Files and Folders, for example **/node_modules.", Category: CategorySearch, Kind: StringList, Default: []string{"**/node_modules", "**/bower_components"}},
 	{Key: SearchUseIgnoreFiles, Title: "Use Ignore Files", Description: "Controls whether Search skips the files that .gitignore lists when it uses the exclude settings.", Category: CategorySearch, Kind: Bool, Default: true},
 	{Key: SearchSmartCase, Title: "Smart Case", Description: "Controls whether Search ignores case when the text has no capital letters, and matches case when it has.", Category: CategorySearch, Kind: Bool, Default: false},

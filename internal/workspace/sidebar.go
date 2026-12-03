@@ -3,6 +3,7 @@ package workspace
 import (
 	"os/exec"
 	"slices"
+	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/action"
@@ -161,13 +162,23 @@ func (w *Workspace) RefreshExplorer() {
 	w.refreshIgnored()
 }
 
-func (w *Workspace) pathItems(m *ui.Menu, p string) {
-	if m.Item("Copy Path").Chosen() {
-		mygo.Clipboard.WriteText(p)
+func (w *Workspace) pathItems(m *ui.Menu, paths ...string) {
+	if action.Item(m, "Copy Path", w.commandOptions(copyPathID)).Chosen() {
+		w.copyPaths(paths, false)
 	}
-	if m.Item("Copy Relative Path").Chosen() {
-		mygo.Clipboard.WriteText(w.rel(p))
+	if action.Item(m, "Copy Relative Path", w.commandOptions(copyRelativePathID)).Chosen() {
+		w.copyPaths(paths, true)
 	}
+}
+
+func (w *Workspace) copyPaths(paths []string, relative bool) {
+	out := slices.Clone(paths)
+	if relative {
+		for i, p := range out {
+			out[i] = w.rel(p)
+		}
+	}
+	mygo.Clipboard.WriteText(strings.Join(out, "\n"))
 }
 
 func (w *Workspace) RevealInExplorer(p string) {

@@ -14,15 +14,12 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
-	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/search/finder"
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
 	"github.com/ZerGo0/editor/internal/workspace/notices"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -62,6 +59,7 @@ func filetreeHandlers(w *Workspace) filetree.Handlers {
 		Create:     w.createEntry,
 		Rename:     w.renameEntry,
 		Trash:      w.trash,
+		Delete:     w.deletePermanently,
 		Paste:      w.pasteEntries,
 		Move:       w.moveEntries,
 		Leave:      func() { w.focusTab = w.active.ActiveTab() },
@@ -97,74 +95,6 @@ func (w *Workspace) showFileHistory(p string) {
 	if h := w.historyUI(); h != nil {
 		h.ShowHistory(p)
 	}
-}
-
-func (w *Workspace) treeMenu(m *ui.Menu, p string) {
-	dir := w.dirOf(p)
-	root := p == w.Root
-	file := !root && !w.tree.IsDir(p)
-	targets := w.tree.Targets(p)
-	if m.Item(newFileLabel + "...").Chosen() {
-		w.startCreate(dir, false)
-	}
-	if m.Item(newFolderLabel + "...").Chosen() {
-		w.startCreate(dir, true)
-	}
-	m.Separator()
-	if file && commandItem(m, openToSideID).Chosen() {
-		w.openToSide(p)
-	}
-	if m.Item("Reveal in Finder").Chosen() {
-		w.revealInFinder(p)
-	}
-	if m.Item("Open in Terminal").Chosen() {
-		w.openInTerminal(dir)
-	}
-	if !file && commandItem(m, findInFolderID).Chosen() {
-		w.findInFolder(dir)
-	}
-	m.Separator()
-	if m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).Disabled(root).Chosen() {
-		w.tree.SetClipboard(targets, true)
-	}
-	if m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Disabled(root).Chosen() {
-		w.tree.SetClipboard(targets, false)
-	}
-	clip, cut := w.tree.Clipboard()
-	if m.Item("Paste").Shortcut(ui.Cmd, ui.KeyV).Disabled(len(clip) == 0).Chosen() {
-		w.pasteEntries(clip, dir, cut)
-		if cut {
-			w.tree.ClearClipboard()
-		}
-	}
-	if file {
-		if commandItem(m, selectForCompareID).Chosen() {
-			w.compareSource = p
-		}
-		if w.canCompareWith(p) && commandItem(m, compareFilesID).Chosen() {
-			w.compareWith(p)
-		}
-	}
-	m.Separator()
-	w.pathItems(m, p)
-	if file && m.Item(showHistoryLabel).Chosen() {
-		w.showFileHistory(p)
-	}
-	if root {
-		return
-	}
-	m.Separator()
-	if m.Item(renameLabel+"...").Shortcut(0, ui.KeyF2).Disabled(len(targets) > 1).Chosen() {
-		w.tree.StartRename(p)
-	}
-	if m.Item(trashLabel).Shortcut(ui.Cmd, ui.KeyBackspace).Chosen() {
-		w.trash(targets)
-	}
-}
-
-func commandItem(m *ui.Menu, id string) *ui.MenuItem {
-	info, _ := action.Lookup(id)
-	return action.Item(m, info.Title, action.ItemOptions{Detail: info.Keys, Disabled: info.Disabled, ID: id})
 }
 
 func (w *Workspace) dirOf(p string) string {
@@ -534,47 +464,6 @@ func (w *Workspace) moved(from, to string) {
 			w.dropViewer(t)
 		}
 	}
-}
-
-func (w *Workspace) trash(paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	message, detail := fmt.Sprintf("Move %q to the Trash?", filepath.Base(paths[0])), "You can restore it from the Trash."
-	if len(paths) > 1 {
-		message, detail = fmt.Sprintf("Move %d items to the Trash?", len(paths)), "You can restore them from the Trash."
-	}
-	applog.Go(func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Parent:             w.win,
-			Type:               mygo.MessageWarning,
-			Message:            message,
-			Detail:             detail,
-			Buttons:            []string{trashLabel, "Cancel"},
-			CancelButton:       1,
-			DestructiveButtons: []int{0},
-		})
-		if err != nil || res.Button != 0 {
-			return
-		}
-		ch := &filetree.Change{Label: trashLabel}
-		for _, p := range paths {
-			trashed, err := mygo.Shell.TrashItemResult(p)
-			if err != nil {
-				w.showError("Cannot move "+filepath.Base(p)+" to the Trash", err)
-				break
-			}
-			ch.Removed = append(ch.Removed, filetree.Trashed{Path: p, Trash: trashed})
-		}
-		w.update(func() {
-			for _, e := range ch.Removed {
-				w.removed(e.Path)
-			}
-			if len(ch.Removed) > 0 {
-				w.tree.Record(ch)
-			}
-		})
-	})
 }
 
 func (w *Workspace) removed(p string) {

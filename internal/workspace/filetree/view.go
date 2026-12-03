@@ -32,6 +32,7 @@ type Handlers struct {
 	Create     func(dir, name string, folder bool) error
 	Rename     func(from, name string) error
 	Trash      func(paths []string)
+	Delete     func(paths []string)
 	Paste      func(paths []string, dir string, cut bool)
 	Move       func(paths []string, dir string)
 	Leave      func()
@@ -49,8 +50,9 @@ func (t *Tree) Focus() {
 
 func (t *Tree) View(c *ui.Context, h Handlers) ui.Element {
 	box := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
-	submitted := false
+	enter := false
 	box.Children(func() {
+		t.doubleClicked = false
 		t.state.List.Label = func(i int) string { return t.label(t.state.Item(i)) }
 		t.state.List.DragRows = func(rows []int) any {
 			var out Paths
@@ -82,10 +84,10 @@ func (t *Tree) View(c *ui.Context, h Handlers) ui.Element {
 		if files := outline.DroppedFiles(); len(files) > 0 && h.Import != nil {
 			h.Import(files, t.Root)
 		}
-		submitted = outline.Submitted()
+		enter = outline.Submitted() && !t.doubleClicked
 		t.placeEdit(c, box, h)
 	})
-	t.afterBuild(c, h, submitted)
+	t.afterBuild(c, h, enter)
 	return box
 }
 
@@ -123,7 +125,7 @@ func (t *Tree) placeEdit(c *ui.Context, box ui.Element, h Handlers) {
 	ui.Box(c).Absolute().Left(t.slot.X - b.X).Top(t.slot.Y - b.Y).Width(t.slot.W).Children(func() { t.editInput(c, h) })
 }
 
-func (t *Tree) afterBuild(c *ui.Context, h Handlers, submitted bool) {
+func (t *Tree) afterBuild(c *ui.Context, h Handlers, enter bool) {
 	if t.focus {
 		t.focus = false
 		t.state.List.Focus(c)
@@ -141,10 +143,10 @@ func (t *Tree) afterBuild(c *ui.Context, h Handlers, submitted bool) {
 	if t.edit != nil {
 		return
 	}
-	t.shortcuts(c, h, submitted)
+	t.shortcuts(c, h, enter)
 }
 
-func (t *Tree) shortcuts(c *ui.Context, h Handlers, submitted bool) {
+func (t *Tree) shortcuts(c *ui.Context, h Handlers, enter bool) {
 	l := &t.state.List
 	key := func(mods ui.Modifiers, k ui.Key) bool { return l.Shortcut(c, mods, k) }
 	p := t.Selected()
@@ -152,14 +154,16 @@ func (t *Tree) shortcuts(c *ui.Context, h Handlers, submitted bool) {
 	case key(ui.Cmd, ui.KeyV):
 		t.paste(t.dirOf(p), h)
 	case p == "":
-	case submitted || key(ui.Cmd, ui.KeyDown):
+	case key(ui.Cmd, ui.KeyDown):
 		t.activate(p, false, h)
 	case key(0, ui.KeySpace):
 		t.activate(p, true, h)
-	case key(0, ui.KeyF2):
+	case enter || key(0, ui.KeyF2):
 		t.StartRename(p)
-	case key(ui.Cmd, ui.KeyBackspace):
+	case key(ui.Cmd, ui.KeyBackspace) || key(0, ui.KeyDelete):
 		h.Trash(t.SelectedPaths())
+	case key(ui.Cmd|ui.Alt, ui.KeyBackspace) || key(ui.Shift, ui.KeyDelete):
+		h.Delete(t.SelectedPaths())
 	case key(ui.Cmd, ui.KeyC):
 		t.SetClipboard(t.SelectedPaths(), false)
 	case key(ui.Cmd, ui.KeyX):
@@ -253,8 +257,11 @@ func (t *Tree) item(c *ui.Context, p string, h Handlers) list.Item {
 	}
 	it.Menu = func(m *ui.Menu) { h.Menu(m, p) }
 	it.OnClick = func() { t.activate(p, true, h) }
+	it.OnDoubleClick = func() {
+		t.doubleClicked = true
+		t.activate(p, false, h)
+	}
 	if !dir {
-		it.OnDoubleClick = func() { h.Open(p, false, true) }
 		return it
 	}
 	it.Drop = func(row ui.Element) bool {

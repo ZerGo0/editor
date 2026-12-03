@@ -69,6 +69,20 @@ func runPaletteCommand(app *App, win int, query, label string) {
 	waitQuickInputClosed(app, win, commandPaletteTitle)
 }
 
+func TestExplorerEnterRenamesAndDoubleClickOpens(t *testing.T) {
+	t.Parallel()
+	app, win, _ := openProject(t, map[string]string{"a.txt": "a\n"})
+	app.Menu(win, "View", "Explorer")
+	focusExplorerRow(app, win, "a.txt")
+	app.Key(win, "Enter")
+	app.WaitNode(win, "rename field", RoleLabel("textField", "Rename"))
+	app.Key(win, "Escape")
+	openInEditor(t, app, win, "a.txt")
+	if _, renaming := app.Find(win, RoleLabel("textField", "Rename")); renaming {
+		t.Fatal("a double click starts a rename")
+	}
+}
+
 func TestExplorerOpenToSideKey(t *testing.T) {
 	t.Parallel()
 	app, win, _ := openProject(t, map[string]string{"a.txt": "a\n"})
