@@ -78,3 +78,9 @@ func TestToastShowsASecondaryActionThatClosesIt(t *testing.T) {
 		t.Fatal("the toast stays after its secondary action")
 	}
 }
+
+func TestToastTimeoutFollowsTheTone(t *testing.T) {
+	if toastTimeout(token.ToneInfo) >= toastTimeout(token.ToneWarning) || toastTimeout(token.ToneWarning) >= toastTimeout(token.ToneError) {
+		t.Fatal("errors must show longer than warnings, and warnings longer than info")
+	}
+}

@@ -77,3 +77,21 @@ func TestCloseLowersUnread(t *testing.T) {
 		t.Fatalf("unread %d with one notice", u)
 	}
 }
+
+func TestStaysOpen(t *testing.T) {
+	run := []Action{{Label: "Retry"}}
+	for _, c := range []struct {
+		n    Notice
+		want bool
+	}{
+		{Notice{Tone: token.ToneInfo, Actions: run}, false},
+		{Notice{Tone: token.ToneWarning, Actions: run}, false},
+		{Notice{Tone: token.ToneError}, false},
+		{Notice{Tone: token.ToneError, Actions: run}, true},
+		{Notice{Tone: token.ToneInfo, Sticky: true}, true},
+	} {
+		if got := c.n.StaysOpen(); got != c.want {
+			t.Errorf("%+v: StaysOpen = %v, want %v", c.n, got, c.want)
+		}
+	}
+}

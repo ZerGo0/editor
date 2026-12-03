@@ -1,6 +1,8 @@
 package feedback
 
 import (
+	"time"
+
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
@@ -8,8 +10,11 @@ import (
 )
 
 const (
-	dismissLabel  = "Dismiss"
-	stickyTimeout = -1
+	dismissLabel        = "Dismiss"
+	stickyTimeout       = -1
+	infoToastTimeout    = 15 * time.Second
+	warningToastTimeout = 18 * time.Second
+	errorToastTimeout   = 20 * time.Second
 )
 
 type NoticeOptions struct {
@@ -83,10 +88,21 @@ type ToastOptions struct {
 }
 
 func Toast(c *ui.Context, o ToastOptions) string {
-	t := ui.Toast{ID: o.ID, Title: o.Title, Description: o.Message, Type: o.Tone.String(), Action: o.Action, OnAction: o.OnAction, OnClose: o.OnClose}
+	t := ui.Toast{ID: o.ID, Title: o.Title, Description: o.Message, Type: o.Tone.String(), Action: o.Action, OnAction: o.OnAction, OnClose: o.OnClose,
+		Timeout: toastTimeout(o.Tone)}
 	if o.Sticky || o.Busy {
 		t.Timeout = stickyTimeout
 	}
 	t.Data = toastData{busy: o.Busy, secondary: o.Secondary, onSecondary: o.OnSecondary}
 	return c.AddToast(t)
+}
+
+func toastTimeout(t token.Tone) time.Duration {
+	switch t {
+	case token.ToneError:
+		return errorToastTimeout
+	case token.ToneWarning:
+		return warningToastTimeout
+	}
+	return infoToastTimeout
 }

@@ -31,6 +31,10 @@ type Notice struct {
 	At      time.Time
 }
 
+func (n Notice) StaysOpen() bool {
+	return n.Sticky || n.Tone == token.ToneError && len(n.Actions) > 0
+}
+
 func (n Notice) sameAs(o Notice) bool {
 	return !n.Busy && !o.Busy && n.Tone == o.Tone && n.Title == o.Title && n.Detail == o.Detail && n.Raw == o.Raw
 }

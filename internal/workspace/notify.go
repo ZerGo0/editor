@@ -51,16 +51,16 @@ func (w *Workspace) setNotice(text string) {
 }
 
 func (w *Workspace) NotifyAction(title, detail, label string, onAction func()) {
-	w.notify(notices.Notice{Tone: token.ToneInfo, Title: title, Detail: detail, Actions: []notices.Action{{Label: label, Run: onAction}}, Sticky: true})
+	w.notify(notices.Notice{Tone: token.ToneInfo, Title: title, Detail: detail, Actions: []notices.Action{{Label: label, Run: onAction}}})
 }
 
 func (w *Workspace) showError(title string, err error, actions ...notices.Action) {
 	log.Printf("%s: %v", title, err)
-	w.notify(notices.Notice{Tone: token.ToneError, Title: title, Detail: errtext.Text(err), Raw: err.Error(), Actions: actions, Sticky: true})
+	w.notify(notices.Notice{Tone: token.ToneError, Title: title, Detail: errtext.Text(err), Raw: err.Error(), Actions: actions})
 }
 
 func (w *Workspace) Warn(title, detail string, actions ...notices.Action) {
-	w.notify(notices.Notice{Tone: token.ToneWarning, Title: title, Detail: detail, Actions: actions, Sticky: true})
+	w.notify(notices.Notice{Tone: token.ToneWarning, Title: title, Detail: detail, Actions: actions})
 }
 
 func (w *Workspace) busyNotice(title string, cancel func()) string {
@@ -92,7 +92,7 @@ func (w *Workspace) showNotices(c *ui.Context) {
 		if t.doNotDisturb && n.Tone != token.ToneError {
 			continue
 		}
-		o := feedback.ToastOptions{ID: n.ID, Tone: n.Tone, Title: n.Title, Message: n.Detail, Sticky: n.Sticky, Busy: n.Busy,
+		o := feedback.ToastOptions{ID: n.ID, Tone: n.Tone, Title: n.Title, Message: n.Detail, Sticky: n.StaysOpen(), Busy: n.Busy,
 			OnClose: func() { delete(t.shown, n.ID) }}
 		if len(n.Actions) > 0 {
 			o.Action, o.OnAction = n.Actions[0].Label, n.Actions[0].Run
