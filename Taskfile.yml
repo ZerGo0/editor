@@ -30,15 +30,30 @@ tasks:
     vars:
       SRC: build/darwin-{{ARCH}}/Editor.app
       DEST: /Applications/Editor.app
-    preconditions:
-      - sh: "! pgrep -x Editor"
-        msg: Quit Editor, then run the install again.
+      BUNDLE_ID: com.zergo0.editor
+      PROCESS: "{{.DEST}}/Contents/MacOS/Editor"
+      QUIT_TIMEOUT_SECONDS: 30
     cmds:
       - task: build
       - test ! -e "{{.DEST}}.new" || trash "{{.DEST}}.new"
       - ditto "{{.SRC}}" "{{.DEST}}.new"
-      - test ! -e "{{.DEST}}" || trash "{{.DEST}}"
-      - mv "{{.DEST}}.new" "{{.DEST}}"
+      - |
+        running=false
+        if pgrep -qf "{{.PROCESS}}"; then
+          running=true
+          osascript -e 'tell application id "{{.BUNDLE_ID}}" to quit'
+          for _ in $(seq {{.QUIT_TIMEOUT_SECONDS}}); do
+            pgrep -qf "{{.PROCESS}}" || break
+            sleep 1
+          done
+          if pgrep -qf "{{.PROCESS}}"; then
+            echo "Editor did not quit. Answer its prompts or quit it, then run the install again."
+            exit 1
+          fi
+        fi
+        test ! -e "{{.DEST}}" || trash "{{.DEST}}"
+        mv "{{.DEST}}.new" "{{.DEST}}"
+        if $running; then open "{{.DEST}}"; fi
 
   icons:
     desc: Generate the Hugeicons SVG files listed in internal/icons/icons.txt
