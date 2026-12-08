@@ -76,10 +76,12 @@ func (w *Workspace) syncGoToLine() {
 	t := g.resolve(g.query)
 	if !t.LineOK {
 		st.LineBackgrounds = g.backgrounds
+		st.Refresh()
 		return
 	}
 	line := t.Line - 1
 	st.LineBackgrounds = append(slices.Clone(g.backgrounds), editor.LineBackground{First: line, Last: line, Color: w.codeTheme.Occurrence})
+	st.Refresh()
 	top := st.LineTop(line)
 	height := st.LineTop(line+1) - top
 	st.SetScrollY(top - (st.ViewportHeight()-height)/halfViewport)
@@ -87,7 +89,7 @@ func (w *Workspace) syncGoToLine() {
 
 func (w *Workspace) finishGoToLine(g *goToLine, t gotoline.Target) {
 	w.endGoToLine(g)
-	w.focusTab = g.tab
+	w.focusTab.Set(g.tab)
 	column := 0
 	if t.ColumnOK {
 		column = gotoline.ByteColumn(g.buffer().Line(t.Line-1), t.Column)
@@ -105,4 +107,5 @@ func (w *Workspace) endGoToLine(g *goToLine) {
 		w.goTo = nil
 	}
 	g.tab.Editor.LineBackgrounds = g.backgrounds
+	g.tab.Editor.Refresh()
 }

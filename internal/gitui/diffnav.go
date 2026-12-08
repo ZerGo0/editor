@@ -61,28 +61,40 @@ func (g *Git) stepActiveDiff(delta int) {
 	g.h.Notify(noDiffToStep)
 }
 
-func (t *diffTab) changeTarget(delta int) int {
-	i, inside := t.state.CurrentHunk()
+func changeTarget(d *editor.DiffState, delta int) int {
+	i, inside := d.CurrentHunk()
 	if delta < 0 && !inside {
 		return i
 	}
 	return i + delta
 }
 
+func (t *diffTab) changeBlocked(delta int) bool {
+	t.caret.Get()
+	d := t.shown.Get().state
+	if d == nil {
+		return true
+	}
+	target := changeTarget(d, delta)
+	return target < 0 || target >= len(d.Hunks())
+}
+
 func (t *diffTab) goToChange(delta int) {
-	target := t.changeTarget(delta)
-	if target < 0 || target >= len(t.state.Hunks()) {
+	d := t.state
+	if d == nil {
 		return
 	}
-	t.state.GoToHunk(target)
-	t.state.Focus()
+	target := changeTarget(d, delta)
+	if target < 0 || target >= len(d.Hunks()) {
+		return
+	}
+	d.GoToHunk(target)
+	d.Focus()
+	t.caret.Set(t.caret.Peek() + 1)
 }
 
 func (t *diffTab) changeButton(id, label string, icon *ui.SVG, delta int) {
 	info, _ := action.Lookup(id)
-	target := t.changeTarget(delta)
-	disabled := target < 0 || target >= len(t.state.Hunks())
-	if action.IconButton(icon, label, action.IconOptions{Keys: info.Keys, Disabled: disabled, ID: id}).Clicked() && !disabled {
-		t.goToChange(delta)
-	}
+	disabled := func() bool { return t.changeBlocked(delta) }
+	action.IconButton(icon, label, action.IconOptions{Keys: info.Keys, Disabled: disabled, ID: id}).OnClick(func() { t.goToChange(delta) })
 }

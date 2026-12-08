@@ -29,35 +29,41 @@ func (g *Git) changeMenu(m *ui.Menu, e changeEntry) {
 	file := e.kind == entryFile
 	single := file && len(rows) == 1
 	if file {
-		// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-		if e.group != groupMerge && m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).Chosen() {
-			g.openRowChanges(rows)
+		if e.group != groupMerge {
+			m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).OnClick(func() {
+				g.openRowChanges(rows)
+			})
 		}
 		m.Item("Open File").Shortcut(0, jumpToSourceKey).OnClick(func() {
 			g.openFiles(rows)
 		})
-		// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-		if single && e.group != groupMerge && m.Item("Open File (HEAD)").Chosen() {
-			g.openHEADFile(rows[0])
+		if single && e.group != groupMerge {
+			m.Item("Open File (HEAD)").OnClick(func() {
+				g.openHEADFile(rows[0])
+			})
 		}
 		m.Separator()
 	}
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if len(merge)+len(changes) > 0 && m.Item("Stage Changes").Disabled(busy).Chosen() {
-		g.stageRows(append(merge, changes...))
+	if len(merge)+len(changes) > 0 {
+		m.Item("Stage Changes").Disabled(busy).OnClick(func() {
+			g.stageRows(append(merge, changes...))
+		})
 	}
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if len(staged) > 0 && m.Item("Unstage Changes").Disabled(busy).Chosen() {
-		g.unstage(rowPaths(staged)...)
+	if len(staged) > 0 {
+		m.Item("Unstage Changes").Disabled(busy).OnClick(func() {
+			g.unstage(rowPaths(staged)...)
+		})
 	}
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if len(changes) > 0 && m.Item("Discard Changes").Disabled(busy).Chosen() {
-		g.rollback(changes)
+	if len(changes) > 0 {
+		m.Item("Discard Changes").Disabled(busy).OnClick(func() {
+			g.rollback(changes)
+		})
 	}
 	ignored := g.ignorePaths(e)
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if len(ignored) > 0 && m.Item("Add to .gitignore").Disabled(busy).Chosen() {
-		g.addToIgnore(ignored...)
+	if len(ignored) > 0 {
+		m.Item("Add to .gitignore").Disabled(busy).OnClick(func() {
+			g.addToIgnore(ignored...)
+		})
 	}
 	if file {
 		m.Separator()
@@ -102,9 +108,10 @@ func (g *Git) groupMenu(m *ui.Menu, e changeEntry) {
 		g.menuRun(m, "git.resolveConflicts", false)
 		return
 	}
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if paths := shelvable(e.rows); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(g.busy.Get() != "").Chosen() {
-		g.askShelve(paths)
+	if paths := shelvable(e.rows); len(paths) > 0 {
+		m.Item("Shelve Changes...").Disabled(g.busy.Get() != "").OnClick(func() {
+			g.askShelve(paths)
+		})
 	}
 }
 
@@ -125,17 +132,19 @@ func (g *Git) extraChangeItems(m *ui.Menu, e changeEntry, rows []changeRow) {
 			g.acceptSide(path, false, false)
 		})
 	}
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if paths := shelvable(append(rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)...)); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(busy).Chosen() {
-		g.askShelve(paths)
+	if paths := shelvable(append(rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)...)); len(paths) > 0 {
+		m.Item("Shelve Changes...").Disabled(busy).OnClick(func() {
+			g.askShelve(paths)
+		})
 	}
 	if !single {
 		return
 	}
 	r := rows[0]
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if r.group == groupChanges && m.Item("Add to .git/info/exclude").Chosen() {
-		g.addToExclude(r.file.Path)
+	if r.group == groupChanges {
+		m.Item("Add to .git/info/exclude").OnClick(func() {
+			g.addToExclude(r.file.Path)
+		})
 	}
 	m.Item("Show History").Disabled(r.untracked()).OnClick(func() {
 		g.fileHistory(r.file.Path)

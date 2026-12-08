@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/feedback"
+	"github.com/ZerGo0/editor/internal/design/focus"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
@@ -41,6 +42,8 @@ type Env struct {
 	Host  host.Host
 	Open  func(loc finder.Location, o finder.OpenOptions)
 	Focus func()
+
+	WindowKeys focus.Keys
 }
 
 type Anchor struct {
@@ -310,8 +313,10 @@ func (p *Peek) panel(anchor func() Anchor) {
 			return s.Of(s.Left(whole(at.area.X)), s.Top(at.y), s.Width(whole(at.area.W)), s.Height(at.h))
 		})).Role(ui.RoleDialog).Label(peekLabel)
 		token.ElevationPopover.Apply(panel, pal)
+		p.env.WindowKeys.Watch(panel)
 		panel.OverlayShortcut(0, ui.KeyEscape, p.Dismiss).OnPressOutside(p.Close)
 		panel.Children(func() {
+			p.env.WindowKeys.Run()
 			p.header(pal)
 			p.body(pal, anchor)
 			pane.Sash(pane.SashOptions{Label: heightLabel, Rows: true, OnResize: func(r pane.SashResult) {

@@ -41,38 +41,103 @@ type logFilter struct {
 	path   string
 }
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+type logFields struct {
+	text   *ui.Signal[string]
+	branch *ui.Signal[string]
+	author *ui.Signal[string]
+	path   *ui.Signal[string]
+}
+
+func newLogFields(f logFilter) logFields {
+	return logFields{text: ui.NewSignal(f.text), branch: ui.NewSignal(f.branch), author: ui.NewSignal(f.author), path: ui.NewSignal(f.path)}
+}
+
+func (l logFields) value() logFilter {
+	return logFilter{text: l.text.Get(), branch: l.branch.Get(), author: l.author.Get(), path: l.path.Get()}
+}
+
+func (l logFields) peek() logFilter {
+	return logFilter{text: l.text.Peek(), branch: l.branch.Peek(), author: l.author.Peek(), path: l.path.Peek()}
+}
+
+func (l logFields) set(f logFilter) {
+	l.text.Set(f.text)
+	l.branch.Set(f.branch)
+	l.author.Set(f.author)
+	l.path.Set(f.path)
+}
+
+type logData struct {
+	commits []git.Commit
+	rows    []git.GraphRow
+}
+
+type logEntry struct {
+	commit  git.Commit
+	lane    git.GraphRow
+	width   float32
+	refs    int
+	remotes map[string]bool
+}
+
+type logKind int
+
+const (
+	logFailed logKind = iota
+	logLoading
+	logNoMatch
+	logEmpty
+	logShown
+)
+
 type logState struct {
 	g          *Git
 	fixedPath  string
 	started    bool
-	split      float32
-	selected   int
-	list       ui.ListState
-	filter     logFilter
-	applied    logFilter
+	split      *ui.Signal[float32]
+	selected   *ui.Signal[string]
+	edit       logFields
+	applied    *ui.Signal[logFilter]
 	timer      *time.Timer
-	commits    []git.Commit
+	data       *ui.Signal[logData]
+	lanesWidth *ui.Memo[float32]
 	logged     int
 	pinned     string
-	graph      []git.GraphRow
-	loading    bool
-	done       bool
-	err        error
+	loading    *ui.Signal[bool]
+	done       *ui.Signal[bool]
+	err        *ui.Signal[error]
 	gen        int
 	focus      string
 	focusPages int
 	details    commitDetails
-	focusList  bool
-	listWidth  float32
-	measured   bool
+	focusList  *ui.Signal[bool]
+	listWidth  *ui.Signal[float32]
+	list       *ui.ListElement[logEntry, string]
+	reveal     string
 }
 
 func newLogState(g *Git, fixedPath string) *logState {
-	s := &logState{g: g, fixedPath: fixedPath, split: defaultLogSplit, selected: -1}
-	s.filter.branch = s.defaultBranch()
-	s.applied = s.filter
-	s.details.selected = -1
+	s := &logState{
+		g: g, fixedPath: fixedPath,
+		split:     ui.NewSignal[float32](defaultLogSplit),
+		selected:  ui.NewSignal(""),
+		data:      ui.NewSignalFunc(logData{}, nil),
+		loading:   ui.NewSignal(false),
+		done:      ui.NewSignal(false),
+		err:       ui.NewSignalFunc[error](nil, nil),
+		focusList: ui.NewSignal(false),
+		listWidth: ui.NewSignal[float32](0),
+		details:   newCommitDetails(),
+	}
+	def := logFilter{branch: s.defaultBranch()}
+	s.edit = newLogFields(def)
+	s.applied = ui.NewSignal(def)
+	s.lanesWidth = ui.NewMemo(func() float32 {
+		if rows := s.data.Get().rows; rows != nil {
+			return graphWidth(rows)
+		}
+		return 0
+	})
 	return s
 }
 
@@ -90,17 +155,17 @@ func (s *logState) stopTimer() {
 }
 
 func (s *logState) filtered() bool {
-	f := s.applied
+	f := s.applied.Get()
 	return f.text != "" || f.author != "" || f.path != "" || f.branch != s.defaultBranch()
 }
 
 func (s *logState) showsGraph() bool {
-	f := s.applied
+	f := s.applied.Get()
 	return s.fixedPath == "" && f.text == "" && f.author == "" && f.path == ""
 }
 
 func (s *logState) options(skip int) git.LogOptions {
-	f := s.applied
+	f := s.applied.Get()
 	o := git.LogOptions{Max: s.g.logPageSize(), Skip: skip, Author: f.author, Grep: f.text}
 	switch f.branch {
 	case allBranches:
@@ -131,20 +196,23 @@ func isHashLike(s string) bool {
 
 func (s *logState) reload() {
 	s.gen++
-	s.commits, s.graph, s.done, s.err, s.loading = nil, nil, false, nil, false
+	s.data.Set(logData{})
+	s.done.Set(false)
+	s.err.Set(nil)
+	s.loading.Set(false)
 	s.logged, s.pinned = 0, ""
-	s.selected = -1
-	s.details = commitDetails{selected: -1}
+	s.selected.Set("")
+	s.details.reset()
 	s.loadPage()
 }
 
 func (s *logState) loadPage() {
 	g := s.g
-	if s.loading || s.done || !g.ready() {
+	if s.loading.Peek() || s.done.Peek() || !g.ready() {
 		return
 	}
-	s.loading = true
-	gen, skip, r, text := s.gen, s.logged, g.repo, s.applied.text
+	s.loading.Set(true)
+	gen, skip, r, text := s.gen, s.logged, g.repo, s.applied.Get().text
 	opts := s.options(skip)
 	applog.Go(func() {
 		page, err := r.Log(g.ctx, opts)
@@ -162,24 +230,25 @@ func (s *logState) loadPage() {
 			if gen != s.gen {
 				return
 			}
-			s.loading = false
+			s.loading.Set(false)
 			if err != nil {
-				s.err = err
+				s.err.Set(err)
 				return
 			}
-			s.err = nil
+			s.err.Set(nil)
 			s.logged += logged
 			if skip == 0 {
 				s.pinned = pinned
 			} else if s.pinned != "" {
 				page = slices.DeleteFunc(page, func(c git.Commit) bool { return c.OID == s.pinned })
 			}
-			s.commits = append(s.commits, page...)
-			s.done = !full
-			s.graph = nil
+			commits := append(slices.Clone(s.data.Peek().commits), page...)
+			s.done.Set(!full)
+			var rows []git.GraphRow
 			if s.showsGraph() {
-				s.graph = git.Lanes(s.commits)
+				rows = git.Lanes(commits)
 			}
+			s.data.Set(logData{commits: commits, rows: rows})
 			s.applyFocus()
 		})
 	})
@@ -209,15 +278,14 @@ func (s *logState) scheduleApply() {
 }
 
 func (s *logState) applyFilter() {
-	if s.filter == s.applied {
-		return
+	if f := s.edit.peek(); f != s.applied.Peek() {
+		s.applied.Set(f)
+		s.reload()
 	}
-	s.applied = s.filter
-	s.reload()
 }
 
 func (s *logState) resetFilters() {
-	s.filter = logFilter{branch: s.defaultBranch()}
+	s.edit.set(logFilter{branch: s.defaultBranch()})
 	s.applyFilter()
 }
 
@@ -238,14 +306,15 @@ func (s *logState) applyFocus() {
 	if s.focus == "" {
 		return
 	}
-	for i, c := range s.commits {
+	for i, c := range s.data.Peek().commits {
 		if strings.HasPrefix(c.OID, s.focus) {
-			s.selected, s.focus = i, ""
-			s.list.ScrollTo(i, style.Center)
+			s.selected.Set(c.OID)
+			s.focus = ""
+			s.scrollTo(c.OID, i, style.Center)
 			return
 		}
 	}
-	if s.done || s.focusPages >= focusPageLimit {
+	if s.done.Peek() || s.focusPages >= focusPageLimit {
 		s.g.h.Notify("Commit " + shortHash(s.focus) + " is not in the loaded log.")
 		s.focus = ""
 		return
@@ -254,11 +323,28 @@ func (s *logState) applyFocus() {
 	s.loadPage()
 }
 
-func (s *logState) selectedCommit() (git.Commit, bool) {
-	if s.selected < 0 || s.selected >= len(s.commits) {
+func (s *logState) scrollTo(oid string, i int, align style.Alignment) {
+	if s.list == nil {
+		s.reveal = oid
+		return
+	}
+	s.list.ScrollTo(i, align)
+}
+
+func (s *logState) commitByOID(oid string) (git.Commit, bool) {
+	if oid == "" {
 		return git.Commit{}, false
 	}
-	return s.commits[s.selected], true
+	for _, c := range s.data.Peek().commits {
+		if c.OID == oid {
+			return c, true
+		}
+	}
+	return git.Commit{}, false
+}
+
+func (s *logState) selectedCommit() (git.Commit, bool) {
+	return s.commitByOID(s.selected.Peek())
 }
 
 func commitCount(n int, complete bool) string {
@@ -275,61 +361,51 @@ func commitCount(n int, complete bool) string {
 
 func (g *Git) LogPanel() {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		if g.gate() {
-			g.log.view()
-		}
+		g.gate(g.log.view)
 	})
 }
 
 func (s *logState) view() {
 	if !s.started {
 		s.started = true
-		s.reload()
+		ui.Current().Post(s.reload)
 	}
+	ui.Watch(s.selected.Get, func(oid, _ string) {
+		if cm, ok := s.commitByOID(oid); ok && s.details.oid != oid {
+			s.loadDetails(cm)
+		}
+	})
 	s.filterBar()
-	// TODO(mygo 1.0): ui.SplitPercent takes a signal in 1.0, not a pointer: keep s.split in a *ui.Signal and pass it
-	// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
-	ui.SplitPercent(&s.split, func() { s.listView() }, func() { s.detailsView() }).SplitReset(defaultLogSplit).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
+	ui.SplitPercent(s.split, s.listView, s.detailsView).Reset(defaultLogSplit).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
 }
 
 func (s *logState) filterBar() {
 	sizedToolbarRow("Log Filters", token.ViewTitleHeight.Px()-token.BorderWidth.Px(), func() {
-		changed := false
-		filterField := func(label, placeholder, id string, value *string) {
-			// TODO(mygo 1.0): .MaxWidth(token.FieldWidthSmall.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		filterField := func(label, placeholder, id string, value *ui.Signal[string]) {
 			ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(token.FieldWidthSmall.Px())).Role(ui.RoleGroup).Label(label + " Field").Children(func() {
-				if field.TextInput(label, value, field.InputOptions{Placeholder: placeholder, ID: id}).Changed() {
-					changed = true
-				}
+				field.TextInput(label, value, field.InputOptions{Placeholder: placeholder, ID: id}).OnChange(s.scheduleApply)
 			})
 		}
-		filterField("Filter by Text", "Text or hash", "text", &s.filter.text)
-		if action.SelectButton(branchLabel, s.filter.branch, action.SelectOptions{ID: "branch"}).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Clicked() {
-			s.g.openBranchPicker(branchLabel, s.filterBranch, allBranches, currentBranch)
-		}
-		filterField("Filter by User", "User", "author", &s.filter.author)
+		filterField("Filter by Text", "Text or hash", "text", s.edit.text)
+		action.SelectButton(branchLabel, s.edit.branch.Get, action.SelectOptions{ID: "branch"}).
+			Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(token.FieldWidthSmall.Px())).
+			OnClick(func() { s.g.openBranchPicker(branchLabel, s.filterBranch, allBranches, currentBranch) })
+		filterField("Filter by User", "User", "author", s.edit.author)
 		if s.fixedPath == "" {
-			filterField("Filter by Path", "Path", "path", &s.filter.path)
+			filterField("Filter by Path", "Path", "path", s.edit.path)
 		}
-		if changed {
-			s.scheduleApply()
-		}
-		if s.filter != (logFilter{branch: s.defaultBranch()}) && iconButton("Reset Filters", icons.Close, false) {
-			s.resetFilters()
-		}
+		ui.Show(func() bool { return s.edit.value() != logFilter{branch: s.defaultBranch()} }, func() {
+			iconButton("Reset Filters", icons.Close, nil, s.resetFilters)
+		})
 		design.Spacer()
-		if s.loading {
-			feedback.Spinner("Loading commits")
-		}
-		secondary(commitCount(len(s.commits), s.done)).Style(style.SingleLine(true), style.NoShrink(true))
-		if iconButton("Refresh Log", icons.Refresh, false) {
-			s.reload()
-		}
+		ui.Show(s.loading, func() { feedback.Spinner("Loading commits") })
+		secondary(func() string { return commitCount(len(s.data.Get().commits), s.done.Get()) }).Style(style.SingleLine(true), style.NoShrink(true))
+		iconButton("Refresh Log", icons.Refresh, nil, s.reload)
 	})
 }
 
 func (s *logState) filterBranch(ref string) {
-	s.filter.branch = ref
+	s.edit.branch.Set(ref)
 	s.applyFilter()
 }
 
@@ -341,77 +417,101 @@ func (g *Git) remoteSet() map[string]bool {
 	return set
 }
 
-func (s *logState) listView() {
-	c := ui.Current()
+func (s *logState) kind() logKind {
+	n, err, loading, done := len(s.data.Get().commits), s.err.Get(), s.loading.Get(), s.done.Get()
 	switch {
-	case len(s.commits) == 0 && s.err != nil:
-		errorState("Cannot load the log", s.err, s.reload)
-		return
-	case len(s.commits) == 0 && (s.loading || !s.done):
-		s.skeleton("Loading commits")
-		return
-	case len(s.commits) == 0 && s.filtered():
-		emptyState("No matching results", "Change or reset the filters.")
-		return
-	case len(s.commits) == 0:
-		emptyState("No commits yet", "Commit your changes to start the history.")
-		return
+	case n == 0 && err != nil:
+		return logFailed
+	case n == 0 && (loading || !done):
+		return logLoading
+	case n == 0 && s.filtered():
+		return logNoMatch
+	case n == 0:
+		return logEmpty
 	}
-	commits := s.commits
-	s.list.Key = func(i int) any { return commits[i].OID }
-	now, remotes := c.Now(), s.g.remoteSet()
-	s.list.Label = func(i int) string { return commitAccessName(commits[i], remotes, now) }
-	s.list.Selected = &s.selected
-	s.list.RowHeight = token.RowHeight.Px()
-	s.list.NearEnd = logNearEnd
-	s.list.EndReached = func(int) { s.loadPage() }
-	lanes := logLanes{rows: s.graph}
-	if s.graph != nil {
-		lanes.width = graphWidth(s.graph)
-	}
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		s.columnHeader(lanes.width)
-		// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
-		l := ui.List(&s.list, len(commits)).Key("log").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Transparent)).Label("Commits")
-		// TODO(mygo 1.0): .Rows is not in 1.0: see docs/ui/migration.md
-		l.Rows(func(row ui.ListRow) {
-			rc := row.Context
-			st := list.State{Selected: row.Selected(), Focused: row.ListFocused(), Hovered: row.Hovered()}
-			// TODO(mygo 1.0): item reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
-			list.Row(rc, st, s.item(row.Index, commits[row.Index], lanes, remotes, st.Selected && st.Focused))
-		})
-		if cm, ok := s.selectedCommit(); ok {
-			l.OnSubmit(func() {
-				s.open(cm)
-			})
-			copyRevisionShortcut(l, cm)
-		}
-		if s.focusList {
-			// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
-			l.Focus()
-			s.focusList = false
-		}
-		if w := l.Bounds().W; w != s.listWidth || !s.measured {
-			s.listWidth, s.measured = w, true
-			// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-			c.Invalidate()
-		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if s.err != nil {
-			// TODO(mygo 1.0): .Padding(token.GapStack.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(style.Width(style.Fill), style.Padding(token.GapStack.Px(), token.PadView.Px()), style.Gap(token.GapControl.Px()), style.Align(style.Center)).Children(func() {
-				errorText(s.err.Error()).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
-				if smallButton("Retry", false) {
-					s.err = nil
-					s.loadPage()
-				}
-			})
+	return logShown
+}
+
+func (s *logState) listView() {
+	ui.DynamicOn(s.kind, func(k logKind) {
+		switch k {
+		case logFailed:
+			errorState("Cannot load the log", s.err.Peek(), s.reload)
+		case logLoading:
+			s.skeleton("Loading commits")
+		case logNoMatch:
+			emptyState("No matching results", "Change or reset the filters.")
+		case logEmpty:
+			emptyState("No commits yet", "Commit your changes to start the history.")
+		default:
+			s.commitList()
 		}
 	})
-	if cm, ok := s.selectedCommit(); ok && s.details.oid != cm.OID {
-		s.loadDetails(cm)
+}
+
+func (s *logState) entries() []logEntry {
+	data, remotes, gw := s.data.Get(), s.g.remoteSet(), s.lanesWidth.Get()
+	out := make([]logEntry, len(data.commits))
+	for i, cm := range data.commits {
+		e := logEntry{commit: cm, width: gw, refs: len(refBadges(cm.Refs, remotes)), remotes: remotes}
+		if i < len(data.rows) {
+			e.lane = data.rows[i]
+		}
+		out[i] = e
 	}
+	return out
+}
+
+func logEntryKey(e logEntry) string { return e.commit.OID }
+
+func (s *logState) rowLabel(e logEntry) string {
+	return commitAccessName(e.commit, e.remotes, ui.Current().Now())
+}
+
+func (s *logState) commitList() {
+	var l *ui.ListElement[logEntry, string]
+	focused := func() bool { return l.FocusWithin() }
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		s.columnHeader()
+		l = ui.List(s.entries, logEntryKey, func(e logEntry, r ui.ListRow) {
+			active := func() bool { return r.Selected() && focused() }
+			list.Row(list.State{Row: r, Focused: focused, Width: s.listWidth.Get}, s.item(e, active))
+		}).Select(s.selected).SelectionColor(style.Transparent).RowHeight(token.RowHeight.Px()).OnWidth(s.listWidth.Set).
+			RowLabel(s.rowLabel).NearEnd(logNearEnd).EndReached(func(int) { s.loadPage() }).OnActivate(func(e logEntry) { s.open(e.commit) }).
+			Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Transparent)).Label("Commits")
+		l.OnKey(func(k ui.KeyEvent) bool {
+			cm, ok := s.selectedCommit()
+			return ok && copyRevisionShortcut(k, cm)
+		})
+		s.list = l
+		ui.OnCleanup(func() { s.list = nil })
+		if oid := s.reveal; oid != "" {
+			s.reveal = ""
+			if i := slices.IndexFunc(s.data.Peek().commits, func(c git.Commit) bool { return c.OID == oid }); i >= 0 {
+				l.ScrollTo(i, style.Center)
+			}
+		}
+		ui.Watch(s.focusList.Get, func(on, _ bool) {
+			if on {
+				l.AutoFocus()
+				s.focusList.Set(false)
+			}
+		})
+		ui.Show(func() bool { return s.err.Get() != nil }, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Padding(token.GapStack.Px(), token.PadView.Px()), style.Gap(token.GapControl.Px()), style.Align(style.Center)).Children(func() {
+				errorText(func() string {
+					if err := s.err.Get(); err != nil {
+						return err.Error()
+					}
+					return ""
+				}).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
+				smallButton("Retry", nil, func() {
+					s.err.Set(nil)
+					s.loadPage()
+				})
+			})
+		})
+	})
 }
 
 func commitAccessName(cm git.Commit, remotes map[string]bool, now time.Time) string {
@@ -436,7 +536,7 @@ type logColumns struct {
 }
 
 func (s *logState) rowRoom(gw float32) float32 {
-	return s.listWidth - 2*token.PadRow.Px() - gw - token.GapRowIcon.Px()
+	return s.listWidth.Get() - 2*token.PadRow.Px() - gw - token.GapRowIcon.Px()
 }
 
 func authorWidth() float32 { return token.ColumnMedium.Px() + token.ColumnSmall.Px()/half }
@@ -449,7 +549,7 @@ func (s *logState) widths() logWidths {
 	if s.g == nil {
 		return logWidths{}
 	}
-	return s.g.layout.Columns
+	return s.g.columns.Get()
 }
 
 func (cols *logColumns) shown(col logColumn) *bool {
@@ -463,7 +563,7 @@ func (cols *logColumns) shown(col logColumn) *bool {
 }
 
 func (s *logState) columns(gw float32, refs int) logColumns {
-	if s.listWidth == 0 {
+	if s.listWidth.Get() == 0 {
 		return logColumns{}
 	}
 	room := s.rowRoom(gw)
@@ -482,80 +582,85 @@ func (s *logState) columns(gw float32, refs int) logColumns {
 	return cols
 }
 
-type logLanes struct {
-	rows  []git.GraphRow
-	width float32
-}
-
-func (s *logState) item(i int, cm git.Commit, lanes logLanes, remotes map[string]bool, active bool) list.Item {
-	graph, gw := lanes.rows, lanes.width
+func (s *logState) item(e logEntry, active func() bool) list.Item {
+	cm := e.commit
 	merge := len(cm.Parents) > 1
 	p := token.Of()
 	return list.Item{
 		Label: cm.Subject,
 		Leading: func() {
-			if gw == 0 || i >= len(graph) {
+			if e.width == 0 {
 				return
 			}
-			gr := graph[i]
-			// TODO(mygo 1.0): .Width(gw) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .Height(token.RowHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(gw), style.Height(token.RowHeight.Px()), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawGraphRow(pt, r, p, p.Layer.Panel, gr, merge)
+			ui.Box().Style(style.Width(e.width), style.Height(token.RowHeight.Px()), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+				drawGraphRow(pt, r, p, p.Layer.Panel, e.lane, merge)
 			})
 		},
-		Content: func() {
-			s.rowContent(cm, gw, s.columns(gw, len(refBadges(cm.Refs, remotes))), active, remotes)
-		},
-		Menu: func(m *ui.Menu) { s.commitMenu(m, cm) },
+		Content: func() { s.rowContent(e, active) },
+		Menu:    func(m *ui.Menu) { s.commitMenu(m, cm) },
 	}
 }
 
-func (s *logState) rowContent(cm git.Commit, gw float32, cols logColumns, active bool, remotes map[string]bool) {
+func (s *logState) rowContent(e logEntry, active func() bool) {
 	c := ui.Current()
 	p := token.Of()
-	color, muted := p.Text.Primary, p.Text.Secondary
-	switch {
-	case active:
-		color, muted = p.List.ActiveSelectionText, p.List.ActiveSelectionSecondary
-	case len(cm.Parents) > 1:
-		color = p.Git.Ignored
+	cm := e.commit
+	idle := p.Text.Primary
+	if len(cm.Parents) > 1 {
+		idle = p.Git.Ignored
+	}
+	color := func() style.Color {
+		if active() {
+			return p.List.ActiveSelectionText
+		}
+		return idle
+	}
+	muted := func() style.Color {
+		if active() {
+			return p.List.ActiveSelectionSecondary
+		}
+		return p.Text.Secondary
+	}
+	fit := func() logColumns {
+		cols := s.columns(e.width, e.refs)
+		cols.slack = 0
+		return cols
 	}
 	cell := func(text string, col logColumn) {
-		token.TextLabel.Apply(ui.Text(text)).TextColor(muted).SingleLine().Width(s.widths().of(col)).Shrink(0)
+		token.TextLabel.Apply(ui.Text(text)).Style(style.TextColor(muted), style.SingleLine(true), style.Width(func() float32 { return s.widths().of(col) }), style.Shrink(0))
 	}
-	row := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(columnGap()), style.Align(style.Center))
-	if room := s.rowRoom(gw); s.listWidth > 0 && room > 0 {
-		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
-		row.MaxWidth(float32(math.Floor(float64(room))))
-	}
-	row.Children(func() {
-		token.TextBody.Apply(ui.Text(cm.Subject)).TextColor(color).SingleLine().Grow(1).Shrink(1).MinWidth(0).AccessHidden(true)
-		if cols.tags > 0 {
-			// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.NoShrink(true)).Children(func() { refTags(cm.Refs, remotes, cols.tags) })
+	maxWidth := style.Dynamic(func() style.Attr {
+		if room := s.rowRoom(e.width); s.listWidth.Get() > 0 && room > 0 {
+			return style.MaxWidth(float32(math.Floor(float64(room))))
 		}
-		if cols.author {
-			cell(cm.Author, colAuthor)
-		}
-		if cols.date {
-			cell(formatTime(cm.AuthorTime, c.Now()), colDate)
-		}
-		if cols.hash {
-			cell(shortHash(cm.OID), colHash)
-		}
+		return style.Attr{}
+	})
+	ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(columnGap()), style.Align(style.Center), maxWidth).Children(func() {
+		token.TextBody.Apply(ui.Text(cm.Subject)).Style(style.TextColor(color), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).AccessHidden(true)
+		ui.DynamicOn(fit, func(cols logColumns) {
+			if cols.tags > 0 {
+				ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.NoShrink(true)).Children(func() { refTags(cm.Refs, e.remotes, cols.tags) })
+			}
+			if cols.author {
+				cell(cm.Author, colAuthor)
+			}
+			if cols.date {
+				cell(formatTime(cm.AuthorTime, c.Now()), colDate)
+			}
+			if cols.hash {
+				cell(shortHash(cm.OID), colHash)
+			}
+		})
 	})
 }
 
 func (s *logState) skeleton(label string) {
-	c := ui.Current()
-	commits := placeholderCommits(c.Now())
+	commits := placeholderCommits(ui.Current().Now())
 	graph := git.Lanes(commits)
-	lanes := logLanes{rows: graph, width: graphWidth(graph)}
-	el := list.Skeleton(label, len(commits), func(i int) list.Item { return s.item(i, commits[i], lanes, nil, false) })
-	if w := el.Bounds().W; w != s.listWidth {
-		s.listWidth = w
-		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-		c.Invalidate()
-	}
+	gw := graphWidth(graph)
+	el := list.Skeleton(label, len(commits), func(i int) list.Item {
+		return s.item(logEntry{commit: commits[i], lane: graph[i], width: gw}, func() bool { return false })
+	})
+	size := el.Size()
+	ui.Watch(func() float32 { return size.Get().Width }, func(w, _ float32) { s.listWidth.Set(w) })
 }

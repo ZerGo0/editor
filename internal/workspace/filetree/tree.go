@@ -36,14 +36,13 @@ type Tree struct {
 	find      finder
 	list      *ui.TreeElement[node, string]
 	top       int
+	shownHint int
 	history   history
 }
 
 type node struct {
 	path        string
 	name        string
-	access      string
-	label       string
 	matches     []int
 	dir         bool
 	placeholder bool
@@ -58,7 +57,7 @@ type node struct {
 type snapshot struct {
 	roots   []node
 	kids    map[string][]node
-	order   []node
+	order   []*node
 	index   map[string]int
 	rootErr error
 }
@@ -136,11 +135,12 @@ func (t *Tree) invalidated() {
 
 func (t *Tree) build() snapshot {
 	t.gen.Get()
-	sn := snapshot{kids: map[string][]node{}, index: map[string]int{}}
+	sn := snapshot{kids: map[string][]node{}, index: make(map[string]int, t.shownHint), order: make([]*node, 0, t.shownHint)}
 	sn.roots = t.nodes(t.Root)
 	var walk func(nodes []node)
 	walk = func(nodes []node) {
-		for _, n := range nodes {
+		for i := range nodes {
+			n := &nodes[i]
 			sn.index[n.path] = len(sn.order)
 			sn.order = append(sn.order, n)
 			if !n.dir {
@@ -156,15 +156,17 @@ func (t *Tree) build() snapshot {
 		}
 	}
 	walk(sn.roots)
+	t.shownHint = len(sn.order)
 	sn.rootErr = t.rootErr
 	return sn
 }
 
 func (t *Tree) nodes(dir string) []node {
 	rows := t.visibleRows(dir)
+	ph := t.placeholderPath()
 	out := make([]node, len(rows))
 	for i, p := range rows {
-		out[i] = node{path: p, name: t.name(p), dir: t.isDir[p], placeholder: t.isPlaceholder(p)}
+		out[i] = node{path: p, name: t.name(p), dir: t.isDir[p], placeholder: p == ph}
 	}
 	return out
 }
@@ -194,9 +196,10 @@ func (t *Tree) visibleRows(p string) []string {
 	if rows == nil {
 		return nil
 	}
+	q, ph := t.filter(), t.placeholderPath()
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
-		if r = t.compact(r); !t.hidden(r) {
+		if r = t.compact(r); !t.hidden(q, ph, r) {
 			out = append(out, r)
 		}
 	}
@@ -239,9 +242,11 @@ func placeholder(e *edit) string {
 	return filepath.Join(e.path, newEntryName)
 }
 
-func (t *Tree) isPlaceholder(p string) bool {
-	e := t.edit.Get()
-	return e != nil && e.create && p == placeholder(e)
+func (t *Tree) placeholderPath() string {
+	if e := t.edit.Get(); e != nil && e.create {
+		return placeholder(e)
+	}
+	return ""
 }
 
 func (t *Tree) read(dir string) []string {
@@ -373,11 +378,22 @@ func (t *Tree) SetIgnored(s Ignored) {
 }
 
 func (t *Tree) IsIgnored(p string) bool {
+	rel, ok := t.relOf(p)
+	return ok && t.ignored.Get().Has(rel)
+}
+
+func (t *Tree) relOf(p string) (string, bool) {
+	sep := string(filepath.Separator)
+	if rest, ok := strings.CutPrefix(p, t.Root); ok {
+		if sub, cut := strings.CutPrefix(rest, sep); (cut || strings.HasSuffix(t.Root, sep)) && !strings.Contains(sub, "..") {
+			return filepath.ToSlash(sub), sub != ""
+		}
+	}
 	rel, err := filepath.Rel(t.Root, p)
 	if err != nil || !filepath.IsLocal(rel) {
-		return false
+		return "", false
 	}
-	return t.ignored.Get().Has(filepath.ToSlash(rel))
+	return filepath.ToSlash(rel), true
 }
 
 func (t *Tree) SetClipboard(paths []string, cut bool) {

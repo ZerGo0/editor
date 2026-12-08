@@ -40,11 +40,7 @@ func (g *Git) historyView(id, rel string) func() {
 		g.histories[id] = s
 	}
 	return func() {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			if g.gate() {
-				s.view()
-			}
-		})
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { g.gate(s.view) })
 	}
 }
 

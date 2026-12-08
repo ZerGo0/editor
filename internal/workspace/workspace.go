@@ -23,7 +23,7 @@ import (
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
 	"github.com/ZerGo0/editor/internal/workspace/notices"
 	"github.com/egoist/mygo"
-
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -34,14 +34,13 @@ var TitleBarHeight = int(token.TitleBarHeight.Px())
 type Workspace struct {
 	codeTheme      *editor.Theme
 	wrapOverrides  map[string]bool
-	diffPath       string
 	compareSource  string
-	lastDiffPath   string
-	drawingTab     string
+	mountTab       string
 	viewState      ViewState
 	OnViewState    func(ViewState)
 	OnPanicLoop    func()
 	failedBuilds   int
+	panicShown     bool
 	frames         telemetry.FrameClock
 	Root           string
 	Name           string
@@ -52,11 +51,14 @@ type Workspace struct {
 	layout         *layout.Node
 	active         *layout.Group
 	tree           *filetree.Tree
-	sidebarWidth   float32
-	sidebarHidden  bool
+	rev            *ui.Signal[int]
+	config         *ui.Signal[int]
+	activity       *ui.Memo[activityState]
+	sidebarWidth   *ui.Signal[float32]
+	sidebarHidden  *ui.Signal[bool]
 	font           fontChoice
 	nextID         int
-	focusTab       *layout.Tab
+	focusTab       *ui.Signal[*layout.Tab]
 	lastFocused    *layout.Tab
 	focusedTab     *layout.Tab
 	edited         bool
@@ -69,13 +71,15 @@ type Workspace struct {
 	insights       insightState
 	reviews        map[string]*reviewui.Tab
 	history        *history.UI
-	palette        palette.Palette
+	palette        *palette.Palette
 	goTo           *goToLine
 	prompt         prompt
-	back           focusReturn
 	keys           keyState
 	notes          notices.Store
-	noteCenter     bool
+	noteCenter     *ui.Signal[bool]
+	noteRev        *ui.Signal[int]
+	editorEls      map[*layout.Tab]ui.Element
+	cursors        map[*layout.Tab]cursorMemo
 	maxGroup       *layout.Group
 	hidden         *hiddenParts
 	crumbs         crumbFocus
@@ -96,7 +100,7 @@ type Workspace struct {
 	keysView       *prefs.KeysView
 	ignored        ignoredState
 	statusLeft     []func()
-	statusHidden   map[string]bool
+	statusHidden   *ui.Signal[map[string]bool]
 	indents        map[string]indentOverride
 	symbols        map[string]*symbolEntry
 	git            *gitui.Git
@@ -123,21 +127,35 @@ func New(root string, saved session.Project, env *Env) *Workspace {
 		Name:          filepath.Base(root),
 		env:           env,
 		docs:          map[string]*docEntry{},
-		statusHidden:  map[string]bool{},
 		indents:       map[string]indentOverride{},
 		symbols:       map[string]*symbolEntry{},
 		viewers:       newViewerState(),
 		pendingViews:  map[string]string{},
 		restorers:     map[string]viewRestorer{},
-		sidebarWidth:  defaultSidebarWidth,
-		sidebarHidden: saved.SidebarHidden,
+		rev:           ui.NewSignal(0),
+		config:        ui.NewSignal(0),
+		sidebarWidth:  ui.NewSignal[float32](defaultSidebarWidth),
+		sidebarHidden: ui.NewSignal(saved.SidebarHidden),
+		focusTab:      ui.NewSignal[*layout.Tab](nil),
+		noteCenter:    ui.NewSignal(false),
+		keys:          keyState{pending: newPendingChord()},
+		prompt:        newPrompt(),
+		toasts:        toastState{focus: ui.NewSignal(false), doNotDisturb: ui.NewSignal(false)},
+		noteRev:       ui.NewSignal(0),
+		focus:         focusFlags{sideIn: ui.NewSignal(false), want: ui.NewSignal(partNone)},
+		crumbs:        crumbFocus{focus: ui.NewSignal(false), menu: ui.NewSignal(false)},
+		editorEls:     map[*layout.Tab]ui.Element{},
+		palette:       palette.New(),
+		githubPanes:   pane.NewStackState(),
+		explorerPanes: pane.NewStackState(),
 	}
+	w.activity = ui.NewMemo(w.activityVersion)
 	w.views = session.NewMemento(saved.Views)
 	w.closedViews = slices.Clone(saved.ClosedTabs)
 	w.settings = settings.LoadFolder(w.folderSettingsPath(), env.Settings)
 	w.folderStamp = stampOrZero(w.folderSettingsPath())
 	if saved.SidebarWidth > 0 {
-		w.sidebarWidth = saved.SidebarWidth
+		w.sidebarWidth.Set(saved.SidebarWidth)
 	}
 	expanded := make([]string, 0, len(saved.Expanded))
 	for _, p := range saved.Expanded {
@@ -146,8 +164,8 @@ func New(root string, saved session.Project, env *Env) *Workspace {
 	w.tree = filetree.New(root, expanded)
 	w.tree.Hidden = w.excluded
 	w.tree.ScrollToRow(saved.TreeTop)
-	w.settingsView = &prefs.SettingsView{Store: env.Settings, Folder: w.settings, OpenJSON: w.OpenSettingsJSON, OpenFolderJSON: w.OpenFolderSettingsJSON}
-	w.keysView = &prefs.KeysView{Keys: env.Keys, Commands: env.Commands, OpenJSON: w.OpenKeybindingsJSON}
+	w.settingsView = prefs.NewSettingsView(env.Settings, w.settings, w.OpenSettingsJSON, w.OpenFolderSettingsJSON)
+	w.keysView = prefs.NewKeysView(env.Keys, env.Commands, w.OpenKeybindingsJSON)
 	w.trackPrefsState()
 	w.trackPaneSizes()
 	w.initVirtual()
@@ -167,8 +185,8 @@ func New(root string, saved session.Project, env *Env) *Workspace {
 	}
 	groups := w.layout.Groups()
 	w.active = groups[min(max(saved.ActiveGroup, 0), len(groups)-1)]
-	w.focusTab = w.active.ActiveTab()
-	if t := w.focusTab; t != nil && saved.TreeTop > 0 {
+	w.focusTab.Set(w.active.ActiveTab())
+	if t := w.active.ActiveTab(); t != nil && saved.TreeTop > 0 {
 		w.tools.revealed = t.Path
 	}
 	w.initHotExit()
@@ -182,9 +200,12 @@ func (w *Workspace) Attach(win *mygo.Window) {
 	applog.Go(func() { w.watch(w.ctx) })
 	w.reindex()
 	w.refreshIgnored()
+	w.dropUnrestoredViews()
+}
+
+func (w *Workspace) AttachServices() {
 	w.attachGit()
 	w.attachGitHub()
-	w.dropUnrestoredViews()
 }
 
 func (w *Workspace) Close() {
@@ -215,6 +236,9 @@ func (w *Workspace) excluded(p string) bool {
 }
 
 func (w *Workspace) SettingsChanged() {
+	w.settingsView.Refresh()
+	w.keysView.Refresh()
+	w.configChanged()
 	w.tree.InvalidateAll()
 	w.scheduleReindex()
 	w.applyGitSettings()
@@ -282,8 +306,8 @@ func (w *Workspace) Snapshot() session.Project {
 		expanded[i] = w.rel(p)
 	}
 	p := session.Project{
-		SidebarWidth:  w.sidebarWidth,
-		SidebarHidden: w.sidebarHidden,
+		SidebarWidth:  w.sidebarWidth.Peek(),
+		SidebarHidden: w.sidebarHidden.Peek(),
 		Expanded:      expanded,
 		Layout:        w.snapshotNode(w.layout),
 		ActiveGroup:   slices.Index(w.layout.Groups(), w.active),
@@ -300,7 +324,7 @@ func (w *Workspace) Snapshot() session.Project {
 
 func (w *Workspace) snapshotNode(n *layout.Node) *session.Node {
 	if n.Group == nil {
-		return &session.Node{Vertical: n.Vertical, Percent: n.Percent, First: w.snapshotNode(n.First), Second: w.snapshotNode(n.Second)}
+		return &session.Node{Vertical: n.Vertical, Percent: w.nodePercent(n), First: w.snapshotNode(n.First), Second: w.snapshotNode(n.Second)}
 	}
 	g := &session.Group{Tabs: make([]session.Tab, 0, len(n.Group.Tabs))}
 	for i, t := range n.Group.Tabs {

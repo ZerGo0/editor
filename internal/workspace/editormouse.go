@@ -14,19 +14,18 @@ type gutterDrag struct {
 	line int
 }
 
-func (w *Workspace) editorPointer(st *editor.State, ev ui.InputEvent) bool {
-	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
+func (w *Workspace) editorPointer(st *editor.State, ev editor.InputEvent) bool {
 	switch ev.Kind {
-	case ui.InputScroll:
+	case editor.InputScroll:
 		if ev.Mods == ui.Alt && ev.DY != 0 {
 			st.SetScrollY(st.ScrollY() + float64(ev.DY)*(fastScrollSensitivity-1))
 		}
-	case ui.InputPointerMove:
+	case editor.InputPointerMove:
 		if d := w.gutter; d != nil && d.st == st {
 			d.extend(ev.Y)
 			return true
 		}
-	case ui.InputPointerUp:
+	case editor.InputPointerUp:
 		w.gutter = nil
 	}
 	return false

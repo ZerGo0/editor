@@ -59,61 +59,64 @@ func (w logWidths) clamped() logWidths {
 	return w
 }
 
-func (s *logState) columnHeader(gw float32) {
+func (s *logState) columnHeader() {
 	if s.g == nil {
 		return
 	}
-	cols := s.columns(gw, 0)
-	if !cols.author && !cols.date && !cols.hash {
-		return
+	gw := s.lanesWidth
+	anyShown := func() bool {
+		cols := s.columns(gw.Get(), 0)
+		return cols.author || cols.date || cols.hash
 	}
-	room := s.rowRoom(gw)
-	end := token.PadRow.Px() + room - float32(math.Floor(float64(room)))
-	// TODO(mygo 1.0): .Padding(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	headerRow("Log Columns").Style(style.Padding(token.Space0.Px(), end, token.Space0.Px(), token.PadRow.Px())).Children(func() {
-		// TODO(mygo 1.0): .Margin(gw + token.GapRowIcon.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		columnTitle(subjectColumnTitle).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Margin(0, 0, 0, gw+token.GapRowIcon.Px()))
-		for col := range logColumnCount {
-			if *cols.shown(col) {
-				s.columnCell(col, cols.slack)
+	padding := func() style.Edges {
+		room := s.rowRoom(gw.Get())
+		end := token.PadRow.Px() + room - float32(math.Floor(float64(room)))
+		return style.Pad(token.Space0.Px(), end, token.Space0.Px(), token.PadRow.Px())
+	}
+	subjectMargin := func() style.Edges { return style.Pad(0, 0, 0, gw.Get()+token.GapRowIcon.Px()) }
+	ui.Show(anyShown, func() {
+		headerRow("Log Columns").Style(style.Padding(padding)).Children(func() {
+			columnTitle(subjectColumnTitle).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Margin(subjectMargin))
+			for col := range logColumnCount {
+				ui.Show(func() bool {
+					cols := s.columns(gw.Get(), 0)
+					return *cols.shown(col)
+				}, func() { s.columnCell(col) })
 			}
-		}
+		})
 	})
 }
 
 func headerRow(label string) ui.Element {
 	p := token.Of()
-	// TODO(mygo 1.0): .Height(token.HeaderHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(columnGap()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .BorderWidth(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .BorderColor(p.Border.Default) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	return ui.Row().Key(label).Style(style.Width(style.Fill), style.Height(token.HeaderHeight.Px()), style.NoShrink(true), style.Gap(columnGap()), style.Align(style.Center), style.BorderColor(p.Border.Default), style.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).Role(ui.RoleGroup).Label(label)
+	return ui.Row().Style(style.Width(style.Fill), style.Height(token.HeaderHeight.Px()), style.NoShrink(true), style.Gap(columnGap()), style.Align(style.Center), style.BorderColor(p.Border.Default), style.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).Role(ui.RoleGroup).Label(label)
 }
 
 func columnTitle(title string) ui.Element {
-	return token.TextCaption.Apply(ui.Text(title)).FontWeight(token.WeightSemibold).TextColor(token.Of().Text.Secondary).SingleLine()
+	return token.TextCaption.Apply(ui.Text(title)).Style(style.FontWeight(style.Weight(token.WeightSemibold)), style.TextColor(token.Of().Text.Secondary), style.SingleLine(true))
 }
 
-func (s *logState) columnCell(col logColumn, slack float32) {
-	c := ui.Current()
-	widths := &s.g.layout.Columns
-	w := widths.of(col)
+func (s *logState) columnCell(col logColumn) {
 	title := logColumnTitles[col]
 	offset := -(columnGap() + token.SashSize.Px()) / half
-	// TODO(mygo 1.0): .Width(w) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Row().Key(col).Style(style.Width(w), style.Height(style.Fill), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Width(func() float32 { return s.widths().of(col) }), style.Height(style.Fill), style.NoShrink(true), style.Align(style.Center)).Children(func() {
 		columnTitle(title).Style(style.Shrink(1), style.MinWidth(0))
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		sash, r := pane.Sash(c.Key("sash"), pane.SashOptions{Label: "Resize " + title + " Column"})
-		sash.Top(0).Bottom(0).Left(offset)
-		switch {
-		case r.Reset:
-			widths[col] = 0
-			// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-			c.Invalidate()
-		case r.Delta != 0:
-			widths[col] = min(max(w-r.Delta, minColumnWidth()), maxColumnWidth(), w+slack)
-			c.Invalidate()
-		}
+		pane.Sash(pane.SashOptions{Label: "Resize " + title + " Column", OnResize: func(r pane.SashResult) { s.resizeColumn(col, r) }}).
+			Style(style.Top(0), style.Bottom(0), style.Left(offset))
 	})
+}
+
+func (s *logState) resizeColumn(col logColumn, r pane.SashResult) {
+	widths := s.g.columns.Peek()
+	w := widths.of(col)
+	switch {
+	case r.Reset:
+		widths[col] = 0
+	case r.Delta != 0:
+		slack := s.columns(s.lanesWidth.Peek(), 0).slack
+		widths[col] = min(max(w-r.Delta, minColumnWidth()), maxColumnWidth(), w+slack)
+	default:
+		return
+	}
+	s.g.columns.Set(widths)
 }

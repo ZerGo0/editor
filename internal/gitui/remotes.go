@@ -22,54 +22,72 @@ const (
 	remoteNamePrompt = "Please provide a remote name"
 )
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type remotesState struct {
-	open     bool
-	list     ui.ListState
-	selected int
-	editing  bool
-	original string
-	name     string
-	url      string
+	open     *ui.Signal[bool]
+	selected *ui.Signal[string]
+	editing  *ui.Signal[bool]
+	original *ui.Signal[string]
+	name     *ui.Signal[string]
+	url      *ui.Signal[string]
+}
+
+func newRemotesState() remotesState {
+	return remotesState{
+		open:     ui.NewSignal(false),
+		selected: ui.NewSignal(""),
+		editing:  ui.NewSignal(false),
+		original: ui.NewSignal(""),
+		name:     ui.NewSignal(""),
+		url:      ui.NewSignal(""),
+	}
+}
+
+func (s *remotesState) edit(original, name, url string) {
+	s.original.Set(original)
+	s.name.Set(name)
+	s.url.Set(url)
+	s.editing.Set(true)
 }
 
 func (g *Git) openRemotes() {
 	if !g.ready() {
 		return
 	}
-	g.remotes = remotesState{open: true, selected: -1}
+	s := &g.remotes
+	s.selected.Set("")
+	s.editing.Set(false)
+	s.open.Set(true)
 	g.refreshNow()
 }
 
 func (g *Git) remotesDialog() {
 	s := &g.remotes
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(&s.open, "Manage Remotes", token.DialogWidth, func() {
-		if s.editing {
-			g.remoteForm()
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Manage Remotes", token.DialogWidth, func() {
+		ui.DynamicOn(s.editing.Get, func(editing bool) {
+			if editing {
+				g.remoteForm()
+				return
+			}
+			g.remoteManager()
+		})
+	})
+}
+
+func (g *Git) remoteManager() {
+	s := &g.remotes
+	ui.DynamicOn(func() bool { return len(g.remoteList()) == 0 }, func(none bool) {
+		if none {
+			feedback.Empty(feedback.EmptyOptions{Title: "No remotes", Message: "Add a remote to fetch and push.", Action: "Add Remote...", OnAction: func() { s.edit("", "", "") }})
 			return
 		}
-		remotes := g.remoteList()
-		if len(remotes) == 0 {
-			feedback.Empty(feedback.EmptyOptions{Title: "No remotes", Message: "Add a remote to fetch and push.", Action: "Add Remote...", OnAction: func() {
-				s.editing, s.original, s.name, s.url = true, "", "", ""
-			}})
-		} else {
-			s.list.Key = func(i int) any { return remotes[i].Name }
-			s.list.Selected = &s.selected
-			boxedList(list.ViewOptions{Label: "Remotes", RowLabel: func(i int) string { return remotes[i].Name }}, &s.list, len(remotes), func(i int) list.Item { return g.remoteItem(remotes[i]) })
-		}
-		dialog.Actions(func() {
-			if button("Add Remote...", false) {
-				s.editing, s.original, s.name, s.url = true, "", "", ""
-			}
-			design.Spacer()
-			if button("Close", false) {
-				s.open = false
-			}
-		})
+		boxedList(g.remoteList, func(rm git.Remote) string { return rm.Name },
+			list.ViewOptions[git.Remote, string]{Label: "Remotes", Select: s.selected, RowLabel: func(rm git.Remote) string { return rm.Name }}, g.remoteItem)
+	})
+	dialog.Actions(func() {
+		button("Add Remote...", nil, func() { s.edit("", "", "") })
+		design.Spacer()
+		button("Close", nil, func() { s.open.Set(false) })
 	})
 }
 
@@ -82,19 +100,14 @@ func (g *Git) remoteItem(rm git.Remote) list.Item {
 		Description: rm.FetchURL,
 		Tooltip:     rm.FetchURL,
 		Actions: func() {
-			if iconButton("Edit Remote "+rm.Name, icons.Edit, false) {
-				s.editing, s.original, s.name, s.url = true, rm.Name, rm.Name, rm.FetchURL
-			}
-			if iconButton("Remove Remote "+rm.Name, icons.Close, g.busy.Get() != "") {
-				g.removeRemote(rm.Name)
-			}
+			iconButton("Edit Remote "+rm.Name, icons.Edit, nil, func() { s.edit(rm.Name, rm.Name, rm.FetchURL) })
+			iconButton("Remove Remote "+rm.Name, icons.Close, g.isBusy, func() { g.removeRemote(rm.Name) })
 		},
 		Menu: func(m *ui.Menu) {
-			// TODO(mygo 1.0): this handler changes s.editing, s.original, s.name, s.url, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			m.Item("Edit Remote...").OnClick(func() {
-				s.editing, s.original, s.name, s.url = true, rm.Name, rm.Name, rm.FetchURL
+				s.edit(rm.Name, rm.Name, rm.FetchURL)
 			})
-			m.Item("Remove Remote").Danger().Disabled(g.busy.Get() != "").OnClick(func() {
+			m.Item("Remove Remote").Danger().Disabled(g.isBusy()).OnClick(func() {
 				g.removeRemote(rm.Name)
 			})
 		},
@@ -103,17 +116,18 @@ func (g *Git) remoteItem(rm git.Remote) list.Item {
 
 func (g *Git) remoteForm() {
 	s := &g.remotes
-	field.TextInput("Remote Name", &s.name, field.InputOptions{Placeholder: "Name", ID: "remote-form-name"})
-	field.TextInput("Remote URL", &s.url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-form-url"})
-	name, url := strings.TrimSpace(s.name), strings.TrimSpace(s.url)
-	disabled := checkName(name) != nil || checkURL(url) != nil
-	action := "Add"
-	if s.original != "" {
-		action = "Save"
+	field.TextInput("Remote Name", s.name, field.InputOptions{Placeholder: "Name", ID: "remote-form-name"})
+	field.TextInput("Remote URL", s.url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-form-url"})
+	name := func() string { return strings.TrimSpace(s.name.Get()) }
+	url := func() string { return strings.TrimSpace(s.url.Get()) }
+	disabled := func() bool { return checkName(name()) != nil || checkURL(url()) != nil }
+	label := "Add"
+	if s.original.Peek() != "" {
+		label = "Save"
 	}
-	dialogButtons(func() { s.editing = false }, action, disabled, func() {
-		s.editing = false
-		original := s.original
+	dialogButtons(func() { s.editing.Set(false) }, label, disabled, func() {
+		name, url, original := name(), url(), s.original.Peek()
+		s.editing.Set(false)
 		if original == "" {
 			g.addRemote(name, url)
 			return

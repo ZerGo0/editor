@@ -49,6 +49,7 @@ func (w *Workspace) detachTab(g *layout.Group, t *layout.Tab) {
 	case wasActive:
 		g.Active = w.mruTab(g)
 	}
+	w.layoutChanged()
 }
 
 func (w *Workspace) addGroup(g *layout.Group, d layout.Direction) *layout.Group {
@@ -56,6 +57,7 @@ func (w *Workspace) addGroup(g *layout.Group, d layout.Direction) *layout.Group 
 	if !w.layout.Add(g, added, d) {
 		return nil
 	}
+	w.layoutChanged()
 	return added
 }
 
@@ -128,4 +130,5 @@ func (w *Workspace) MoveEditorInGroup(delta int) {
 		j++
 	}
 	g.Move(t, j)
+	w.layoutChanged()
 }

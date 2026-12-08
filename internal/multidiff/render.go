@@ -61,6 +61,7 @@ type bodyKey struct {
 	state      *editor.DiffState
 	texts      diffmode.Texts
 	layout     int
+	wrap       bool
 }
 
 type driveKey struct {
@@ -218,7 +219,7 @@ func (v *View) body(f *File, o Options) {
 		}
 	})
 	filediff.Body(func() {
-		ui.DynamicOn(func() bodyKey { return v.bodyKey(f) }, func(k bodyKey) { v.bodyOf(f, k, o) })
+		ui.DynamicOn(func() bodyKey { return v.bodyKey(f, o) }, func(k bodyKey) { v.bodyOf(f, k, o) })
 	})
 }
 
@@ -271,7 +272,7 @@ func (v *View) spend() bool {
 	return true
 }
 
-func (v *View) bodyKey(f *File) bodyKey {
+func (v *View) bodyKey(f *File, o Options) bodyKey {
 	f.rev.Get()
 	e := f.entry
 	switch {
@@ -291,7 +292,16 @@ func (v *View) bodyKey(f *File) bodyKey {
 	if len(d.Hunks()) == 0 && !d.Comparing() && !e.Whole {
 		return bodyKey{kind: bodyEmpty, whitespace: diffmode.Session.Whitespace.Get() != git.WhitespaceNone}
 	}
-	return bodyKey{kind: bodyDiff, state: d, texts: eng.Texts(), layout: v.layout.Get()}
+	return bodyKey{kind: bodyDiff, state: d, texts: eng.Texts(), layout: v.layout.Get(), wrap: wrapsOf(o, e)}
+}
+
+func wrapsOf(o Options, e *Entry) bool {
+	if o.Configure == nil {
+		return false
+	}
+	probe := new(editor.DiffState)
+	o.Configure(probe, e.Path)
+	return probe.Wrap
 }
 
 func (v *View) bodyOf(f *File, k bodyKey, o Options) {

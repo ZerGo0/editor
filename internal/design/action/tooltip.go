@@ -21,8 +21,8 @@ func Tooltip[V string | func() string](anchor ui.Element, text V) ui.Element {
 			// TECHDEBT: MyGo places tips above their anchor and flips them only where the window has no room, so a clear tip as tall as the room above makes it open below the title bar; use a tip placement once MyGo has one.
 			tip.Style(s.Align(s.Start), s.MinHeight(a.Y))
 		}
-		tip.Label(text)
-		ui.Column().Style(look).Children(func() { ui.Text(text).Style(token.TextLabel.Attr()) })
+		tip.Role(ui.RoleNone)
+		ui.Column().Style(look).Role(ui.RoleTooltip).Label(text).Children(func() { ui.Text(text).Style(token.TextLabel.Attr()) })
 	})
 	return anchor
 }

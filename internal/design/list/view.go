@@ -28,14 +28,14 @@ var (
 	treeRowShape = s.Of(s.Padding(0), s.Gap(0))
 )
 
-func (o ViewOptions[T, K]) frame(el ui.Element) {
+func (o ViewOptions[T, K]) frame(el ui.Element, empty func() bool) {
 	size := growShape
 	if o.Height > 0 {
 		size = s.Of(s.Height(o.Height), s.NoShrink(true))
 	}
 	el.Style(size, viewShape).Label(o.Label)
 	if o.Empty != nil {
-		el.Children(o.Empty)
+		el.Children(func() { ui.Show(empty, o.Empty) })
 	}
 }
 
@@ -60,14 +60,14 @@ func View[T any, K comparable, V Items[T]](items V, key func(T) K, o ViewOptions
 	focused := func() bool { return l.FocusWithin() }
 	l = ui.List(items, key, func(t T, r ui.ListRow) {
 		it := item(t)
-		Row(State{Row: r, Focused: focused, Width: width.Get, Depth: it.Depth, Branch: it.Branch, Open: it.Open, Guides: o.Guides, flat: o.Tree}, it)
+		row := Row(State{Row: r, Focused: focused, Width: width.Get, Depth: it.Depth, Branch: it.Branch, Open: it.Open, Guides: o.Guides, flat: o.Tree}, it)
 		if o.Tree {
-			flatTreeItem(r.Element(), it)
+			flatTreeItem(row, it)
 		}
 	})
 	l.RowHeight(token.RowHeight.Px()).OnWidth(width.Set)
 	l.RowLabel(o.rowLabel(item))
-	o.frame(l.Element)
+	o.frame(l.Element, emptiness[T](items))
 	sel := o.selection()
 	if sel != nil {
 		l.Select(sel)
@@ -82,7 +82,7 @@ func View[T any, K comparable, V Items[T]](items V, key func(T) K, o ViewOptions
 }
 
 func flatTreeItem(row ui.Element, it Item) {
-	row.Role(ui.RoleTreeItem).Level(it.Depth + 1)
+	row.Role(ui.RoleTreeItem).Level(it.Depth + 1).Label(AccessName(it))
 	if it.Branch {
 		row.Expanded(it.Open)
 	}
@@ -104,7 +104,7 @@ func Tree[T any, K comparable, V Items[T]](roots V, key func(T) K, children func
 	t.RowHeight(token.RowHeight.Px()).OnWidth(width.Set)
 	t.OnHover(hovered.Set)
 	t.RowLabel(o.rowLabel(item))
-	o.frame(t.Element)
+	o.frame(t.Element, emptiness[T](roots))
 	sel := o.selection()
 	if sel != nil {
 		t.Select(sel)
@@ -130,6 +130,19 @@ func reader[T any, V Items[T]](v V) func() []T {
 	}
 	items, _ := any(v).([]T)
 	return func() []T { return items }
+}
+
+func emptiness[T any, V Items[T]](v V) func() bool {
+	switch x := any(v).(type) {
+	case func() []T:
+		return func() bool { return len(x()) == 0 }
+	case *ui.Signal[[]T]:
+		return func() bool { return len(x.Get()) == 0 }
+	case *ui.Memo[[]T]:
+		return func() bool { return len(x.Get()) == 0 }
+	}
+	items, _ := any(v).([]T)
+	return func() bool { return len(items) == 0 }
 }
 
 func keysOf[T any, K comparable](items []T, key func(T) K) []K {

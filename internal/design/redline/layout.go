@@ -164,7 +164,7 @@ func (a *analysis) padding(p int, kids []int) {
 	var inner Rect
 	found := false
 	for _, k := range kids {
-		if textRoles[a.boxes[k].Role] || a.boxes[k].Role == headingRole || a.boxes[k].Role == fieldRole {
+		if textRoles[a.boxes[k].Role] || a.boxes[k].Role == fieldRole || a.boxes[k].Role == headingRole && a.boxes[k].Rect.W < outer.W-eps {
 			continue
 		}
 		if !found {

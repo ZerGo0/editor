@@ -8,7 +8,7 @@ import (
 
 func (g *Git) TitleActions() {
 	ui.Show(g.ready, func() {
-		iconButton(commitLabel, icons.Check, g.isBusy, func() { g.startCommit(commitOpts{}) })
+		iconButton(commitLabel, icons.Check, func() bool { return g.isBusy() || g.status() == nil }, func() { g.startCommit(commitOpts{}) })
 		iconButton("Refresh", icons.Refresh, nil, g.refreshNow)
 		action.MenuIconButton(icons.More, "More Actions...", action.IconOptions{}, g.moreMenu)
 	})

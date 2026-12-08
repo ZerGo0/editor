@@ -14,6 +14,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 const testRepoURL = "https://github.com/acme/widgets.git"
@@ -488,6 +489,12 @@ func (hs *harness) setOK(v bool) {
 	hs.ok = v
 }
 
+func (f *fakeBackend) lastArg() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.arg
+}
+
 func (f *fakeBackend) clearErr(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -497,6 +504,13 @@ func (f *fakeBackend) clearErr(name string) {
 func (hs *harness) pumpCalled(t *testing.T, name string, n int, settled func() bool) {
 	t.Helper()
 	hs.h.Pump(t, func() bool { return hs.be.Count(name) == n && settled() })
+}
+
+func mustBeTracked(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads: %v", u)
+	}
 }
 
 func (hs *harness) dialogOpen() bool {

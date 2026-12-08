@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -53,12 +54,12 @@ func installedFonts() map[string]string {
 	return names
 }
 
-func (w *Workspace) editorFont() ui.Font {
+func (w *Workspace) editorFont() editor.Font {
 	list := w.settings.String(settings.FontFamily)
 	if w.font.family == "" || w.font.list != list {
 		w.font = fontChoice{list: list, family: pickFontFamily(list, installedFonts)}
 	}
-	f := ui.Font{Family: w.font.family, Size: float32(w.settings.Int(settings.FontSize))}
+	f := editor.Font{Family: w.font.family, Size: float32(w.settings.Int(settings.FontSize))}
 	if !w.settings.Bool(settings.FontLigatures) {
 		f.Features = noLigatures
 	}

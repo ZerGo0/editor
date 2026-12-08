@@ -12,16 +12,20 @@ func (s *logState) commitMenu(m *ui.Menu, cm git.Commit) {
 	m.Item("Go to Parent Commit").Disabled(root).OnClick(func() {
 		s.focusCommit(cm.Parents[0])
 	})
-	// TODO(mygo 1.0): this handler changes s.selected, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-	m.Item("Go to Child Commit").Disabled(s.childOf(cm.OID) < 0).OnClick(func() {
-		s.selected = s.childOf(cm.OID)
-		s.list.ScrollIntoView(s.selected)
+	child := s.childOf(cm.OID)
+	m.Item("Go to Child Commit").Disabled(child < 0).OnClick(func() {
+		commits := s.data.Peek().commits
+		if child >= len(commits) {
+			return
+		}
+		s.selected.Set(commits[child].OID)
+		s.scrollTo(commits[child].OID, child, 0)
 	})
 }
 
 func (g *Git) commitActions(m *ui.Menu, cm git.Commit) {
 	c := ui.Current()
-	busy := g.busy.Get() != ""
+	busy := g.busy.Peek() != ""
 	root := len(cm.Parents) == 0
 	merge := len(cm.Parents) > 1
 	head := g.status() != nil && g.status().OID == cm.OID
@@ -79,15 +83,16 @@ func (g *Git) commitActions(m *ui.Menu, cm git.Commit) {
 }
 
 func (s *logState) childOf(oid string) int {
+	commits := s.data.Peek().commits
 	at := -1
-	for i, c := range s.commits {
+	for i, c := range commits {
 		if c.OID == oid {
 			at = i
 			break
 		}
 	}
 	for i := at - 1; i >= 0; i-- {
-		for _, p := range s.commits[i].Parents {
+		for _, p := range commits[i].Parents {
 			if p == oid {
 				return i
 			}

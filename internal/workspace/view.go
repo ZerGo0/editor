@@ -1,15 +1,26 @@
 package workspace
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/settings"
-	"github.com/egoist/mygo/style"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-const mainLabel = "Editor"
+const (
+	mainLabel       = "Editor"
+	maximizedMark   = "max"
+	splitOpen       = "("
+	splitClose      = ")"
+	splitVertical   = "v"
+	splitHorizontal = "h"
+	splitSeparator  = ","
+)
 
 var appearances = map[string]design.Appearance{
 	settings.ThemeLight:     design.AppearanceLight,
@@ -18,57 +29,62 @@ var appearances = map[string]design.Appearance{
 	settings.ThemeHighDark:  design.AppearanceDark,
 }
 
-func ApplyTheme(s *settings.Store) *token.Palette {
-	theme := s.String(settings.ColorTheme)
+func ThemeSettings(st *settings.Store) design.Settings {
+	theme := st.String(settings.ColorTheme)
 	high := theme == settings.ThemeHighDark || theme == settings.ThemeHighLight
-	return design.Apply(design.Settings{Appearance: appearances[theme], HighContrast: high, FollowHighContrast: s.Bool(settings.AutoDetectContrast), SystemAccent: true})
+	return design.Settings{Appearance: appearances[theme], HighContrast: high, FollowHighContrast: st.Bool(settings.AutoDetectContrast), SystemAccent: true}
+}
+
+func (w *Workspace) themeSettings() design.Settings {
+	w.config.Get()
+	return ThemeSettings(w.env.Settings)
 }
 
 func (w *Workspace) view() {
 	c := ui.Current()
-	w.frames.BuildStarted()
-	w.runPendingUpdates()
-	c.SetZoom(w.zoom())
-	p := ApplyTheme(w.env.Settings)
-	// TODO(mygo 1.0): .Background(p.Layer.Editor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	c.Root().Style(style.Background(p.Layer.Editor)).DrawOver(func(*ui.Painter, ui.Rect) { w.frames.Painted() })
-	w.syncEdited()
-	w.syncTitle()
-	w.updateProblems()
+	w.attachContext(c)
+	ui.Watch(w.config.Get, func(int, int) { c.SetZoom(w.zoom()) })
+	design.Root(w.themeSettings, w.window)
+}
+
+func (w *Workspace) window() {
+	c := ui.Current()
+	p := token.Of()
 	w.codeTheme = p.CodeTheme()
-	root := c.Root().TabStop(false).FocusRing(false).Role(ui.RoleNone).ObserveInput(w.observeInput)
-	w.keys.rootFocus = root.Focused()
-	if w.active.ActiveTab() == nil && !root.FocusWithin() {
-		// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
-		root.Focus()
+	w.watchActivity()
+	w.watchReconfigure()
+	w.watchPanelClosed()
+	c.Root().Style(s.Background(p.Layer.Editor)).DrawOver(func(*ui.Painter, ui.Rect) { w.frames.Painted() }).
+		ObserveInput(func(ev ui.InputEvent) {
+			w.frames.FrameStarted()
+			w.observeInput(ev)
+		})
+	main := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).TabStop(false).FocusRing(false).Role(ui.RoleNone).
+		ObserveInput(w.observeMainKey).OnKey(w.mainKey)
+	w.keys.main = main
+	if w.active.ActiveTab() == nil {
+		main.AutoFocus()
 	}
-	w.syncGoToLine()
-	w.nextDiffFrame()
-	w.shortcuts(scopeMain)
-	w.focusedTab = nil
-	w.trackNavigation()
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).ObserveInput(w.observeMainKey).Children(func() {
+	ui.Watch(func() bool {
+		w.trackLayout()
+		return w.active.ActiveTab() == nil && !c.Root().FocusWithin() && !w.surfaceOpen()
+	}, func(lost, _ bool) {
+		if lost {
+			main.Focus()
+		}
+	})
+	main.Children(func() {
 		w.titleBar()
-		ui.Row().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
-			w.sidebarSplit().Style(style.Grow(1), style.Height(style.Fill), style.MinWidth(0))
+		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			w.sidebarSplit().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
 		})
 		w.statusBar()
 	})
-	w.endViewerFrame()
-	w.gitFrame()
-	w.autoSave(w.focusedTab)
-	w.publishViewState()
-	w.syncBackups()
-	w.syncOutsideWatches()
 	w.overlays()
-	w.holdFocus()
 	w.quickInputView()
 	w.promptView()
-	w.releaseFocus()
-	w.showNotices()
+	w.watchNotices()
 	w.toastHost()
-	w.endKeyFrame()
-	w.publishStateChange()
 }
 
 func (w *Workspace) overlays() {
@@ -91,16 +107,50 @@ func (w *Workspace) syncEdited() {
 }
 
 func (w *Workspace) main() {
-	// TODO(mygo 1.0): .Background(token.Of().Layer.Editor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.Background(token.Of().Layer.Editor)).Role(ui.RoleMain).Label(mainLabel).Children(func() {
-		w.withPanel(func() {
-			if g := w.maximizedGroup(); g != nil {
-				w.group(g)
-				return
-			}
-			w.node(w.layout)
-		})
+	p := token.Of()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(p.Layer.Editor)).Role(ui.RoleMain).Label(mainLabel).Children(func() {
+		ui.Errored(w.viewFailed, func() { w.withPanel(w.editors) })
 	})
+}
+
+func (w *Workspace) editors() {
+	ui.DynamicOn(w.structure, func(string) {
+		w.sashes.reset()
+		if g := w.maximizedGroup(); g != nil {
+			w.group(g)
+			return
+		}
+		w.node(w.layout)
+	})
+}
+
+func (w *Workspace) structure() string {
+	w.trackLayout()
+	var b strings.Builder
+	if g := w.maximizedGroup(); g != nil {
+		b.WriteString(maximizedMark)
+		b.WriteString(strconv.Itoa(g.ID))
+		return b.String()
+	}
+	writeStructure(&b, w.layout)
+	return b.String()
+}
+
+func writeStructure(b *strings.Builder, n *layout.Node) {
+	if n.Group != nil {
+		b.WriteString(strconv.Itoa(n.Group.ID))
+		return
+	}
+	b.WriteString(splitOpen)
+	if n.Vertical {
+		b.WriteString(splitVertical)
+	} else {
+		b.WriteString(splitHorizontal)
+	}
+	writeStructure(b, n.First)
+	b.WriteString(splitSeparator)
+	writeStructure(b, n.Second)
+	b.WriteString(splitClose)
 }
 
 func (w *Workspace) node(n *layout.Node) {
@@ -111,5 +161,5 @@ func (w *Workspace) node(n *layout.Node) {
 	firstNode, secondNode := n.First, n.Second
 	first := func() { w.node(firstNode) }
 	second := func() { w.node(secondNode) }
-	w.nodeSplit(n, first, second).Style(style.Width(style.Fill), style.Height(style.Fill))
+	w.nodeSplit(n, first, second).Style(s.Width(s.Fill), s.Height(s.Fill))
 }

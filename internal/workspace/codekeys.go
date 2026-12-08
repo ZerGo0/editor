@@ -11,17 +11,8 @@ import (
 
 const noTextMods = ui.Ctrl | ui.Super
 
-type keyScope int
-
-const (
-	scopeRoot keyScope = iota
-	scopeMain
-	scopeModal
-)
-
 type codeKey struct {
 	stroke    keymap.Stroke
-	scope     keyScope
 	manual    bool
 	taken     bool
 	typesText bool
@@ -69,36 +60,107 @@ func typesCharacter(s keymap.Stroke) bool {
 	return characterKeys[s.Key] || s.Key >= ui.Key0 && s.Key <= ui.Key9 || s.Key >= ui.KeyA && s.Key <= ui.KeyZ
 }
 
+func typesWithAlt(s keymap.Stroke) bool {
+	return !s.ByCode() && s.Mods&ui.Alt != 0 && s.Mods&noTextMods == 0 && typesCharacter(s)
+}
+
+type modalShortcuts struct {
+	keymap  *keymap.Keymap
+	config  int
+	pending bool
+}
+
 func (w *Workspace) modalKeys() focus.Keys {
 	return focus.Keys{
-		Observe: func(ev ui.InputEvent) { w.observeScope(scopeModal, ev) },
-		Handle:  func() { w.shortcuts(scopeModal) },
+		Observe: w.observeModal,
+		Handle:  w.registerModalShortcuts,
 	}
 }
 
-func (w *Workspace) observeMainKey(ev ui.InputEvent) { w.observeScope(scopeMain, ev) }
+func (w *Workspace) observeModal(ev ui.InputEvent) {
+	w.observeInput(ev)
+	if ev.Kind != ui.InputKeyDown {
+		return
+	}
+	if code := w.keys.code; code.active() {
+		w.keys.swallowText = code.typesText
+		if code.stroke.ByCode() {
+			w.fireStroke(code.stroke)
+		}
+	}
+}
 
-func (w *Workspace) observeScope(scope keyScope, ev ui.InputEvent) {
+func (w *Workspace) observeMainKey(ev ui.InputEvent) {
 	if ev.Kind == ui.InputKeyDown && w.keys.code.active() {
-		w.keys.code.scope = scope
 		w.keys.swallowText = w.keys.code.typesText
 	}
+}
+
+func (w *Workspace) registerModalShortcuts() {
+	ui.DynamicOn(func() modalShortcuts {
+		return modalShortcuts{keymap: w.env.Keys.Current, config: w.config.Get(), pending: len(w.keys.pending.Get()) > 0}
+	}, func(set modalShortcuts) {
+		for _, s := range w.modalStrokes(set) {
+			ui.Shortcut(s.Mods, s.Key, func() { w.fireStroke(s) })
+		}
+	})
+}
+
+func (w *Workspace) modalStrokes(set modalShortcuts) []keymap.Stroke {
+	var out []keymap.Stroke
+	add := func(s keymap.Stroke) {
+		if !s.ByCode() && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	for _, b := range set.keymap.Bindings() {
+		if len(b.Chord) == 0 {
+			continue
+		}
+		if _, ok := keymap.EditorCommand(b.Command); ok {
+			continue
+		}
+		if ms, ok := set.keymap.MenuStroke(b.Command); ok && ms == b.Chord[0] && w.env.Commands.InMenu(b.Command) {
+			continue
+		}
+		for _, s := range b.Chord {
+			add(s)
+		}
+	}
+	if set.pending {
+		add(escapeStroke)
+	}
+	return out
 }
 
 func (w *Workspace) observeKey(ev ui.InputEvent) {
 	switch ev.Kind {
 	case ui.InputKeyUp:
+		w.flushDeferred()
 		w.keys.swallowText = false
 	case ui.InputText:
-		if code := &w.keys.code; code.active() && !code.taken && layoutTypes(code.stroke, ev.Text) {
-			code.taken, w.keys.swallowText = true, false
+		if deferred := w.keys.deferred; deferred != nil {
+			w.keys.deferred = nil
+			if layoutTypes(w.keys.code.stroke, ev.Text) {
+				return
+			}
+			deferred()
+			field.Swallow(ev.Text)
 			return
 		}
 		if w.keys.swallowText {
 			field.Swallow(ev.Text)
 		}
 	case ui.InputKeyDown:
+		w.flushDeferred()
 		w.recordKey(ev)
+	}
+}
+
+func (w *Workspace) flushDeferred() {
+	if deferred := w.keys.deferred; deferred != nil {
+		w.keys.deferred = nil
+		deferred()
 	}
 }
 
@@ -106,51 +168,22 @@ func (w *Workspace) recordKey(ev ui.InputEvent) {
 	w.keys.swallowText = false
 	w.keys.code = codeKey{}
 	s := keymap.StrokeFor(ev)
+	w.keys.stroke = s
 	typesText := ev.Mods&noTextMods == 0 && w.takesKey(s)
 	if !s.ByCode() && !(typesText && typesCharacter(s)) {
 		return
 	}
 	w.keys.code = codeKey{stroke: s, manual: true, typesText: typesText}
-	w.keys.swallowText = w.keys.code.typesText && w.keys.rootFocus
 }
 
 func (w *Workspace) takesKey(s keymap.Stroke) bool {
-	if len(w.keys.pending) > 0 {
+	if len(w.keys.pending.Peek()) > 0 {
 		return true
 	}
-	// TODO(mygo 1.0): activeKeys reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
 	active := w.activeKeys()
 	if slices.Contains(active.Prefixes(), s) {
 		return true
 	}
 	_, ok := active.Lookup(keymap.Chord{s})
 	return ok
-}
-
-func (w *Workspace) pressed(call keyScope, s keymap.Stroke) bool {
-	c := ui.Current()
-	code := &w.keys.code
-	// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
-	fired := !s.ByCode() && c.Shortcut(s.Mods, s.Key)
-	if !code.active() || code.stroke != s {
-		return fired && !code.active()
-	}
-	if code.taken || !w.codeReaches(call) {
-		return false
-	}
-	code.taken = true
-	return true
-}
-
-func (w *Workspace) codeReaches(call keyScope) bool {
-	scope := w.keys.code.scope
-	if call == scopeModal {
-		return scope == scopeModal
-	}
-	return scope == scopeMain || scope == scopeRoot && w.keys.rootFocus
-}
-
-func (w *Workspace) endKeyFrame() {
-	w.keys.code = codeKey{}
-	field.Swallow("")
 }

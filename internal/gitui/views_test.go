@@ -200,7 +200,7 @@ func TestBranchesPopup(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.drain(t, func() bool { return r.called("checkout feature") })
-	if g.branches.open {
+	if g.branches.open.Peek() {
 		t.Fatal("popup still open")
 	}
 }
@@ -255,8 +255,8 @@ func TestLogBranchFilterPicksFromAQuickPick(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if g.branches.open || g.log.applied.branch != "origin/feature" {
-		t.Fatalf("picker open %v, applied branch %q", g.branches.open, g.log.applied.branch)
+	if g.branches.open.Peek() || g.log.applied.Peek().branch != "origin/feature" {
+		t.Fatalf("picker open %v, applied branch %q", g.branches.open.Peek(), g.log.applied.Peek().branch)
 	}
 }
 

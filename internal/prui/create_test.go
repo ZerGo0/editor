@@ -29,6 +29,7 @@ func TestCreateFormDefaults(t *testing.T) {
 		t.Errorf("bases %v", bases)
 	}
 	ghtest.MustHaveText(t, tt, "Create Pull Request", "feature", "into", "Title", "Description", "Create as draft", "Create")
+	mustBeTracked(t, tt)
 	if a, ok := tt.AccessByRole(ui.RoleButton, "Create"); !ok || a.Disabled {
 		t.Errorf("create button %+v %v", a, ok)
 	}

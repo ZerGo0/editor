@@ -67,7 +67,7 @@ type App struct {
 	focusSeq       uint64
 	ready          bool
 	launchFiles    []string
-	drawing        *workspace.Workspace
+	views          map[*ui.Context]*workspace.Workspace
 	panicReloads   map[string]int
 	menu           menuState
 	saveTimer      *time.Timer
@@ -75,7 +75,7 @@ type App struct {
 }
 
 func New(options Options) *App {
-	return &App{options: options, projects: map[string]*projectWindow{}, panicReloads: map[string]int{}}
+	return &App{options: options, projects: map[string]*projectWindow{}, panicReloads: map[string]int{}, views: map[*ui.Context]*workspace.Workspace{}, home: newWelcomeState()}
 }
 
 func (a *App) Run(args []string) error {
@@ -244,7 +244,7 @@ func (a *App) openProject(root string) *projectWindow {
 		return pw
 	}
 	ws := workspace.New(root, a.store.State.Projects[root], a.env)
-	win := a.newWindow(mygo.WindowOptions{
+	o := mygo.WindowOptions{
 		Title:                ws.Name,
 		Width:                projectWidth,
 		Height:               projectHeight,
@@ -255,7 +255,9 @@ func (a *App) openProject(root string) *projectWindow {
 		TitleBarHeight:       workspace.TitleBarHeight,
 		TrafficLightPosition: workspace.TrafficLightPosition(),
 		Content:              ui.View(a.projectView(ws)),
-	})
+	}
+	ws.AttachServices()
+	win := a.newWindow(o)
 	ws.Attach(win)
 	a.watchFullScreen(win)
 	pw := &projectWindow{win: win, ws: ws}

@@ -11,7 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
-
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -31,6 +31,7 @@ const (
 var blameToken = regexp.MustCompile(`\$\{(.+?)\}`)
 
 type caretBlame struct {
+	rev      *ui.Signal[int]
 	rel, oid string
 	gen      int
 	loaded   bool
@@ -52,40 +53,65 @@ func (l lineBlame) committed() bool {
 	return l.line.OID != ""
 }
 
-func (g *Git) BlameStatusItem() {
+type blameShown struct {
+	st      *editor.State
+	line    int
+	version uint64
+	deco    string
+	status  bool
+	text    string
+	tip     string
+	oid     string
+}
+
+func (g *Git) caretBlameShown() blameShown {
 	s := g.settings.Get()
 	if !s.BlameStatusBar && !s.BlameDecoration {
-		g.decorateBlame(nil, "")
-		return
+		return blameShown{}
 	}
 	path, st := g.h.ActivePath(), g.h.ActiveEditor()
 	b, ok := g.caretBlameAt(path, st)
 	if !ok {
-		g.decorateBlame(nil, "")
-		return
+		return blameShown{}
 	}
+	now := time.Now()
+	shown := blameShown{}
 	if s.BlameDecoration {
-		text := b.text
+		shown.st, shown.line, shown.version = st, st.CursorPos().Line, st.Buffer.Version()
+		shown.deco = b.text
 		if b.committed() {
-			text = g.formatBlame(s.BlameDecorationTemplate, b.line, time.Now())
+			shown.deco = g.formatBlame(s.BlameDecorationTemplate, b.line, now)
 		}
-		g.decorateBlame(st, text)
-	} else {
-		g.decorateBlame(nil, "")
 	}
-	if !s.BlameStatusBar {
-		return
+	if s.BlameStatusBar {
+		shown.status, shown.text = true, b.text
+		if b.committed() {
+			shown.text = g.formatBlame(s.BlameStatusTemplate, b.line, now)
+			shown.tip = g.blameTooltip(b.line, now)
+			shown.oid = b.line.OID
+		}
 	}
-	opts := chrome.StatusOptions{Icon: icons.Commit, Label: blameStatusName, Tooltip: blameStatusName, ID: blameStatusID}
-	text := b.text
-	if b.committed() {
-		now := time.Now()
-		text = g.formatBlame(s.BlameStatusTemplate, b.line, now)
-		opts.Tooltip = g.blameTooltip(b.line, now)
-		oid := b.line.OID
-		opts.OnClick = func() { g.openCommitOID(oid) }
-	}
-	chrome.StatusItem(text, opts)
+	return shown
+}
+
+func (g *Git) BlameStatusItem() {
+	shown := ui.NewMemo(g.caretBlameShown)
+	ui.Watch(shown.Get, func(v, _ blameShown) { g.decorateBlame(v.st, v.deco) })
+	ui.DynamicOn(func() blameShown { return statusPart(shown.Get()) }, func(v blameShown) {
+		if !v.status {
+			return
+		}
+		opts := chrome.StatusOptions{Icon: icons.Commit, Label: blameStatusName, Tooltip: blameStatusName, ID: blameStatusID}
+		if v.oid != "" {
+			opts.Tooltip = v.tip
+			opts.OnClick = func() { g.openCommitOID(v.oid) }
+		}
+		chrome.StatusItem(v.text, opts)
+	})
+}
+
+func statusPart(v blameShown) blameShown {
+	return blameShown{status: v.status, text: v.text, tip: v.tip, oid: v.oid}
 }
 
 func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
@@ -118,6 +144,7 @@ func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
 
 func (g *Git) loadCaretBlame(rel, oid string) bool {
 	cb := &g.caret
+	cb.rev.Get()
 	if cb.rel == rel && cb.oid == oid {
 		return cb.loaded
 	}
@@ -138,6 +165,7 @@ func (g *Git) loadCaretBlame(rel, oid string) bool {
 			if gen != cb.gen {
 				return
 			}
+			defer cb.rev.Set(cb.rev.Peek() + 1)
 			cb.loaded, cb.failed = true, err != nil
 			cb.head = editor.NewBuffer(string(data))
 			cb.lines = make(map[int]git.BlameLine, len(lines))

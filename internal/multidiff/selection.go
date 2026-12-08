@@ -77,7 +77,7 @@ func (v *View) selectionBar(f *File, d *editor.DiffState, diff ui.Element) {
 	}
 	t := &f.sel
 	t.on = false
-	t.publish()
+	ui.OnCleanup(t.done)
 	diff.ObserveInput(func(ev ui.InputEvent) {
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:

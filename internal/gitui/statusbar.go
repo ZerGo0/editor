@@ -112,10 +112,10 @@ func (g *Git) statusTooltip(tip string) string {
 func (g *Git) statusLabel() string {
 	st := g.status()
 	label := g.headLabel()
-	if len(st.Unstaged())+len(st.Untracked()) > 0 {
+	if workingChanges(st) > 0 {
 		label += workingChangesMark
 	}
-	if len(st.Staged()) > 0 {
+	if st.CountStaged() > 0 {
 		label += stagedChangesMark
 	}
 	if g.merging() || g.rebasing() {

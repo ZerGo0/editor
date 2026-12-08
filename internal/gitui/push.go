@@ -23,26 +23,77 @@ const (
 	forcePushNote    = "Force push replaces the remote history."
 )
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+type pushFiles struct {
+	files  []git.ChangedFile
+	err    error
+	loaded bool
+}
+
+type previewKind int
+
+const (
+	previewFailed previewKind = iota
+	previewLoading
+	previewEmpty
+	previewShown
+)
+
 type pushState struct {
-	open       bool
-	loading    bool
-	err        error
+	open       *ui.Signal[bool]
+	loading    *ui.Signal[bool]
+	err        *ui.Signal[error]
 	gen        int
-	commits    []git.Commit
-	newBranch  bool
-	list       ui.ListState
-	selected   int
-	files      []git.ChangedFile
+	commits    *ui.Signal[[]git.Commit]
+	newBranch  *ui.Signal[bool]
+	selected   *ui.Signal[string]
+	files      *ui.Signal[pushFiles]
 	filesFor   string
-	filesErr   error
-	fileList   ui.ListState
-	remote     string
-	target     string
-	force      bool
-	tags       bool
-	remoteName string
-	remoteURL  string
+	remote     *ui.Signal[string]
+	target     *ui.Signal[string]
+	force      *ui.Signal[bool]
+	tags       *ui.Signal[bool]
+	remoteName *ui.Signal[string]
+	remoteURL  *ui.Signal[string]
+}
+
+func newPushState() pushState {
+	return pushState{
+		open:       ui.NewSignal(false),
+		loading:    ui.NewSignal(false),
+		err:        ui.NewSignalFunc[error](nil, nil),
+		commits:    ui.NewSignalFunc[[]git.Commit](nil, nil),
+		newBranch:  ui.NewSignal(false),
+		selected:   ui.NewSignal(""),
+		files:      ui.NewSignalFunc(pushFiles{}, nil),
+		remote:     ui.NewSignal(""),
+		target:     ui.NewSignal(""),
+		force:      ui.NewSignal(false),
+		tags:       ui.NewSignal(false),
+		remoteName: ui.NewSignal(defaultRemoteName),
+		remoteURL:  ui.NewSignal(""),
+	}
+}
+
+func (s *pushState) kind() previewKind {
+	switch {
+	case s.err.Get() != nil:
+		return previewFailed
+	case s.loading.Get():
+		return previewLoading
+	case len(s.commits.Get()) == 0:
+		return previewEmpty
+	}
+	return previewShown
+}
+
+func (s *pushState) selectedCommit() (git.Commit, bool) {
+	oid := s.selected.Peek()
+	for _, cm := range s.commits.Peek() {
+		if cm.OID == oid {
+			return cm, true
+		}
+	}
+	return git.Commit{}, false
 }
 
 func (g *Git) openPush() {
@@ -50,13 +101,27 @@ func (g *Git) openPush() {
 		return
 	}
 	s := &g.push
-	*s = pushState{open: true, selected: -1, remote: g.defaultRemote(), remoteName: defaultRemoteName}
-	s.target = g.currentBranch()
+	s.gen++
+	s.loading.Set(false)
+	s.err.Set(nil)
+	s.commits.Set(nil)
+	s.newBranch.Set(false)
+	s.selected.Set("")
+	s.files.Set(pushFiles{})
+	s.filesFor = ""
+	s.remote.Set(g.defaultRemote())
+	s.force.Set(false)
+	s.tags.Set(false)
+	s.remoteName.Set(defaultRemoteName)
+	s.remoteURL.Set("")
+	target := g.currentBranch()
 	if st := g.status(); st != nil && st.Upstream != "" {
 		if _, branch, ok := strings.Cut(st.Upstream, "/"); ok {
-			s.target = branch
+			target = branch
 		}
 	}
+	s.target.Set(target)
+	s.open.Set(true)
 	g.loadOutgoing()
 }
 
@@ -64,7 +129,8 @@ func (g *Git) loadOutgoing() {
 	s := &g.push
 	s.gen++
 	gen, r := s.gen, g.repo
-	s.loading, s.err = true, nil
+	s.loading.Set(true)
+	s.err.Set(nil)
 	applog.Go(func() {
 		commits, err := r.OutgoingCommits(g.ctx)
 		newBranch := errors.Is(err, git.ErrNoUpstream)
@@ -75,24 +141,29 @@ func (g *Git) loadOutgoing() {
 			if gen != s.gen {
 				return
 			}
-			s.loading, s.err, s.commits, s.newBranch = false, err, commits, newBranch
-			s.selected = -1
+			s.loading.Set(false)
+			s.err.Set(err)
+			s.newBranch.Set(newBranch)
+			s.commits.Set(commits)
+			selected := ""
 			if len(commits) > 0 {
-				s.selected = 0
+				selected = commits[0].OID
 			}
+			s.selected.Set(selected)
 		})
 	})
 }
 
 func (g *Git) loadPushFiles(oid string) {
 	s := &g.push
-	s.filesFor, s.files, s.filesErr = oid, nil, nil
+	s.filesFor = oid
+	s.files.Set(pushFiles{})
 	r := g.repo
 	applog.Go(func() {
 		files, err := r.CommitFiles(g.ctx, oid)
 		g.post(func() {
 			if s.filesFor == oid {
-				s.files, s.filesErr = files, err
+				s.files.Set(pushFiles{files: files, err: err, loaded: true})
 			}
 		})
 	})
@@ -100,100 +171,135 @@ func (g *Git) loadPushFiles(oid string) {
 
 func (g *Git) pushDialog() {
 	s := &g.push
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(&s.open, "Push Commits", token.DialogWidthWide, func() {
-		if len(g.remoteList()) == 0 {
-			g.defineRemote()
-			return
-		}
-		g.pushTarget()
-		g.pushPreview()
-		// TODO(mygo 1.0): .Gap(token.GapGroup.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Row().Style(style.Gap(token.GapGroup.Px()), style.Wrap(true)).Children(func() {
-			if g.settings.Get().AllowForcePush {
-				action.Checkbox("Force push", &s.force, action.ChoiceOptions{})
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Push Commits", token.DialogWidthWide, func() {
+		ui.DynamicOn(func() bool { return len(g.remoteList()) == 0 }, func(none bool) {
+			if none {
+				g.defineRemote()
+				return
 			}
-			action.Checkbox("Push tags", &s.tags, action.ChoiceOptions{})
+			g.pushForm()
 		})
-		if s.force && g.settings.Get().AllowForcePush {
-			feedback.Notice(feedback.NoticeOptions{Tone: token.ToneWarning, Text: forcePushNote})
+	})
+}
+
+func (g *Git) pushForm() {
+	s := &g.push
+	forced := func() bool { return s.force.Get() && g.settings.Get().AllowForcePush }
+	g.pushTarget()
+	g.pushPreview()
+	ui.Row().Style(style.Gap(token.GapGroup.Px()), style.Wrap(true)).Children(func() {
+		ui.Show(func() bool { return g.settings.Get().AllowForcePush }, func() {
+			action.Checkbox("Force push", s.force, action.ChoiceOptions{})
+		})
+		action.Checkbox("Push tags", s.tags, action.ChoiceOptions{})
+	})
+	ui.Show(forced, func() { feedback.Notice(feedback.NoticeOptions{Tone: token.ToneWarning, Text: forcePushNote}) })
+	target := func() string { return strings.TrimSpace(s.target.Get()) }
+	disabled := func() bool {
+		t := target()
+		return g.isBusy() || t == "" || s.remote.Get() == "" || checkName(t) != nil
+	}
+	ui.DynamicOn(forced, func(force bool) {
+		label := "Push"
+		if force {
+			label = "Force Push"
 		}
-		target := strings.TrimSpace(s.target)
-		action := "Push"
-		if s.force && g.settings.Get().AllowForcePush {
-			action = "Force Push"
-		}
-		disabled := g.busy.Get() != "" || target == "" || s.remote == "" || checkName(target) != nil
-		dialogButtons(func() { s.open = false }, action, disabled, func() { g.runPush(target) })
+		dialogButtons(func() { s.open.Set(false) }, label, disabled, func() { g.runPush(strings.TrimSpace(s.target.Peek())) })
 	})
 }
 
 func (g *Git) pushTarget() {
 	s := &g.push
-	remotes := make([]action.Option[string], len(g.remoteList()))
-	for i, r := range g.remoteList() {
-		remotes[i] = action.Option[string]{Value: r.Name, Label: r.Name}
+	remotes := func() []action.Option[string] {
+		list := g.remoteList()
+		opts := make([]action.Option[string], len(list))
+		for i, r := range list {
+			opts[i] = action.Option[string]{Value: r.Name, Label: r.Name}
+		}
+		return opts
 	}
-	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapControl.Px()), style.Align(style.Center)).Children(func() {
-		token.TextStrong.Apply(ui.Text(g.headLabel())).SingleLine().Shrink(0)
+		token.TextStrong.Apply(ui.Text(g.headLabel)).Style(style.SingleLine(true), style.Shrink(0))
 		secondary("\u2192").Style(style.NoShrink(true))
-		action.Select("Push Remote", &s.remote, remotes, action.SelectOptions{Width: token.FieldWidthSmall})
+		action.Select("Push Remote", s.remote, remotes, action.SelectOptions{Width: token.FieldWidthSmall})
 		secondary(":").Style(style.NoShrink(true))
 		ui.Row().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-			field.TextInput("Target Branch", &s.target, field.InputOptions{Placeholder: "Target branch", ID: "push-target"})
+			field.TextInput("Target Branch", s.target, field.InputOptions{Placeholder: "Target branch", ID: "push-target"})
 		})
 	})
-	if s.newBranch {
-		secondary("New branch: the branch has no upstream yet, so it is set on push.")
-	}
+	ui.Show(s.newBranch, func() { secondary("New branch: the branch has no upstream yet, so it is set on push.") })
 }
 
 func (g *Git) pushPreview() {
-	c := ui.Current()
 	s := &g.push
-	switch {
-	case s.err != nil:
-		errorState("Cannot load the outgoing commits", s.err, g.loadOutgoing)
-		return
-	case s.loading:
-		pushSkeleton("Loading outgoing commits")
-		return
-	case len(s.commits) == 0:
-		emptyState("No commits to push", "You can still push tags or create the branch on the remote.")
-		return
-	}
-	commits := s.commits
-	if s.selected >= 0 && s.selected < len(commits) && s.filesFor != commits[s.selected].OID {
-		g.loadPushFiles(commits[s.selected].OID)
-	}
+	ui.DynamicOn(s.kind, func(k previewKind) {
+		switch k {
+		case previewFailed:
+			errorState("Cannot load the outgoing commits", s.err.Peek(), g.loadOutgoing)
+		case previewLoading:
+			pushSkeleton("Loading outgoing commits")
+		case previewEmpty:
+			emptyState("No commits to push", "You can still push tags or create the branch on the remote.")
+		default:
+			g.pushColumnsView()
+		}
+	})
+}
+
+func (g *Git) pushColumnsView() {
+	s := &g.push
+	ui.Watch(s.selected.Get, func(oid, _ string) {
+		if oid != "" && s.filesFor != oid {
+			g.loadPushFiles(oid)
+		}
+	})
 	pushColumns(func() {
-		s.list.Key = func(i int) any { return commits[i].OID }
-		s.list.Selected = &s.selected
 		pushColumn(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			list.View(c.Key("push-commits"), &s.list, len(commits), list.ViewOptions{Label: "Outgoing Commits", RowLabel: func(i int) string { return commits[i].Subject }}, func(i int) list.Item {
-				return pushCommitItem(commits[i])
+			list.View(s.commits, func(cm git.Commit) string { return cm.OID },
+				list.ViewOptions[git.Commit, string]{Label: "Outgoing Commits", Select: s.selected, RowLabel: func(cm git.Commit) string { return cm.Subject }},
+				pushCommitItem)
+		})
+		pushColumn(func() {
+			ui.DynamicOn(func() pushFilesKind { return s.filesKind() }, func(k pushFilesKind) {
+				switch k {
+				case pushFilesFailed:
+					errorState("Cannot load the files", s.files.Peek().err, func() { g.loadPushFiles(s.filesFor) })
+				case pushFilesLoading:
+					filesSkeleton("Loading files")
+				default:
+					list.View(func() []git.ChangedFile { return s.files.Get().files }, func(f git.ChangedFile) string { return f.Path },
+						list.ViewOptions[git.ChangedFile, string]{Label: "Commit Files", RowLabel: func(f git.ChangedFile) string { return f.Path }},
+						func(f git.ChangedFile) list.Item {
+							return changedFileItem(f.Path, f.Status, func(preview, focus bool) {
+								if cm, ok := s.selectedCommit(); ok {
+									g.openDiffWith(commitSource(cm, f), preview, focus)
+								}
+							})
+						})
+				}
 			})
 		})
-		pushColumn(func() {
-			switch {
-			case s.filesErr != nil:
-				errorState("Cannot load the files", s.filesErr, func() { g.loadPushFiles(s.filesFor) })
-			case s.files == nil:
-				filesSkeleton("Loading files")
-			default:
-				files := s.files
-				list.View(c.Key("push-files"), &s.fileList, len(files), list.ViewOptions{Label: "Commit Files", RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
-					f := files[i]
-					cm := commits[s.selected]
-					return changedFileItem(f.Path, f.Status, func(preview, focus bool) { g.openDiffWith(commitSource(cm, f), preview, focus) })
-				})
-			}
-		})
 	})
+}
+
+type pushFilesKind int
+
+const (
+	pushFilesFailed pushFilesKind = iota
+	pushFilesLoading
+	pushFilesShown
+)
+
+func (s *pushState) filesKind() pushFilesKind {
+	f := s.files.Get()
+	switch {
+	case f.err != nil:
+		return pushFilesFailed
+	case !f.loaded:
+		return pushFilesLoading
+	}
+	return pushFilesShown
 }
 
 func pushCommitItem(cm git.Commit) list.Item {
@@ -203,8 +309,6 @@ func pushCommitItem(cm git.Commit) list.Item {
 }
 
 func pushColumns(body func()) {
-	// TODO(mygo 1.0): .Height(token.ListHeightMax.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Height(token.ListHeightMax.Px()), style.Gap(token.GapControl.Px())).Children(body)
 }
 
@@ -219,9 +323,9 @@ func (g *Git) runPush(target string) {
 	if branch == "" || branch != target {
 		refspec = headRev + ":" + headsPrefix + target
 	}
-	opts := git.PushOptions{Remote: s.remote, Branch: refspec, Tags: s.tags, SetUpstream: s.newBranch && branch != ""}
-	g.withForceMode(s.force && g.settings.Get().AllowForcePush, func(mode git.ForceMode) {
-		s.open = false
+	opts := git.PushOptions{Remote: s.remote.Peek(), Branch: refspec, Tags: s.tags.Peek(), SetUpstream: s.newBranch.Peek() && branch != ""}
+	g.withForceMode(s.force.Peek() && g.settings.Peek().AllowForcePush, func(mode git.ForceMode) {
+		s.open.Set(false)
 		opts.Force = mode
 		g.startPush(opts, false)
 	})
@@ -230,13 +334,15 @@ func (g *Git) runPush(target string) {
 func (g *Git) defineRemote() {
 	s := &g.push
 	paragraph("This repository has no remote. Define one to push.")
-	field.TextInput("Remote Name", &s.remoteName, field.InputOptions{Placeholder: "Name", ID: "remote-name"})
-	field.TextInput("Remote URL", &s.remoteURL, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-url"})
-	name, url := strings.TrimSpace(s.remoteName), strings.TrimSpace(s.remoteURL)
-	disabled := checkName(name) != nil || checkURL(url) != nil
-	dialogButtons(func() { s.open = false }, "Define Remote", disabled, func() {
+	field.TextInput("Remote Name", s.remoteName, field.InputOptions{Placeholder: "Name", ID: "remote-name"})
+	field.TextInput("Remote URL", s.remoteURL, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-url"})
+	name := func() string { return strings.TrimSpace(s.remoteName.Get()) }
+	url := func() string { return strings.TrimSpace(s.remoteURL.Get()) }
+	disabled := func() bool { return checkName(name()) != nil || checkURL(url()) != nil }
+	dialogButtons(func() { s.open.Set(false) }, "Define Remote", disabled, func() {
+		name, url := name(), url()
 		g.doSimple("Define Remote", func(ctx context.Context, r repo) error { return r.AddRemote(ctx, name, url) }, func() {
-			s.remote = name
+			s.remote.Set(name)
 			g.loadOutgoing()
 		})
 	})

@@ -189,11 +189,8 @@ func (g *Git) commitSection(cm git.Commit, full bool) func() {
 	return func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, filediff.CardGap, 0)).Children(func() {
 			g.commitInfo(cm, nil, nil)
-			// TODO(mygo 1.0): .Padding(token.PadView.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(s.Padding(0, token.PadView.Px(), token.PadView.Px(), token.PadView.Px())).Children(func() {
-				if button("Show in Log", false) {
-					g.showCommit(cm.OID)
-				}
+				button("Show in Log", nil, func() { g.showCommit(cm.OID) })
 			})
 			pane.Separator(false)
 		})

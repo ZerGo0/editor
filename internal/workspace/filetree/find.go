@@ -88,9 +88,8 @@ func (t *Tree) focusFirstMatch() {
 	}
 }
 
-func (t *Tree) hidden(p string) bool {
-	q := t.filter()
-	if q == "" || t.isPlaceholder(p) {
+func (t *Tree) hidden(q, ph, p string) bool {
+	if q == "" || p == ph {
 		return false
 	}
 	if _, ok := fuzzy.Find(q, t.name(p)); ok {
@@ -99,12 +98,11 @@ func (t *Tree) hidden(p string) bool {
 	return !t.isDir[p] || !t.open.Has(p) || len(t.visibleRows(p)) == 0
 }
 
-func (t *Tree) matches(name string) []int {
-	q := t.filter()
-	if q == "" {
+func matchPositions(query, name string) []int {
+	if query == "" {
 		return nil
 	}
-	m, _ := fuzzy.Find(q, name)
+	m, _ := fuzzy.Find(query, name)
 	return m.Positions
 }
 

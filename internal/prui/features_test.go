@@ -14,12 +14,20 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+func chooseMenuItem(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	a, ok := tt.AccessByRole(ui.RoleMenuItem, item)
+	if !ok {
+		t.Fatalf("menu item %q: not shown", item)
+	}
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
+	tt.Frame()
+}
+
 func chooseMore(t *testing.T, tt *ui.Tester, item string) {
 	t.Helper()
 	ghtest.MustClick(t, tt, "More Actions")
-	if err := tt.ChooseMenuItem(item); err != nil {
-		t.Fatalf("menu %q: %v (menu %q)", item, err, tt.Menu())
-	}
+	chooseMenuItem(t, tt, item)
 }
 
 func TestDetailShowsOverviewAndTimelineEvents(t *testing.T) {
@@ -36,6 +44,7 @@ func TestDetailShowsOverviewAndTimelineEvents(t *testing.T) {
 	_, tt := hs.openDetail(t)
 	ghtest.MustHaveText(t, tt, "a1", "v1", "#8 Crash on start", "Commits", "abcdef1", "Fix typo", "Ready to merge",
 		"zed", "added the bug label", "force-pushed the branch (1111111 to 2222222)", "carol", "Nice", "+1 2", "React")
+	mustBeTracked(t, tt)
 	tt.Advance(time.Second)
 	ghtest.MustClick(t, tt, "Open issue #8")
 	ghtest.MustClick(t, tt, "Open commit abcdef1")
@@ -49,16 +58,17 @@ func TestDetailEditTitle(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Edit Title")
 	ghtest.MustHaveText(t, tt, "Save Title")
-	d.titleDraft = "  A better title "
+	d.titleDraft.Set("  A better title ")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Save Title")
-	hs.h.Pump(t, func() bool { return hs.be.Count("EditIssue") == 1 && !d.loading && d.busy == "" })
+	hs.h.Pump(t, func() bool { return hs.be.Count("EditIssue") == 1 && !d.loading && d.busy.Peek() == "" })
 	if hs.be.edit.Title == nil || *hs.be.edit.Title != "A better title" {
 		t.Errorf("%+v", hs.be.edit)
 	}
-	d.editingTitle, d.titleDraft = true, d.pr.Title
+	d.editingTitle.Set(true)
+	d.titleDraft.Set(d.pr.Title)
 	hs.p.saveTitle(d, d.pr.Title)
-	if d.editingTitle || hs.be.Count("EditIssue") != 1 {
+	if d.editingTitle.Peek() || hs.be.Count("EditIssue") != 1 {
 		t.Error("an unchanged title was sent")
 	}
 }
@@ -67,10 +77,10 @@ func TestDetailEditDescription(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Edit Description")
-	if hs.p.dialog.body != "Fixes the **widget**." {
-		t.Fatalf("body %q", hs.p.dialog.body)
+	if hs.p.dialog.Peek().body.Peek() != "Fixes the **widget**." {
+		t.Fatalf("body %q", hs.p.dialog.Peek().body.Peek())
 	}
-	hs.p.dialog.body = "New text"
+	hs.p.dialog.Peek().body.Set("New text")
 	hs.p.submitDialog()
 	hs.pumpCalled(t, "EditIssue", 1, hs.dialogClosed)
 	if hs.be.edit.Body == nil || *hs.be.edit.Body != "New text" {
@@ -157,7 +167,7 @@ func TestAutoMergeDialog(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	chooseMore(t, tt, "Enable Auto-Merge...")
 	ghtest.MustHaveText(t, tt, "Enable Auto-Merge for #12", "Squash and merge")
-	hs.p.dialog.choice = 1
+	hs.p.dialog.Peek().choice.Set(1)
 	hs.p.submitDialog()
 	hs.pumpCalled(t, "SetAutoMerge", 1, hs.dialogClosed)
 	if hs.be.arg != "squash:true" {
@@ -192,10 +202,10 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.be.milestones = []github.Milestone{{Number: 3, Title: "v1"}, {Number: 4, Title: "v2"}}
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Edit Labels")
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Labels", "bug", "docs", "Filter")
-	hs.p.picker.selected["docs"] = true
+	hs.p.picker.Peek().selected.Set("docs", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "EditIssue", 1, hs.pickerClosed)
 	if hs.be.edit.Labels == nil || strings.Join(*hs.be.edit.Labels, ",") != "bug,docs" {
@@ -204,8 +214,8 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openAssigneePicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
-	hs.p.picker.selected["bob"] = true
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.p.picker.Peek().selected.Set("bob", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "EditIssue", 2, hs.pickerClosed)
 	if hs.be.edit.Assignees == nil || (*hs.be.edit.Assignees)[0] != "bob" {
@@ -214,13 +224,13 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openReviewerPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
 	hs.p.submitPicker()
-	hs.h.Pump(t, func() bool { return !hs.p.picker.busy })
-	if hs.p.picker.err == "" || !hs.pickerOpen() {
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().busy.Peek() })
+	if hs.p.picker.Peek().err.Peek() == "" || !hs.pickerOpen() {
 		t.Error("an empty reviewer list was accepted")
 	}
-	hs.p.picker.selected["carol"] = true
+	hs.p.picker.Peek().selected.Set("carol", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "RequestReviewers", 1, hs.pickerClosed)
 	if hs.be.arg != "[carol]" {
@@ -229,8 +239,8 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openMilestonePicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
-	hs.p.picker.selected["v2"] = true
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.p.picker.Peek().selected.Set("v2", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "EditIssue", 3, hs.pickerClosed)
 	if hs.be.edit.Milestone == nil || *hs.be.edit.Milestone != 4 {
@@ -239,11 +249,11 @@ func TestPickersApplyChanges(t *testing.T) {
 }
 
 func TestPickerFilterAndSingleChoice(t *testing.T) {
-	pk := picker{items: []string{"Alpha", "beta", "ALPINE"}, filter: " al "}
+	pk := &pickerState{items: ui.NewSignalFunc([]string{"Alpha", "beta", "ALPINE"}, nil), filter: ui.NewSignal(" al ")}
 	if got := pk.visible(); len(got) != 2 {
 		t.Errorf("%v", got)
 	}
-	pk.selected = map[string]bool{"beta": true, "x": false}
+	pk.selected = ui.NewSet("beta")
 	if got := pk.chosen(); len(got) != 1 || got[0] != "beta" {
 		t.Errorf("%v", got)
 	}
@@ -254,7 +264,7 @@ func TestPickerLoadFailureShowsError(t *testing.T) {
 	hs.be.errs["Labels"] = &github.APIError{Status: 500, Message: "boom"}
 	d, tt := hs.openDetail(t)
 	hs.p.openLabelPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "GitHub is not responding right now. Try again later.")
 }
@@ -291,15 +301,15 @@ func TestEditAndDeleteOwnComment(t *testing.T) {
 		t.Error("edit offered on another person's comment")
 	}
 	ghtest.MustClick(t, tt, "Edit comment by me")
-	if hs.p.dialog.body != "mine" {
-		t.Fatalf("body %q", hs.p.dialog.body)
+	if hs.p.dialog.Peek().body.Peek() != "mine" {
+		t.Fatalf("body %q", hs.p.dialog.Peek().body.Peek())
 	}
-	hs.p.dialog.body = ""
+	hs.p.dialog.Peek().body.Set("")
 	hs.p.submitDialog()
-	if hs.p.dialog.err == "" {
+	if hs.p.dialog.Peek().err.Peek() == "" {
 		t.Error("an empty comment was accepted")
 	}
-	hs.p.dialog.body = "edited"
+	hs.p.dialog.Peek().body.Set("edited")
 	hs.p.submitDialog()
 	hs.pumpCalled(t, "EditComment", 1, hs.dialogClosed)
 	if hs.be.arg != "issue:IC1:edited" || d.timeline[0].Body != "edited" {
@@ -325,7 +335,7 @@ func TestViewedFilesToggle(t *testing.T) {
 	if hs.be.arg != "src/widget.go:true" || !d.viewed["src/widget.go"] {
 		t.Errorf("%q %v", hs.be.arg, d.viewed)
 	}
-	d.hideViewed = true
+	d.hideViewed.Set(true)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Every file is marked as viewed.")
 }
@@ -335,7 +345,7 @@ func TestViewedFailureRollsBack(t *testing.T) {
 	hs.be.errs["SetViewed"] = &github.APIError{Status: 500, Message: "x"}
 	d, _ := hs.openDetail(t)
 	hs.p.setViewed(d, "src/widget.go", true)
-	hs.h.Pump(t, func() bool { return d.busy == "" && hs.h.LastError() != "" })
+	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
 	if d.viewed["src/widget.go"] {
 		t.Error("the failed change was kept")
 	}
@@ -358,8 +368,8 @@ func TestChecksShowRequiredLogsAndActions(t *testing.T) {
 		t.Fatalf("opened %v", hs.h.Opened)
 	}
 	logTab := hs.p.logs[logID]
-	hs.h.Pump(t, func() bool { return logTab.state != nil })
-	if got := logTab.state.Buffer.String(); got != "red line\nsecond line" {
+	hs.h.Pump(t, func() bool { return logTab.state.Peek() != nil })
+	if got := logTab.state.Peek().Buffer.String(); got != "red line\nsecond line" {
 		t.Errorf("logs %q", got)
 	}
 	lt := viewTester(hs, logID)
@@ -370,7 +380,7 @@ func TestChecksShowRequiredLogsAndActions(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		ghtest.MustClick(t, tt, c.label)
-		hs.h.Pump(t, func() bool { return hs.be.arg == c.arg && d.busy == "" })
+		hs.h.Pump(t, func() bool { return hs.be.lastArg() == c.arg && d.busy.Peek() == "" })
 		hs.h.Pump(t, func() bool { return !d.loading })
 	}
 }
@@ -381,13 +391,13 @@ func TestLogLoadFailureOffersRetry(t *testing.T) {
 	d, _ := hs.openDetail(t)
 	hs.p.openLogs(d, checkRow{Check: github.Check{Name: "build"}, JobID: 5})
 	tab := hs.p.logs["pr/acme/widgets/12/log/5"]
-	hs.h.Pump(t, func() bool { return tab.err != nil })
+	hs.h.Pump(t, func() bool { return tab.err.Peek() != nil })
 	lt := viewTester(hs, "pr/acme/widgets/12/log/5")
 	ghtest.MustHaveText(t, lt, "Cannot load the logs of build", "Retry")
 	hs.be.clearErr("JobLogs")
 	hs.be.logText = "ok"
 	ghtest.MustClick(t, lt, "Retry")
-	hs.h.Pump(t, func() bool { return tab.state != nil })
+	hs.h.Pump(t, func() bool { return tab.state.Peek() != nil })
 }
 
 func TestChangesSinceLastReview(t *testing.T) {
@@ -462,18 +472,14 @@ func TestDiffLinkMenu(t *testing.T) {
 	}
 	for item, want := range items {
 		ghtest.MustClick(t, tt, "Copy or open a link")
-		if err := tt.ChooseMenuItem(item); err != nil {
-			t.Fatalf("%s: %v (menu %q)", item, err, tt.Menu())
-		}
+		chooseMenuItem(t, tt, item)
 		if tt.Clipboard() != want {
 			t.Errorf("%s: clipboard %q, want %q", item, tt.Clipboard(), want)
 		}
 		tt.Advance(time.Second)
 	}
 	ghtest.MustClick(t, tt, "Copy or open a link")
-	if err := tt.ChooseMenuItem("Open in github.dev"); err != nil {
-		t.Fatal(err)
-	}
+	chooseMenuItem(t, tt, "Open in github.dev")
 	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://github.dev/acme/widgets/blob/headsha/src/widget.go#L2-L3" {
 		t.Errorf("urls %v", urls)
 	}
@@ -481,9 +487,7 @@ func TestDiffLinkMenu(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	ghtest.MustClick(t, tt, "Copy or open a link")
-	if err := tt.ChooseMenuItem("Copy GitHub Permalink"); err != nil {
-		t.Fatal(err)
-	}
+	chooseMenuItem(t, tt, "Copy GitHub Permalink")
 	if tt.Clipboard() != "https://github.com/acme/widgets/blob/basesha/src/widget.go#L1" {
 		t.Errorf("old side permalink %q", tt.Clipboard())
 	}
@@ -539,7 +543,7 @@ func TestDiffHideCommentsToggle(t *testing.T) {
 	_, tab, tt := hs.openDiffTab(t)
 	ghtest.MustClick(t, tt, "Hide Comments")
 	tt.Frame()
-	if hidden := hs.p.diffs[diffViewID].hideComments; !hidden || len(tab.state.Annotations) != 0 || tt.HasText("Please rename this function") {
+	if hidden := hs.p.diffs[diffViewID].hideComments.Peek(); !hidden || len(tab.state.Annotations) != 0 || tt.HasText("Please rename this function") {
 		t.Errorf("hidden %v annotations %d", hidden, len(tab.state.Annotations))
 	}
 }
@@ -549,7 +553,7 @@ func TestDiffFileComment(t *testing.T) {
 	d, tab, tt := hs.openDiffTab(t)
 	ghtest.MustClick(t, tt, "Comment on File")
 	ghtest.MustHaveText(t, tt, "Comment on src/widget.go")
-	hs.p.dialog.body = "About the whole file"
+	hs.p.dialog.Peek().body.Set("About the whole file")
 	hs.p.submitDialog()
 	hs.pumpCalled(t, "AddFileThread", 1, hs.dialogClosed)
 	if hs.be.arg != "review-1:src/widget.go:About the whole file" || d.pendingReview != "review-1" {
@@ -563,16 +567,16 @@ func TestDiffSuggestionInsertion(t *testing.T) {
 	hs := newHarness(t)
 	_, tab, _ := hs.openDiffTab(t)
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffNew, Start: 2, End: 2})
-	if hs.p.dialog.suggest != "func A() {}" {
-		t.Fatalf("suggest %q", hs.p.dialog.suggest)
+	if hs.p.dialog.Peek().spec.suggest != "func A() {}" {
+		t.Fatalf("suggest %q", hs.p.dialog.Peek().spec.suggest)
 	}
 	tt := viewTester(hs, diffViewID)
 	ghtest.MustClick(t, tt, "Insert Suggestion")
-	if hs.p.dialog.body != "```suggestion\nfunc A() {}\n```" {
-		t.Errorf("body %q", hs.p.dialog.body)
+	if hs.p.dialog.Peek().body.Peek() != "```suggestion\nfunc A() {}\n```" {
+		t.Errorf("body %q", hs.p.dialog.Peek().body.Peek())
 	}
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffOld, Start: 2, End: 2})
-	if hs.p.dialog.suggest != "" {
+	if hs.p.dialog.Peek().spec.suggest != "" {
 		t.Error("a suggestion offered for the old side")
 	}
 }
@@ -590,7 +594,7 @@ func TestDiffThreadCommentOwnerActions(t *testing.T) {
 		t.Error("edit offered on another person's comment")
 	}
 	ghtest.MustClick(t, tt, "Edit comment by me")
-	hs.p.dialog.body = "changed"
+	hs.p.dialog.Peek().body.Set("changed")
 	hs.p.submitDialog()
 	hs.pumpCalled(t, "EditComment", 1, hs.dialogClosed)
 	if hs.be.arg != "review:c-mine:changed" || d.threads[0].Comments[1].Body != "changed" {
@@ -617,15 +621,15 @@ func TestReplyCanResolveThread(t *testing.T) {
 	d, _, tt := hs.openDiffTab(t)
 	ghtest.MustClick(t, tt, "Reply")
 	ghtest.MustHaveText(t, tt, resolveAfterLabel)
-	hs.p.dialog.body = "Fixed"
-	hs.p.dialog.checks[0].on = true
+	hs.p.dialog.Peek().body.Set("Fixed")
+	hs.p.dialog.Peek().checks[0].Set(true)
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && hs.be.Count("Resolve") == 1 && !hs.dialogOpen() })
 	if !d.threads[0].Resolved || len(d.threads[0].Comments) != 2 {
 		t.Errorf("%+v", d.threads[0])
 	}
 	hs.p.replyTo(d, d.threads[1])
-	if len(hs.p.dialog.checks) != 0 {
+	if len(hs.p.dialog.Peek().checks) != 0 {
 		t.Error("resolve offered on a resolved thread")
 	}
 }
@@ -649,9 +653,11 @@ func TestApplySuggestion(t *testing.T) {
 	if len(hs.h.Notices) != 1 || !strings.Contains(hs.h.Notices[0], "Check out this pull request") {
 		t.Fatalf("notices %v", hs.h.Notices)
 	}
-	hs.p.branch.Peek().OID = "headsha"
+	branch := hs.p.branch.Peek()
+	branch.OID = "headsha"
+	hs.p.branch.Set(branch)
 	hs.p.applySuggestion(d, th, "func Renamed() {}")
-	hs.h.Pump(t, func() bool { return d.busy == "" && len(hs.h.Notices) == 2 })
+	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && len(hs.h.Notices) == 2 })
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != "package w\n\nfunc Renamed() {}\n" {
 		t.Errorf("%q %v", data, err)
@@ -703,10 +709,12 @@ func TestReviewModeHidesViewedFilesAndHandlesStates(t *testing.T) {
 	ghtest.MustClick(t, tt, "Hide viewed")
 	ghtest.MustHaveText(t, tt, "Every file is marked as viewed.")
 	hs.p.details[prNumber].files = nil
+	hs.p.details[prNumber].touch()
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "No changes.")
 	d := hs.p.details[prNumber]
 	d.loaded, d.err = false, &github.APIError{Status: 500, Message: "boom"}
+	d.touch()
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "GitHub is not responding right now. Try again later.")
 }
@@ -820,7 +828,7 @@ func TestSavedQueriesPersistAndLoad(t *testing.T) {
 	}
 	tt2 := sideTester(second.p)
 	ghtest.MustClick(t, tt2, "Bugs")
-	second.h.Pump(t, func() bool { return second.side().custom.Peek()[0].loaded })
+	second.h.Pump(t, func() bool { return second.side().custom.Peek()[0].get().loaded })
 	tt2.Frame()
 	ghtest.MustHaveText(t, tt2, "Bug hunt")
 
@@ -860,7 +868,7 @@ func TestSectionMenuOfSearch(t *testing.T) {
 	hs.ready(t)
 	hs.p.runSearch("is:open")
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().search.get().loaded })
+	hs.h.Pump(t, func() bool { s := hs.side().search.Peek(); return s != nil && s.get().loaded })
 	tt.Frame()
 	if err := tt.RightClick("Search Results"); err != nil {
 		t.Fatal(err)
@@ -905,14 +913,14 @@ func TestNewActions(t *testing.T) {
 	}
 	hs.mu.Unlock()
 	hs.be.current = nil
-	hs.p.current.Peek().pr = nil
+	hs.p.updateCurrent(func(c *currentPR) { c.pr = nil })
 	hs.p.Run(ActionCopyLink)
 	hs.p.Run(ActionOpenOnGitHub)
 	if len(hs.h.Notices) != 3 {
 		t.Errorf("notices %v", hs.h.Notices)
 	}
 	hs.local.setCurrent("feature", "origin/feature")
-	hs.p.current.Peek().pr = prPtr(hs.be.pr)
+	hs.p.updateCurrent(func(c *currentPR) { c.pr = prPtr(hs.be.pr) })
 	hs.p.Run(ActionExitReview)
 	hs.h.Pump(t, func() bool { return hs.checkedOut("main") })
 }
@@ -939,31 +947,31 @@ func TestCreateExtras(t *testing.T) {
 	hs.be.compare = Comparison{Files: []github.PRFile{{Path: "a.go", Status: statusModified, Additions: 1}}}
 	hs.local.ahead = []git.Commit{{Subject: "first commit"}, {Subject: "second commit"}}
 	f, tt := hs.openCreateView(t)
-	hs.h.Pump(t, func() bool { return f.body != "" && !f.cmpLoading && f.cmpFor == "main" })
+	hs.h.Pump(t, func() bool { return f.body.Peek() != "" && !f.cmp.Peek().loading && f.cmp.Peek().base == "main" })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Changes", "2 commits ahead of main", "first commit", "second commit", "a.go", "Choose Reviewers", "Assign to me")
-	if f.body != "## What changed\n" {
+	if f.body.Peek() != "## What changed\n" {
 		t.Errorf("template %q", f.body)
 	}
 
 	ghtest.MustClick(t, tt, "Choose Reviewers")
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
-	hs.p.picker.selected["bob"] = true
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.p.picker.Peek().selected.Set("bob", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormLabels(f)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
-	hs.p.picker.selected["bug"] = true
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.p.picker.Peek().selected.Set("bug", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormMilestone(f)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
-	hs.p.picker.selected["v2"] = true
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.p.picker.Peek().selected.Set("v2", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.viewer = "me"
-	f.assignMe = true
-	f.autoMergeLabel = autoMergeChoices[2]
+	f.assignMe.Set(true)
+	f.autoMergeLabel.Set(autoMergeChoices[2])
 	hs.p.submitCreate(f)
 	hs.h.Pump(t, func() bool { return hs.p.createForm.Peek() == nil })
 	if hs.be.created.Body != "## What changed\n" {
@@ -987,7 +995,7 @@ func TestCreateReportsPartialFailures(t *testing.T) {
 	hs := newHarness(t)
 	hs.be.errs["RequestReviewers"] = &github.APIError{Status: 422, Message: "cannot review own PR"}
 	f, _ := hs.openCreateView(t)
-	f.reviewers = []string{"bob"}
+	f.reviewers.Set([]string{"bob"})
 	hs.p.submitCreate(f)
 	hs.h.Pump(t, func() bool { return hs.p.createForm.Peek() == nil && len(hs.h.Errs) == 1 })
 	if !strings.Contains(hs.h.Errs[0], "#77 was created") || !strings.Contains(hs.h.Errs[0], "reviewers") {
@@ -1006,11 +1014,12 @@ func TestCreateUntypedBodyOnlyReceivesTemplate(t *testing.T) {
 	hs.ready(t)
 	hs.p.openCreate()
 	f := hs.p.createForm.Peek()
-	f.typedBody, f.body = true, "mine"
-	hs.h.Pump(t, func() bool { return !f.loading })
+	f.typedBody = true
+	f.body.Set("mine")
+	hs.h.Pump(t, func() bool { return !f.loading.Peek() })
 	hs.h.Drain()
-	if f.body != "mine" {
-		t.Errorf("body %q", f.body)
+	if f.body.Peek() != "mine" {
+		t.Errorf("body %q", f.body.Peek())
 	}
 	if autoMergeMethodFor(autoMergeChoices[0]) != "" || autoMergeMethodFor(autoMergeChoices[3]) != github.MergeMethodRebase || autoMergeMethodFor("x") != "" {
 		t.Error("auto-merge mapping")

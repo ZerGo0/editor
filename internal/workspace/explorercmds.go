@@ -13,7 +13,7 @@ const (
 )
 
 func (w *Workspace) explorerFocused() bool {
-	return w.focus.side && w.tools.side == ExplorerView && !w.keys.textFocus
+	return w.focus.side && w.tools.side.Peek() == ExplorerView && !w.keys.textFocus
 }
 
 func (w *Workspace) selectionIsFolder() bool {

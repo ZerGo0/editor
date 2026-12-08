@@ -22,93 +22,202 @@ const (
 	tryAgainLabel = "Try Again"
 )
 
+type contentState uint8
+
+const (
+	stateEmpty contentState = iota
+	stateVirtual
+	stateClosedView
+	stateLoading
+	stateFailed
+	stateViewer
+	stateLarge
+	statePending
+	stateUnsupported
+	stateEditor
+)
+
+type wrapKey struct {
+	on     bool
+	column int
+}
+
+type contentKey struct {
+	tab   *layout.Tab
+	state contentState
+	entry *docEntry
+	wrap  wrapKey
+}
+
 func (w *Workspace) group(g *layout.Group) {
 	ui.Column().Key(g.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-		tab := g.ActiveTab()
-		if tab != nil {
+		ui.Show(func() bool {
+			w.trackLayout()
+			return g.ActiveTab() != nil
+		}, func() {
 			w.tabBar(g)
-			w.breadcrumbs(g, tab)
-		}
+			w.breadcrumbs(g)
+		})
+		drop := w.areaDrop(g)
 		area := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Overflow(s.Clip))
 		area.Children(func() {
-			if tab == nil {
-				w.watermark()
-			} else {
-				w.content(g, tab)
-			}
-			w.areaDrop(area, g)
+			ui.DynamicOn(func() contentKey { return w.contentOf(g) }, func(k contentKey) { w.content(g, k) })
+			drop.overlay()
 		})
+		w.attachAreaDrop(area, g, drop)
 	})
 }
 
-func (w *Workspace) content(g *layout.Group, tab *layout.Tab) {
-	c := ui.Current()
-	w.drawingTab = tab.Path
-	defer func() { w.drawingTab = "" }()
-	if v, ok := w.virtual[tab.Path]; ok {
-		if w.focusTab == tab && v.focus != nil {
-			w.focusTab = nil
-			v.focus()
-		}
-		v.view()
-		return
+func (w *Workspace) contentOf(g *layout.Group) contentKey {
+	w.trackLayout()
+	t := g.ActiveTab()
+	if t == nil {
+		return contentKey{}
 	}
-	if isVirtual(tab.Path) {
-		placeholder("This view is closed", "Open it again from the View menu.")
-		return
+	k := contentKey{tab: t}
+	if _, ok := w.virtual[t.Path]; ok {
+		w.config.Get()
+		on, column := w.wrapping(true, t.Path)
+		k.state, k.wrap = stateVirtual, wrapKey{on, column}
+		return k
 	}
-	e := w.ensureEditor(tab)
+	if isVirtual(t.Path) {
+		k.state = stateClosedView
+		return k
+	}
+	e := w.docs[t.Path]
+	k.entry = e
 	switch {
-	case e.loading:
-		w.applyDiffBase(tab)
-		if wait := token.SpinnerDelay - time.Since(e.since); wait > 0 {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(wait)
-			return
-		}
-		detail.Loading(loadingLabel)
+	case e == nil || e.loading:
+		k.state = stateLoading
 	case e.err != nil:
-		w.openFailed(tab.Path, e.err)
+		k.state = stateFailed
 	case e.kind.ReplacesEditor():
-		w.viewerContent(g, tab, e)
+		k.state = stateViewer
 	case e.doc.Large != nil:
-		if e.large == nil {
-			e.large = &largefile.State{Doc: e.doc.Large, Find: w.search.widget}
-		}
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		largefile.View(c.Key(tab.ID), e.large).Grow(1).FillWidth()
-		tab.Preview = tab.Preview && !e.doc.Modified()
-		w.focusContent(g, tab, e.large.Handle())
-	case tab.Editor == nil:
-		placeholder("Cannot show this file", unsupportedReason(e))
+		k.state = stateLarge
+	case t.Editor != nil:
+		k.state = stateEditor
+	case e.doc.Editable():
+		k.state = statePending
 	default:
-		if tab.Preview && e.doc.Modified() {
-			tab.Preview = false
-		}
-		w.configure(tab.Editor, tab.Path)
-		w.decorateCode(tab)
-		w.applyDiffBase(tab)
-		editor.View(c.Key(tab.ID), tab.Editor).Grow(1).FillWidth().Label(w.tabTitle(tab.Path)).Bind(&tab.Handle)
-		w.focusContent(g, tab, &tab.Handle)
-		w.commitMessageActions(tab)
+		k.state = stateUnsupported
+	}
+	return k
+}
+
+func (w *Workspace) content(g *layout.Group, k contentKey) {
+	tab := k.tab
+	if tab == nil {
+		w.watermark()
+		return
+	}
+	w.mountTab = tab.Path
+	defer func() { w.mountTab = "" }()
+	switch k.state {
+	case stateVirtual:
+		v := w.virtual[tab.Path]
+		w.focusContent(g, tab, v.focus, nil)
+		v.view()
+	case stateClosedView:
+		placeholder("This view is closed", "Open it again from the View menu.")
+	case stateLoading:
+		w.loadingContent(k.entry)
+	case stateFailed:
+		w.openFailed(tab.Path, k.entry.err)
+	case stateViewer:
+		w.viewerContent(g, tab, k.entry)
+	case stateLarge:
+		w.largeContent(g, tab, k.entry)
+	case stateUnsupported:
+		placeholder("Cannot show this file", unsupportedReason(k.entry))
+	case stateEditor:
+		w.editorContent(g, tab)
 	}
 }
 
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
-func (w *Workspace) focusContent(g *layout.Group, tab *layout.Tab, h *ui.Handle) {
-	if w.focusTab == tab {
-		h.Focus()
-		w.focusTab = nil
+func (w *Workspace) loadingContent(e *docEntry) {
+	c := ui.Current()
+	wait := time.Duration(0)
+	if e != nil {
+		wait = token.SpinnerDelay - time.Since(e.since)
 	}
-	if h.FocusWithin() {
-		w.active = g
-		w.focusedTab = tab
+	shown := ui.NewSignal(wait <= 0)
+	if wait > 0 {
+		ui.OnCleanup(c.After(wait, func() { shown.Set(true) }))
 	}
+	ui.Show(shown, func() { detail.Loading(loadingLabel) })
+}
+
+func (w *Workspace) largeContent(g *layout.Group, tab *layout.Tab, e *docEntry) {
+	if e.large == nil {
+		e.large = &largefile.State{Doc: e.doc.Large, Find: w.search.widget}
+	}
+	el := largefile.View(e.large).Style(s.Grow(1), s.Width(s.Fill)).Key(tab.ID)
+	w.focusContent(g, tab, e.large.Focus, el.FocusWithin)
+}
+
+func (w *Workspace) editorContent(g *layout.Group, tab *layout.Tab) {
+	st := tab.Editor
+	w.configure(st, tab.Path)
+	w.decorateCode(tab)
+	w.applyDiffBase(tab)
+	var el ui.Element
+	editor.View(st).Style(s.Grow(1), s.Width(s.Fill)).Key(tab.ID).Label(w.tabTitle(tab.Path)).Ref(&el)
+	w.editorEls[tab] = el
+	w.trackCursor(tab)
+	ui.OnCleanup(func() {
+		if w.editorEls[tab] == el {
+			delete(w.editorEls, tab)
+		}
+	})
+	w.focusContent(g, tab, func() { el.Focus() }, el.FocusWithin)
+	w.commitMessageActions(tab)
+}
+
+func (w *Workspace) editorElement(t *layout.Tab) (ui.Element, bool) {
+	el, ok := w.editorEls[t]
+	return el, ok && el.Valid()
+}
+
+func (w *Workspace) focusContent(g *layout.Group, tab *layout.Tab, focus func(), within func() bool) {
+	c := ui.Current()
+	if focus != nil {
+		ui.Watch(w.focusTab.Get, func(want, _ *layout.Tab) {
+			if want != tab {
+				return
+			}
+			w.focusTab.Set(nil)
+			c.Post(focus)
+		})
+	}
+	if within == nil {
+		return
+	}
+	ui.OnCleanup(func() {
+		if w.focusedTab == tab {
+			w.focusedTab = nil
+		}
+	})
+	ui.Watch(within, func(in, _ bool) {
+		switch {
+		case in:
+			w.setActive(g)
+			w.focusedTab = tab
+			w.autoSave(tab)
+		case w.focusedTab == tab:
+			w.focusedTab = nil
+			w.autoSave(nil)
+		}
+	})
 }
 
 func (w *Workspace) openFailed(path string, err error) {
 	o := feedback.EmptyOptions{Title: "Cannot open " + filepath.Base(path), Message: errtext.Text(err), Action: tryAgainLabel,
-		OnAction: func() { delete(w.docs, path) }}
+		OnAction: func() {
+			delete(w.docs, path)
+			w.layoutChanged()
+		}}
 	if !errors.Is(err, fs.ErrNotExist) {
 		o.Link, o.OnLink = revealInFinderLabel, func() { w.revealInFinder(path) }
 	}
@@ -116,5 +225,11 @@ func (w *Workspace) openFailed(path string, err error) {
 }
 
 func placeholder(title, message string) {
-	detail.Centered(func() { feedback.Empty(feedback.EmptyOptions{Title: title, Message: message}) })
+	placeholderAction(title, message, "", nil)
+}
+
+func placeholderAction(title, message, label string, run func()) {
+	detail.Centered(func() {
+		feedback.Empty(feedback.EmptyOptions{Title: title, Message: message, Action: label, OnAction: run})
+	})
 }

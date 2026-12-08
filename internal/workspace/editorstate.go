@@ -19,10 +19,10 @@ func (w *Workspace) tabState(t *layout.Tab) session.Tab {
 	}
 	switch {
 	case t.Editor != nil:
-		p := t.Editor.CursorPos()
+		p, sels := w.cursorOf(t)
 		st.Line, st.Col, st.ScrollY = p.Line, p.Col, t.Editor.ScrollY()
 		st.Folds = t.Editor.Folded()
-		if sels := t.Editor.Selections(); len(sels) > 1 || len(sels) == 1 && !sels[0].Empty() {
+		if len(sels) > 1 || len(sels) == 1 && !sels[0].Empty() {
 			st.Selections = make([][2]int, len(sels))
 			for i, s := range sels {
 				st.Selections[i] = [2]int{s.Anchor, s.Head}
@@ -96,11 +96,21 @@ func (w *Workspace) snapshotClosedViews() []session.Tab {
 	return slices.Clone(w.closedViews)
 }
 
+func (w *Workspace) keepEscapeFocus(st *editor.State, ev editor.InputEvent) bool {
+	if ev.Kind != editor.InputKeyDown || ev.Key != ui.KeyEscape || ev.Mods != 0 || w.strokeAction(escapeStroke) != nil {
+		return false
+	}
+	st.Run(editor.Cancel)
+	return true
+}
+
 func (w *Workspace) observeStateInput(ev ui.InputEvent) {
-	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	switch ev.Kind {
-	case ui.InputKeyDown, ui.InputText, ui.InputPointerUp, ui.InputScroll:
-		w.stateTouched = true
+	case ui.InputKeyDown, ui.InputText, ui.InputPointerUp:
+		if !w.stateTouched {
+			w.stateTouched = true
+			ui.Current().Post(w.publishStateChange)
+		}
 	}
 }
 
@@ -113,7 +123,10 @@ func (w *Workspace) publishStateChange() {
 
 func (w *Workspace) trackPaneSizes() {
 	for key, s := range map[string]*pane.StackState{explorerSizesKey: &w.explorerPanes, githubSizesKey: &w.githubPanes} {
-		w.views.Load(key, &s.Weights)
-		w.views.Track(key, func() any { return s.Weights })
+		var weights map[string]float32
+		if w.views.Load(key, &weights) {
+			s.Weights.Set(weights)
+		}
+		w.views.Track(key, func() any { return s.Weights.Peek() })
 	}
 }

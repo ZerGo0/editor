@@ -93,6 +93,7 @@ func (w *Workspace) finishLoad(e *docEntry, path string, l loaded, meta backup.M
 	for _, fn := range ready {
 		fn()
 	}
+	w.layoutChanged()
 }
 
 func (w *Workspace) ensureEditor(t *layout.Tab) *docEntry {
@@ -236,6 +237,7 @@ func (w *Workspace) syncReadOnly(d *document.Document) {
 	for _, t := range w.tabs() {
 		if t.Path == d.Path && t.Editor != nil {
 			t.Editor.ReadOnly = d.ReadOnly
+			t.Editor.Refresh()
 		}
 	}
 }
@@ -305,7 +307,7 @@ func (w *Workspace) saveLarge(d *document.Document) {
 		cancel()
 		w.update(func() {
 			e.saving = false
-			w.notes.Close(id)
+			w.closeNotice(id)
 			switch {
 			case errors.Is(err, context.Canceled):
 				w.setNotice("Canceled saving " + name)

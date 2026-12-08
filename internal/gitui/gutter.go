@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -63,6 +64,17 @@ func (g *Git) isUntracked(rel string) bool {
 }
 
 func (g *Git) Base(path string) *editor.Buffer {
+	g.baseRev.Get()
+	g.phase.Get()
+	g.snap.Get()
+	return g.PeekBase(path)
+}
+
+func (g *Git) PeekBase(path string) *editor.Buffer {
+	return ui.Untrack(func() *editor.Buffer { return g.loadBase(path) })
+}
+
+func (g *Git) loadBase(path string) *editor.Buffer {
 	if !g.ready() || g.status() == nil {
 		return nil
 	}
@@ -100,6 +112,7 @@ func (g *Git) Base(path string) *editor.Buffer {
 			if g.bases[rel] != e {
 				return
 			}
+			defer g.baseRev.Set(g.baseRev.Peek() + 1)
 			e.loading = false
 			if err != nil {
 				e.buf = nil

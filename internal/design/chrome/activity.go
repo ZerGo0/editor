@@ -14,7 +14,7 @@ import (
 const tipSeparator = " - "
 
 var (
-	activityListShape = s.Of(s.Height(token.ActivityBarHeight.Px()), s.Padding(0, token.PadRow.Px()), s.Align(s.Center), s.NoShrink(true))
+	activityListShape = s.Of(s.Height(token.ActivityBarHeight.Px()), s.Padding(0, token.PadRow.Px()), s.Align(s.Center), s.Shrink(1), s.MinWidth(0))
 	activityTabShape  = s.Of(s.Width(token.ActivityItem.Px()), s.Height(token.ActivityBarHeight.Px()), s.Align(s.Center), s.Justify(s.Center),
 		s.NoShrink(true))
 	activityIconShape      = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()))

@@ -151,8 +151,8 @@ func TestToolWindowsListViewsAndPanels(t *testing.T) {
 func TestFindResultsOpenTheFindPanel(t *testing.T) {
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
 	w.showFindResults(finder.FindResults{Title: "Text matches for \"x\"", Total: 0})
-	if !w.tools.panelOpen || w.tools.panel != FindPanel {
-		t.Fatalf("panel open %v showing %q", w.tools.panelOpen, w.tools.panel)
+	if !w.panelOpen() || w.tools.panel.Peek() != FindPanel {
+		t.Fatalf("panel open %v showing %q", w.panelOpen(), w.tools.panel.Peek())
 	}
 }
 

@@ -170,7 +170,7 @@ func (g *Git) loadGraphPage() {
 					s.list.ScrollTo(0, style.Start)
 				}
 			} else {
-				commits = append(slices.Clone(commits), page...)
+				commits = slices.Concat(commits, page)
 			}
 			s.done.Set(len(page) < opts.Max)
 			s.data.Set(graphData{commits: commits, rows: git.Lanes(commits)})
@@ -404,6 +404,9 @@ func (g *Git) graphPills(cm git.Commit, remotes map[string]bool) []list.Pill {
 		pills = append(pills, list.Pill{Icon: icons.Push, Tone: token.ToneSuccess, Tooltip: "Outgoing commit"})
 	}
 	upstream := g.graph.upstream.Get()
+	if len(cm.Refs) == 0 {
+		return pills
+	}
 	named := false
 	byKind := map[refKind][]string{}
 	var kinds []refKind

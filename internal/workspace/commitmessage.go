@@ -36,16 +36,13 @@ func (w *Workspace) commitMessageActions(tab *layout.Tab) {
 	if _, ok := w.commitMessages[tab.Path]; !ok {
 		return
 	}
-	// TODO(mygo 1.0): .Right(token.PadPanel.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Bottom(token.PadPanel.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(s.Position(s.Absolute), s.Right(token.PadPanel.Px()), s.Bottom(token.PadPanel.Px()), s.Gap(token.GapControl.Px())).Children(func() {
-		if action.Button(discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).Clicked() {
+		action.Button(discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).OnClick(func() {
 			w.closeCommitMessage(tab.Path, true)
-		}
-		if action.Button(acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).Clicked() {
+		})
+		action.Button(acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).OnClick(func() {
 			w.closeCommitMessage(tab.Path, false)
-		}
+		})
 	})
 }
 

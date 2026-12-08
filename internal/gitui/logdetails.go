@@ -3,6 +3,7 @@ package gitui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -23,17 +24,56 @@ const (
 	changedFilesTitle = "Changed Files"
 )
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
-type commitDetails struct {
-	oid      string
+type detailData struct {
 	files    []git.ChangedFile
 	contains []string
 	loading  bool
 	err      error
-	list     ui.ListState
-	selected int
+}
+
+type detailKind int
+
+const (
+	detailFailed detailKind = iota
+	detailLoading
+	detailEmpty
+	detailShown
+)
+
+type commitDetails struct {
+	oid      string
+	data     *ui.Signal[detailData]
+	selected *ui.Signal[string]
+	split    *ui.Signal[float32]
 	gen      int
-	split    float32
+}
+
+func newCommitDetails() commitDetails {
+	return commitDetails{
+		data:     ui.NewSignalFunc(detailData{}, nil),
+		selected: ui.NewSignal(""),
+		split:    ui.NewSignal[float32](filesSplit),
+	}
+}
+
+func (d *commitDetails) reset() {
+	d.gen++
+	d.oid = ""
+	d.data.Set(detailData{})
+	d.selected.Set("")
+}
+
+func (d *commitDetails) kind() detailKind {
+	data := d.data.Get()
+	switch {
+	case data.err != nil:
+		return detailFailed
+	case data.loading:
+		return detailLoading
+	case len(data.files) == 0:
+		return detailEmpty
+	}
+	return detailShown
 }
 
 func (s *logState) loadDetails(cm git.Commit) {
@@ -41,11 +81,9 @@ func (s *logState) loadDetails(cm git.Commit) {
 	d := &s.details
 	d.gen++
 	gen := d.gen
-	split := d.split
-	if split == 0 {
-		split = filesSplit
-	}
-	*d = commitDetails{oid: cm.OID, loading: true, selected: -1, gen: gen, split: split}
+	d.oid = cm.OID
+	d.data.Set(detailData{loading: true})
+	d.selected.Set("")
 	r := g.repo
 	applog.Go(func() {
 		files, err := r.CommitFiles(g.ctx, cm.OID)
@@ -54,7 +92,7 @@ func (s *logState) loadDetails(cm git.Commit) {
 			if gen != d.gen {
 				return
 			}
-			d.loading, d.err, d.files, d.contains = false, err, files, contains
+			d.data.Set(detailData{files: files, contains: contains, err: err})
 		})
 	})
 }
@@ -68,65 +106,75 @@ func commitSource(cm git.Commit, f git.ChangedFile) diffSource {
 }
 
 func (s *logState) detailsView() {
-	cm, ok := s.selectedCommit()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if !ok {
-		// TODO(mygo 1.0): .Padding(token.PadPanel.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(token.PadPanel.Px()), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			secondary(selectCommitHint).Style(style.SingleLine(true), style.MinWidth(0)).Tooltip(selectCommitHint)
-		})
-		return
-	}
+	ui.DynamicOn(s.selected.Get, func(oid string) {
+		cm, ok := s.commitByOID(oid)
+		if !ok {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(token.PadPanel.Px()), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				secondary(selectCommitHint).Style(style.SingleLine(true), style.MinWidth(0)).Tooltip(selectCommitHint)
+			})
+			return
+		}
+		s.detailsPane(cm)
+	})
+}
+
+func (s *logState) detailsPane(cm git.Commit) {
 	d := &s.details
-	// TODO(mygo 1.0): ui.SplitVerticalPercent takes a signal in 1.0, not a pointer: keep d.split in a *ui.Signal and pass it
-	// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
-	ui.SplitVerticalPercent(&d.split, func() {
+	ui.SplitVerticalPercent(d.split, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			// TODO(mygo 1.0): .Padding(token.PadRow.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			headerRow(changedFilesTitle).Style(style.Padding(0, token.PadRow.Px())).Children(func() {
 				columnTitle(changedFilesTitle).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
-				if len(d.files) > 0 {
-					badge.Count(len(d.files), badge.CountOptions{})
-				}
+				ui.DynamicOn(func() int { return len(d.data.Get().files) }, func(n int) {
+					if n > 0 {
+						badge.Count(n, badge.CountOptions{})
+					}
+				})
 			})
 			s.filesView(cm)
 		})
 	}, func() {
-		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { s.g.commitInfo(cm, d.contains, s.focusCommit) })
-	}).SplitReset(filesSplit).Style(style.Width(style.Fill), style.Height(style.Fill))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			s.g.commitInfo(cm, func() []string { return d.data.Get().contains }, s.focusCommit)
+		})
+	}).Reset(filesSplit).Style(style.Width(style.Fill), style.Height(style.Fill))
 }
 
 func (s *logState) filesView(cm git.Commit) {
-	c := ui.Current()
 	d := &s.details
-	switch {
-	case d.err != nil:
-		errorState("Cannot load the changed files", d.err, func() { s.loadDetails(cm) })
-		return
-	case d.loading:
-		filesSkeleton("Loading files")
-		return
-	case len(d.files) == 0:
-		emptyState("No changes", "")
-		return
-	}
-	files := d.files
-	d.list.Key = func(i int) any { return files[i].Path }
-	d.list.Selected = &d.selected
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: changedFilesTitle, RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
-		f := files[i]
-		it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
-		it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(m, cm, f) }
-		return it
+	ui.DynamicOn(d.kind, func(k detailKind) {
+		switch k {
+		case detailFailed:
+			errorState("Cannot load the changed files", d.data.Peek().err, func() { s.loadDetails(cm) })
+		case detailLoading:
+			filesSkeleton("Loading files")
+		case detailEmpty:
+			emptyState("No changes", "")
+		default:
+			s.fileList(cm)
+		}
 	})
-	if d.selected < 0 || d.selected >= len(files) {
-		return
-	}
-	if l.Submitted() {
-		s.g.openDiffWith(commitSource(cm, files[d.selected]), false, true)
-	}
-	s.g.commitFileKeys(l, cm, files[d.selected])
+}
+
+func (s *logState) fileList(cm git.Commit) {
+	d := &s.details
+	list.View(func() []git.ChangedFile { return d.data.Get().files }, func(f git.ChangedFile) string { return f.Path },
+		list.ViewOptions[git.ChangedFile, string]{Label: changedFilesTitle, Select: d.selected, RowLabel: func(f git.ChangedFile) string { return f.Path }},
+		func(f git.ChangedFile) list.Item {
+			it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
+			it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(m, cm, f) }
+			return it
+		}).OnKey(func(k ui.KeyEvent) bool {
+		i := slices.IndexFunc(d.data.Peek().files, func(f git.ChangedFile) bool { return f.Path == d.selected.Peek() })
+		if i < 0 {
+			return false
+		}
+		f := d.data.Peek().files[i]
+		if keyIs(k, 0, ui.KeyEnter) {
+			s.g.openDiffWith(commitSource(cm, f), false, true)
+			return true
+		}
+		return s.g.commitFileKeys(k, cm, f)
+	})
 }
 
 func (g *Git) commitFileMenu(m *ui.Menu, cm git.Commit, f git.ChangedFile) {
@@ -187,46 +235,46 @@ func (g *Git) revertCommitFile(cm git.Commit, f git.ChangedFile) {
 	}, func() { g.reloadBuffers(paths) })
 }
 
-func (g *Git) commitInfo(cm git.Commit, contains []string, focus func(string)) {
+func (g *Git) commitInfo(cm git.Commit, contains func() []string, focus func(string)) {
 	c := ui.Current()
 	p := token.Of()
 	now := c.Now()
-	// TODO(mygo 1.0): .Padding(token.PadView.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(token.GapStack.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Width(style.Fill), style.Padding(token.PadView.Px()), style.Gap(token.GapStack.Px())).Children(func() {
-		token.TextStrong.Apply(ui.Text(cm.Subject)).TextColor(p.Text.Primary).Wrap().Selectable()
+		token.TextStrong.Apply(ui.Text(cm.Subject)).Style(style.TextColor(p.Text.Primary), style.Wrap(true)).Selectable()
 		if body := strings.TrimSpace(cm.Body); body != "" {
 			paragraph(body).Selectable()
 		}
-		// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			token.TextMono.Apply(ui.Text(cm.OID)).TextColor(p.Text.Secondary).Selectable()
-			if iconButton("Copy Hash", icons.Copy, false) {
-				c.WriteClipboard(cm.OID)
-			}
+			token.TextMono.Apply(ui.Text(cm.OID)).Style(style.TextColor(p.Text.Secondary)).Selectable()
+			iconButton("Copy Hash", icons.Copy, nil, func() { c.WriteClipboard(cm.OID) })
 		})
 		secondary(fmt.Sprintf("%s <%s>, %s", cm.Author, cm.AuthorEmail, formatTime(cm.AuthorTime, now))).Style(style.Wrap(true)).Selectable()
 		if cm.Committer != "" && cm.Committer != cm.Author {
 			secondary(fmt.Sprintf("Committed by %s, %s", cm.Committer, formatTime(cm.CommitTime, now))).Style(style.Wrap(true))
 		}
 		if len(cm.Parents) > 0 {
-			// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				secondary("Parents:")
 				for _, parent := range cm.Parents {
-					if smallButton(shortHash(parent), focus == nil) && focus != nil {
-						focus(parent)
-					}
+					smallButton(shortHash(parent), func() bool { return focus == nil }, func() {
+						if focus != nil {
+							focus(parent)
+						}
+					})
 				}
 			})
 		}
-		if len(contains) > 0 {
-			shown := contains[:min(len(contains), containsShown)]
-			label := "In " + strings.Join(shown, ", ")
-			if more := len(contains) - len(shown); more > 0 {
-				label += fmt.Sprintf(" and %d more", more)
-			}
-			secondary(label).Style(style.Wrap(true))
+		if contains != nil {
+			secondary(func() string { return containedIn(contains()) }).Style(style.Wrap(true)).Hidden(func() bool { return len(contains()) == 0 })
 		}
 	})
+}
+
+func containedIn(contains []string) string {
+	shown := contains[:min(len(contains), containsShown)]
+	label := "In " + strings.Join(shown, ", ")
+	if more := len(contains) - len(shown); more > 0 {
+		label += fmt.Sprintf(" and %d more", more)
+	}
+	return label
 }

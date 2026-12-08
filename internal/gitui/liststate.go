@@ -74,6 +74,11 @@ func (s *listState[T]) current() (T, bool) {
 	return items[i], true
 }
 
+func (s *listState[T]) hasSelection() bool {
+	i := s.selected.Get()
+	return i >= 0 && i < len(s.items.Get())
+}
+
 func (s *listState[T]) clampSelection() {
 	n, i := len(s.items.Peek()), s.selected.Peek()
 	if i >= n || (i < 0 && n > 0) {

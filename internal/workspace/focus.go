@@ -17,16 +17,17 @@ const (
 
 type focusFlags struct {
 	side, panel bool
-	want        part
+	sideIn      *ui.Signal[bool]
+	want        *ui.Signal[part]
 }
 
 func (w *Workspace) parts() []part {
 	var out []part
-	if !w.sidebarHidden {
+	if !w.sidebarHidden.Peek() {
 		out = append(out, partSide)
 	}
 	out = append(out, partEditor)
-	if w.tools.panelOpen && len(w.tools.panels) > 0 {
+	if w.panelOpen() && len(w.tools.panels) > 0 {
 		out = append(out, partPanel)
 	}
 	return out
@@ -59,11 +60,11 @@ func (w *Workspace) cyclePart(delta int) {
 func (w *Workspace) focusPart(p part) {
 	switch {
 	case p == partEditor:
-		w.focusTab = w.active.ActiveTab()
-	case p == partSide && focusView(findView(w.tools.sideViews, w.tools.side)):
-	case p == partPanel && focusView(findView(w.tools.panels, w.tools.panel)):
+		w.focusTab.Set(w.active.ActiveTab())
+	case p == partSide && focusView(findView(w.tools.sideViews, w.tools.side.Peek())):
+	case p == partPanel && focusView(findView(w.tools.panels, w.tools.panel.Peek())):
 	default:
-		w.focus.want = p
+		w.focus.want.Set(p)
 	}
 }
 
@@ -77,7 +78,7 @@ func (w *Workspace) focusExplorerTree() bool {
 }
 
 func (w *Workspace) FocusSideBar() {
-	w.FocusSideView(w.tools.side)
+	w.FocusSideView(w.tools.side.Peek())
 }
 
 func (w *Workspace) FocusSideView(id string) {
@@ -86,8 +87,23 @@ func (w *Workspace) FocusSideView(id string) {
 }
 
 func (w *Workspace) takeFocus(p part, el ui.Element) {
-	if w.focus.want == p {
-		w.focus.want = partNone
-		el.Focus()
+	c := ui.Current()
+	ui.Watch(w.focus.want.Get, func(want, _ part) {
+		if want != p {
+			return
+		}
+		w.focus.want.Set(partNone)
+		c.Post(func() { el.Focus() })
+	})
+}
+
+func (w *Workspace) trackFocus(el ui.Element, flag *bool, within *ui.Signal[bool]) {
+	set := func(in bool) {
+		*flag = in
+		if within != nil {
+			within.Set(in)
+		}
 	}
+	ui.Watch(el.FocusWithin, func(in, _ bool) { set(in) })
+	ui.OnCleanup(func() { set(false) })
 }

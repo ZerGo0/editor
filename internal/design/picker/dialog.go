@@ -46,8 +46,12 @@ func Dialog[L ui.StringValue](label L, o DialogOptions, body func()) {
 			if o.Layout != nil {
 				place(panel, o.Layout, win)
 			} else {
-				panel.Style(s.MaxWidth(token.SearchPopupWidth.Px()), s.MaxHeight(func() float32 {
-					return max(win.Get().Height-2*token.GapControl.Px(), 0)
+				panel.Style(s.MaxWidth(token.SearchPopupWidth.Px()), s.MaxHeight(func() s.Length {
+					height := win.Get().Height
+					if height <= 0 {
+						return s.Fill
+					}
+					return s.Px(max(height-2*token.GapControl.Px(), 0))
 				}))
 			}
 			panel.OnPressOutside(closeDialog)
@@ -71,7 +75,7 @@ func Dialog[L ui.StringValue](label L, o DialogOptions, body func()) {
 }
 
 func Header(left, right func()) ui.Element {
-	return ui.Row().Style(headerShape).Children(func() {
+	return ui.Row().Style(headerShape).Role(ui.RoleNone).Children(func() {
 		ui.Row().Style(headerLeftShape).Children(left)
 		if right != nil {
 			ui.Row().Style(headerRightShape).Children(right)

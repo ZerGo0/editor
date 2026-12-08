@@ -5,10 +5,12 @@ import (
 
 	"github.com/ZerGo0/editor/internal/problems"
 	"github.com/ZerGo0/editor/internal/session"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestOpenEditorAtIndexAndLast(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	b := newFilesBed(t)
 	b.open("a.txt", "b.txt", "c.txt")
 	b.w.OpenEditorAtIndex(0)
@@ -26,6 +28,7 @@ func TestOpenEditorAtIndexAndLast(t *testing.T) {
 
 func TestMaximizeEditorGroupShowsOnlyTheActiveGroup(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	b := newGroupsBed(t)
 	b.focusGroup(0)
 	b.w.ToggleMaximizeEditorGroup()
@@ -48,15 +51,16 @@ func TestMaximizeEditorGroupShowsOnlyTheActiveGroup(t *testing.T) {
 
 func TestHideToolWindowsTogglesSideBarAndPanel(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	b := newFilesBed(t)
 	b.open("a.txt")
-	b.w.tools.panelOpen = true
+	b.w.tools.panelHidden.Set(false)
 	b.w.ToggleHideToolWindows()
-	if !b.w.sidebarHidden || b.w.tools.panelOpen {
+	if !b.w.sidebarHidden.Peek() || b.w.panelOpen() {
 		t.Fatal("the side bar and panel must hide")
 	}
 	b.w.ToggleHideToolWindows()
-	if b.w.sidebarHidden || !b.w.tools.panelOpen {
+	if b.w.sidebarHidden.Peek() || !b.w.panelOpen() {
 		t.Fatal("the side bar and panel must come back")
 	}
 }

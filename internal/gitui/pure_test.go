@@ -347,14 +347,14 @@ func TestHashHitDoesNotShiftLaterPages(t *testing.T) {
 	g, h := newFakeGit(t, r)
 	g.SetSettings(Settings{LogPageSize: 2})
 	s := newLogState(g, "")
-	s.applied.text = "abcd3"
+	s.applied.Set(logFilter{text: "abcd3", branch: s.defaultBranch()})
 	s.reload()
-	for !s.done {
-		h.drain(t, func() bool { return !s.loading })
+	for !s.done.Peek() {
+		h.drain(t, func() bool { return !s.loading.Peek() })
 		s.loadPage()
 	}
 	var got []string
-	for _, c := range s.commits {
+	for _, c := range s.data.Peek().commits {
 		got = append(got, c.OID)
 	}
 	if want := []string{"abcd3", "abcd0", "abcd1", "abcd2", "abcd4"}; !slices.Equal(got, want) {
@@ -377,7 +377,7 @@ func TestLogHelpers(t *testing.T) {
 	if o := s.options(10); !o.All || o.Skip != 10 || o.Max != defaultLogPageSize {
 		t.Fatalf("options = %+v", o)
 	}
-	s.applied = logFilter{branch: "dev", author: "ada", path: "x"}
+	s.applied.Set(logFilter{branch: "dev", author: "ada", path: "x"})
 	if o := s.options(0); o.All || o.Revs[0] != "dev" || o.Author != "ada" || o.Paths[0] != "x" {
 		t.Fatalf("filtered options = %+v", o)
 	}
@@ -388,7 +388,7 @@ func TestLogHelpers(t *testing.T) {
 	if o := h.options(0); o.All || !o.Follow || o.Paths[0] != "f.go" {
 		t.Fatalf("history options = %+v", o)
 	}
-	s.commits = []git.Commit{{OID: "c", Parents: []string{"b"}}, {OID: "b", Parents: []string{"a"}}, {OID: "a"}}
+	s.data.Set(logData{commits: []git.Commit{{OID: "c", Parents: []string{"b"}}, {OID: "b", Parents: []string{"a"}}, {OID: "a"}}})
 	if s.childOf("a") != 1 || s.childOf("c") != -1 {
 		t.Fatal("childOf wrong")
 	}

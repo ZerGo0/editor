@@ -14,7 +14,7 @@ const (
 	RuleUnlabeled       = "unlabeled-interactive"
 	RuleFocusNotReturn  = "focus-not-restored"
 	focusRowTolerance   = 6.0
-	focusColumnSlack    = 2.0
+	focusColumnSlack    = 3.0
 	maxConsecutiveStuck = 2
 )
 

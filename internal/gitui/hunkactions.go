@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -32,25 +33,15 @@ func (h *hunkOps) enabled() bool {
 }
 
 func (h *hunkOps) render(bar ui.Element, a *editor.DiffHunkActions) {
-	busy := h.g.busy.Get() != ""
-	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
-	bar.Gap(token.GapInline.Px()).Children(func() {
+	bar.Style(s.Gap(token.GapInline.Px())).Children(func() {
 		switch h.src.kind {
 		case diffWorkTree:
-			if iconButton(stageBlockLabel, icons.Plus, busy) {
-				h.apply(a.Hunk, false, true, false)
-			}
-			if iconButton(revertBlockLabel, icons.Undo, busy) {
-				h.revert(a)
-			}
+			iconButton(stageBlockLabel, icons.Plus, h.g.isBusy, func() { h.apply(a.Hunk, false, true, false) })
+			iconButton(revertBlockLabel, icons.Undo, h.g.isBusy, func() { h.revert(a) })
 		case diffStaged:
-			if iconButton(unstageBlockLabel, icons.Minus, busy) {
-				h.apply(a.Hunk, true, true, true)
-			}
+			iconButton(unstageBlockLabel, icons.Minus, h.g.isBusy, func() { h.apply(a.Hunk, true, true, true) })
 		case diffHead:
-			if iconButton(revertBlockLabel, icons.Undo, busy) {
-				h.revert(a)
-			}
+			iconButton(revertBlockLabel, icons.Undo, h.g.isBusy, func() { h.revert(a) })
 		}
 	})
 }

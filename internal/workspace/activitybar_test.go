@@ -65,7 +65,7 @@ func TestActivityBarSearchIsActiveWhileTheDialogShowsTheTextTab(t *testing.T) {
 
 func TestActivityBarSearchOpensTheTextTabOnClick(t *testing.T) {
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
-	tt := ui.NewTester(func() { w.activityBar(nil, false) }, activityTestWidth, activityTestHeight)
+	tt := ui.NewTester(func() { w.activityBar(func() bool { return false }) }, activityTestWidth, activityTestHeight)
 	tt.Frame()
 	tab, ok := tt.AccessByRole(ui.RoleTab, searchActivityLabel)
 	if !ok {
@@ -74,7 +74,7 @@ func TestActivityBarSearchOpensTheTextTabOnClick(t *testing.T) {
 	if explorer, _ := tt.AccessByRole(ui.RoleTab, "Explorer"); !(explorer.Bounds.X < tab.Bounds.X) {
 		t.Fatal("Search is not placed after Explorer")
 	}
-	tt.ClickAt(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2})
 	if !w.search.dialog.IsOpen() || w.search.dialog.Tab() != finder.TabText {
 		t.Fatalf("click did not open Search Everywhere on the Text tab: open %v tab %v", w.search.dialog.IsOpen(), w.search.dialog.Tab())
 	}

@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -42,6 +44,12 @@ func codeKeyHarness(t *testing.T, ids []string, entries []keymap.Entry) (*Worksp
 	return w, tt, ran
 }
 
+func typeKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, text string) {
+	tt.KeyPress(mods, key)
+	tt.Type(text)
+	tt.KeyRelease(mods, key)
+}
+
 func pressCode(tt *ui.Tester, code ui.KeyCode) {
 	tt.CodeDown(0, code)
 	tt.CodeUp(0, code)
@@ -49,19 +57,25 @@ func pressCode(tt *ui.Tester, code ui.KeyCode) {
 
 func focusedText(tt *ui.Tester) (string, bool) {
 	var fields []ui.AccessInfo
+	var dialog ui.Rect
 	optionFocused := false
 	for _, a := range tt.AccessAll() {
 		switch {
 		case a.Focused && a.Role == ui.RoleTextField:
 			return a.Value, true
-		case a.Focused && a.Role == ui.RoleOption:
+		case a.Focused && a.Role == ui.RoleListItem:
 			optionFocused = true
+		case a.Role == ui.RoleDialog:
+			dialog = a.Bounds
 		case a.Role == ui.RoleTextField:
 			fields = append(fields, a)
 		}
 	}
-	if optionFocused && len(fields) == 1 {
-		return fields[0].Value, true
+	if optionFocused {
+		fields = slices.DeleteFunc(fields, func(a ui.AccessInfo) bool { return !dialog.Contains(ui.Point{X: a.Bounds.X, Y: a.Bounds.Y}) })
+		if len(fields) == 1 {
+			return fields[0].Value, true
+		}
 	}
 	return "", false
 }
@@ -74,7 +88,7 @@ type keyContext struct {
 
 func keyContexts() []keyContext {
 	return []keyContext{
-		{"editor", "editorTextFocus && !inQuickOpen", func(w *Workspace, tt *ui.Tester) { tt.ClickAt(editorX, editorY) }},
+		{"editor", "editorTextFocus && !inQuickOpen", func(w *Workspace, tt *ui.Tester) { tt.ClickAt(ui.Point{X: editorX, Y: editorY}) }},
 		{"explorer", "filesExplorerFocus", func(w *Workspace, tt *ui.Tester) { w.tree.Focus() }},
 		{"panel", "panelFocus", func(w *Workspace, tt *ui.Tester) {
 			w.ShowPanel(FindPanel)
@@ -85,7 +99,7 @@ func keyContexts() []keyContext {
 		{"search everywhere", "inQuickOpen", func(w *Workspace, tt *ui.Tester) { w.QuickOpen() }},
 		{"recent files", "inQuickOpen", func(w *Workspace, tt *ui.Tester) { w.ShowRecentFiles() }},
 		{"find widget", "textInputFocus && !inQuickOpen", func(w *Workspace, tt *ui.Tester) {
-			tt.ClickAt(editorX, editorY)
+			tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 			tt.Frame()
 			tt.Key(ui.Cmd, ui.KeyF)
 		}},
@@ -162,7 +176,7 @@ func TestCodeKeyDoesNotRunWhileTheKeybindingEditorRecordsIt(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	row, _ := tt.Find("test.target")
-	tt.Move(row.X+hoverOffset, row.Y+hoverOffset)
+	tt.MoveTo(ui.Point{X: row.X + hoverOffset, Y: row.Y + hoverOffset})
 	tt.Frame()
 	if err := tt.Click("Add keybinding of test.target"); err != nil {
 		t.Fatal(err)
@@ -224,7 +238,7 @@ func TestCodeKeyTypesNothingWhereItIsBound(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	w.closeSearchPopups()
 	w.palette.Close()
-	tt.ClickAt(editorX, editorY)
+	tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 	tt.Frame()
 	tt.Frame()
 	before := tab.Editor.Buffer.String()
@@ -251,13 +265,13 @@ func TestCodeKeyChordsMixCodeAndLogicalStrokes(t *testing.T) {
 		tt.Frame()
 		tt.Key(ui.Cmd, ui.KeyK)
 		pressCode(tt, ui.CodeNumpadAdd)
-		if ran["test.codeSecond"] != 1 || ran["test.single"] != 0 || len(w.keys.pending) != 0 {
-			t.Errorf("%s: cmd+k numpad_add ran %v, pending %v", kc.name, ran, w.keys.pending)
+		if ran["test.codeSecond"] != 1 || ran["test.single"] != 0 || len(w.keys.pending.Peek()) != 0 {
+			t.Errorf("%s: cmd+k numpad_add ran %v, pending %v", kc.name, ran, w.keys.pending.Peek())
 		}
 		pressCode(tt, ui.CodeNumpadSubtract)
 		tt.Key(ui.Cmd, ui.KeyK)
-		if ran["test.codeFirst"] != 1 || len(w.keys.pending) != 0 {
-			t.Errorf("%s: numpad_subtract cmd+k ran %v, pending %v", kc.name, ran, w.keys.pending)
+		if ran["test.codeFirst"] != 1 || len(w.keys.pending.Peek()) != 0 {
+			t.Errorf("%s: numpad_subtract cmd+k ran %v, pending %v", kc.name, ran, w.keys.pending.Peek())
 		}
 		pressCode(tt, ui.CodeNumpadAdd)
 		if ran["test.single"] != 1 {
@@ -270,12 +284,11 @@ func TestCodeKeyTakenByTheEditorChordRunsOnce(t *testing.T) {
 	entries := []keymap.Entry{{Key: "cmd+k numpad_add", Command: "test.chord"}, {Key: "numpad_add", Command: "test.single"}}
 	w, tt, ran := codeKeyHarness(t, []string{"test.chord", "test.single"}, entries)
 	openTab(t, w, filepath.Join(w.Root, "a.go"))
-	tt.ClickAt(editorX, editorY)
+	tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
-	ev := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEqual, Code: ui.CodeNumpadAdd}
-	w.observeKey(ev)
-	if !w.editorInput(ev) {
+	w.observeKey(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEqual, Code: ui.CodeNumpadAdd})
+	if !w.editorInput(editor.InputEvent{Kind: editor.InputKeyDown, Key: ui.KeyEqual, Code: ui.CodeNumpadAdd}) {
 		t.Fatal("the editor did not take the second stroke of the chord")
 	}
 	tt.Frame()
@@ -315,7 +328,7 @@ func TestCodeKeyWithModifiersMatchesOnlyItsOwnStroke(t *testing.T) {
 	entries := []keymap.Entry{{Key: "numpad1", Command: "test.numpad"}, {Key: "cmd+1", Command: "test.digit"}}
 	w, tt, ran := codeKeyHarness(t, []string{"test.numpad", "test.digit"}, entries)
 	openTab(t, w, filepath.Join(w.Root, "a.go"))
-	tt.ClickAt(editorX, editorY)
+	tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 	tt.Frame()
 	tt.CodeDown(ui.Super, ui.CodeNumpad1)
 	tt.CodeUp(ui.Super, ui.CodeNumpad1)
@@ -344,9 +357,9 @@ func TestCodeKeyLabelsShowInPaletteRowsAndShortcutHints(t *testing.T) {
 
 func TestCodeKeyMenuItemShowsItsKeyWithoutClaimingAShortcut(t *testing.T) {
 	w, _, ran := codeKeyHarness(t, []string{codeCommand}, []keymap.Entry{{Key: "f13", Command: codeCommand}})
-	open := true
+	open := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
-		ui.Button("menu").PopoverMenuButton(func(m *ui.Menu) { w.commandItem(m, "Run It", codeCommand) }, ui.PopoverMenuButtonOptions{Open: &open})
+		ui.Button("menu").PopoverMenuButton(func(m *ui.Menu) { w.commandItem(m, "Run It", codeCommand) }, ui.PopoverMenuButtonOptions{Open: open})
 	}, testWideW, testViewH)
 	tt.Frame()
 	tt.Frame()
@@ -366,7 +379,7 @@ func TestCodeKeyBoundToAnEditorCommandRuns(t *testing.T) {
 	}
 	w, tt, ran := codeKeyHarness(t, []string{editorCommand}, []keymap.Entry{{Key: "f13", Command: editorCommand}})
 	openTab(t, w, filepath.Join(w.Root, "a.go"))
-	tt.ClickAt(editorX, editorY)
+	tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 	tt.Frame()
 	pressCode(tt, ui.CodeF13)
 	if ran[editorCommand] != 1 {
@@ -394,7 +407,7 @@ func TestBoundTypingKeyRunsInsteadOfTyping(t *testing.T) {
 			tt.Frame()
 			before := ran[logicalCommand]
 			start, _ := focusedText(tt)
-			tt.TypeKey(ui.Alt, ui.KeyJ, "∆")
+			typeKey(tt, ui.Alt, ui.KeyJ, "∆")
 			tt.Frame()
 			w.runPendingUpdates()
 			if text, _ := focusedText(tt); text != start || ran[logicalCommand] != before+1 {
@@ -403,7 +416,7 @@ func TestBoundTypingKeyRunsInsteadOfTyping(t *testing.T) {
 			if name == "find widget" {
 				continue
 			}
-			tt.TypeKey(ui.Shift|ui.Alt, ui.KeyK, "Ω")
+			typeKey(tt, ui.Shift|ui.Alt, ui.KeyK, "Ω")
 			tt.Frame()
 			w.runPendingUpdates()
 			if text, _ := focusedText(tt); text != start+"Ω" || ran[codeCommand] != 0 {
@@ -414,17 +427,17 @@ func TestBoundTypingKeyRunsInsteadOfTyping(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	w.closeSearchPopups()
 	w.palette.Close()
-	tt.ClickAt(editorX, editorY)
+	tt.ClickAt(ui.Point{X: editorX, Y: editorY})
 	tt.Frame()
 	tt.Frame()
 	before, ranBefore := tab.Editor.Buffer.String(), ran[logicalCommand]
-	tt.TypeKey(ui.Alt, ui.KeyJ, "∆")
+	typeKey(tt, ui.Alt, ui.KeyJ, "∆")
 	tt.Frame()
 	w.runPendingUpdates()
 	if got := tab.Editor.Buffer.String(); got != before || ran[logicalCommand] != ranBefore+1 {
 		t.Errorf("the editor typed the bound Alt+J (ran %d): %q", ran[logicalCommand]-ranBefore, got)
 	}
-	tt.TypeKey(ui.Alt, ui.KeyL, "¬")
+	typeKey(tt, ui.Alt, ui.KeyL, "¬")
 	tt.Frame()
 	if got := tab.Editor.Buffer.String(); !strings.Contains(got, "¬") {
 		t.Errorf("an unbound Alt+L must still type its character, got %q", got)

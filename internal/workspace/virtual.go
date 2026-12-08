@@ -104,7 +104,7 @@ func (w *Workspace) dropUnrestoredViews() {
 		}
 	}
 	clear(w.pendingViews)
-	w.focusTab = w.active.ActiveTab()
+	w.focusTab.Set(w.active.ActiveTab())
 }
 
 func (w *Workspace) dropUnusedViews(open map[string]bool) {
@@ -117,6 +117,7 @@ func (w *Workspace) dropUnusedViews(open map[string]bool) {
 		}
 	}
 }
+
 func (w *Workspace) dropTabs(g *layout.Group, gone []*layout.Tab) {
 	for _, t := range gone {
 		g.Close(g.Index(t))
@@ -124,4 +125,5 @@ func (w *Workspace) dropTabs(g *layout.Group, gone []*layout.Tab) {
 	if len(g.Tabs) == 0 && w.layout.Remove(g) && w.active == g {
 		w.active = w.layout.Groups()[0]
 	}
+	w.layoutChanged()
 }

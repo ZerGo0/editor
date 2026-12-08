@@ -161,6 +161,7 @@ func changeGroups(st *git.Status) [groupCount][]changeRow {
 		return out
 	}
 	add := func(gr group, files []git.FileStatus) {
+		out[gr] = slices.Grow(out[gr], len(files))
 		for _, f := range files {
 			out[gr] = append(out[gr], changeRow{group: gr, file: f})
 		}
@@ -325,6 +326,7 @@ func flattenChanges(groups [groupCount][]changeRow, tree bool, order sortKey, cl
 			continue
 		}
 		if !tree {
+			out = slices.Grow(out, len(rows))
 			for _, r := range sortRows(rows, order) {
 				out = append(out, fileEntry(r, 1))
 			}

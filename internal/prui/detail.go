@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo/ui"
@@ -91,6 +92,7 @@ type prData struct {
 func newPRData(number int) *prData {
 	return &prData{
 		number:       number,
+		md:           markdown.Options{Theme: detail.MarkdownTheme()},
 		ver:          ui.NewSignal(0),
 		viewed:       map[string]bool{},
 		busy:         ui.NewSignal(""),

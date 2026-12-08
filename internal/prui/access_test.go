@@ -65,7 +65,7 @@ func TestEveryControlHasAnAccessibleName(t *testing.T) {
 	requireNamedControls(t, "diff view", diffTester)
 
 	hs.p.openLogs(d, checkRow{Check: github.Check{Name: "build"}, JobID: 5})
-	hs.h.Pump(t, func() bool { return hs.p.logs["pr/acme/widgets/12/log/5"].state != nil })
+	hs.h.Pump(t, func() bool { return hs.p.logs["pr/acme/widgets/12/log/5"].state.Peek() != nil })
 	logs := viewTester(hs, "pr/acme/widgets/12/log/5")
 	if logs == nil {
 		t.Fatal("no log view")

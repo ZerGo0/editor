@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/ZerGo0/editor/internal/design/chrome"
@@ -49,13 +51,27 @@ func unsupportedReason(e *docEntry) string {
 	return ""
 }
 
+type problemsKey struct {
+	errors, warnings, infos int
+	hidden                  bool
+}
+
+type todoStatusKey struct {
+	count  int
+	hidden bool
+}
+
+type editorStatusKey struct {
+	tab              *layout.Tab
+	large, locked    bool
+	notUTF8, plain   bool
+	position, indent string
+	eol, language    string
+	hidden           uint32
+}
+
 func (w *Workspace) statusBar() {
 	p := token.Of()
-	// TODO(mygo 1.0): .Height(token.StatusBarHeight.Px() + token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Padding(token.PadInputX.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(p.Layer.StatusBar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .BorderWidth(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .BorderColor(p.Border.Default) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	bar := ui.Row().Style(s.Height(token.StatusBarHeight.Px()+token.BorderWidth.Px()), s.Padding(0, token.PadInputX.Px()), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Background(p.Layer.StatusBar), s.BorderColor(p.Border.Default), s.BorderWidth(token.BorderWidth.Px(), 0, 0, 0)).
 		Role(ui.RoleToolbar).Label("Status Bar")
 	bar.ContextMenu(w.statusMenu)
@@ -65,60 +81,127 @@ func (w *Workspace) statusBar() {
 				for _, fn := range w.statusLeft {
 					fn()
 				}
-				if !w.statusHidden[statusProblems] {
-					w.problemsStatus()
-				}
-				if !w.statusHidden[statusTODO] {
-					n := w.todoCount()
-					chrome.StatusParts(plural.Count(n, "TODO comment", "TODO comments"), []chrome.StatusPart{{Icon: icons.Todo, Text: strconv.Itoa(n)}},
-						chrome.StatusOptions{ID: "todo", Command: todoID, Tooltip: "Toggle TODO", OnClick: func() { w.togglePanel(TODOPanel) }})
-				}
-				if hint := w.chordHint(); hint != "" {
-					chrome.StatusItem(hint, chrome.StatusOptions{ID: "chord", Tooltip: hint})
-				}
+				ui.DynamicOn(w.problemsKeyOf, w.problemsStatus)
+				ui.DynamicOn(w.todoKeyOf, w.todoStatus)
+				ui.DynamicOn(w.chordHint, func(hint string) {
+					if hint != "" {
+						chrome.StatusItem(hint, chrome.StatusOptions{ID: "chord", Tooltip: hint})
+					}
+				})
 			})
 		})
 		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 			ui.Row().Style(s.Height(s.Fill), s.Align(s.Center)).Children(func() {
 				w.gitBlameStatus()
-				w.activeStatus()
+				ui.DynamicOn(w.editorStatusOf, w.activeStatus)
 				w.notificationsStatus()
 			})
 		})
 	})
 }
 
-func (w *Workspace) activeStatus() {
+func (w *Workspace) statusMask() uint32 {
+	hidden := w.statusHidden.Get()
+	var mask uint32
+	for i, name := range statusItems {
+		if hidden[name] {
+			mask |= 1 << i
+		}
+	}
+	return mask
+}
+
+func statusIsHidden(mask uint32, name string) bool {
+	return mask&(1<<slices.Index(statusItems, name)) != 0
+}
+
+func (w *Workspace) todoKeyOf() todoStatusKey {
+	w.activity.Get()
+	return todoStatusKey{count: w.todoCount(), hidden: w.statusHidden.Get()[statusTODO]}
+}
+
+func (w *Workspace) todoStatus(k todoStatusKey) {
+	if k.hidden {
+		return
+	}
+	chrome.StatusParts(plural.Count(k.count, "TODO comment", "TODO comments"), []chrome.StatusPart{{Icon: icons.Todo, Text: strconv.Itoa(k.count)}},
+		chrome.StatusOptions{ID: "todo", Command: todoID, Tooltip: "Toggle TODO", OnClick: func() { w.togglePanel(TODOPanel) }})
+}
+
+func (w *Workspace) editorStatusOf() editorStatusKey {
+	w.activity.Get()
+	k := editorStatusKey{hidden: w.statusMask()}
 	tab := w.active.ActiveTab()
-	if d := w.docOf(tab); d != nil && d.Large != nil {
+	d := w.docOf(tab)
+	if d != nil && d.Large != nil {
+		k.large = true
+		return k
+	}
+	if tab == nil || tab.Editor == nil {
+		return k
+	}
+	st := tab.Editor
+	pos := st.CursorPos()
+	k.tab = tab
+	k.position = fmt.Sprintf("Ln %d, Col %d", pos.Line+1, pos.Col+1)
+	if n := len(st.Selections()); n > 1 {
+		k.position += fmt.Sprintf(" (%d selections)", n)
+	}
+	k.indent = indentLabel(effectiveIndent(st))
+	k.eol = lineEndingNames[st.Buffer.LineEnding()]
+	k.language = plainTextName
+	if l := st.Buffer.Language(); l != nil {
+		k.language = l.Name
+	}
+	if d != nil {
+		k.locked, k.notUTF8, k.plain = d.Locked, d.NotUTF8, d.Kind == document.Plain
+	}
+	return k
+}
+
+func (w *Workspace) activeStatus(k editorStatusKey) {
+	if k.large {
 		chrome.StatusItem(largeFileText, chrome.StatusOptions{ID: "large", Tooltip: largeFileTip})
 		return
 	}
-	if tab != nil && tab.Editor != nil {
-		w.editorStatus(tab)
+	if k.tab != nil {
+		w.editorStatus(k)
 	}
 }
 
 func (w *Workspace) statusMenu(m *ui.Menu) {
+	hidden := w.statusHidden.Peek()
 	for _, name := range statusItems {
-		shown := !w.statusHidden[name]
-		// TODO(mygo 1.0): this handler changes w.statusHidden[name], which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		shown := !hidden[name]
 		m.Item(name).Checked(shown).OnClick(func() {
-			w.statusHidden[name] = shown
+			next := maps.Clone(w.statusHidden.Peek())
+			if next == nil {
+				next = map[string]bool{}
+			}
+			next[name] = shown
+			w.statusHidden.Set(next)
 		})
 	}
 }
 
-func (w *Workspace) problemsStatus() {
+func (w *Workspace) problemsKeyOf() problemsKey {
+	w.activity.Get()
 	counts := w.problemCounts()
+	return problemsKey{errors: counts[problems.Error], warnings: counts[problems.Warning], infos: counts[problems.Info], hidden: w.statusHidden.Get()[statusProblems]}
+}
+
+func (w *Workspace) problemsStatus(k problemsKey) {
+	if k.hidden {
+		return
+	}
 	parts := []chrome.StatusPart{
-		{Icon: icons.Error, Text: strconv.Itoa(counts[problems.Error]), Tone: token.ToneError},
-		{Icon: icons.Warning, Text: strconv.Itoa(counts[problems.Warning]), Tone: token.ToneWarning},
+		{Icon: icons.Error, Text: strconv.Itoa(k.errors), Tone: token.ToneError},
+		{Icon: icons.Warning, Text: strconv.Itoa(k.warnings), Tone: token.ToneWarning},
 	}
-	if n := counts[problems.Info]; n > 0 {
-		parts = append(parts, chrome.StatusPart{Icon: icons.Info, Text: strconv.Itoa(n), Tone: token.ToneInfo})
+	if k.infos > 0 {
+		parts = append(parts, chrome.StatusPart{Icon: icons.Info, Text: strconv.Itoa(k.infos), Tone: token.ToneInfo})
 	}
-	label := "Problems: " + plural.Count(counts[problems.Error], "error", "errors") + ", " + plural.Count(counts[problems.Warning], "warning", "warnings")
+	label := "Problems: " + plural.Count(k.errors, "error", "errors") + ", " + plural.Count(k.warnings, "warning", "warnings")
 	chrome.StatusParts(label, parts, chrome.StatusOptions{ID: "problems", Command: problemsID, OnClick: w.toggleProblems,
 		Tooltip: "Toggle Problems"})
 }
@@ -128,7 +211,7 @@ func (w *Workspace) toggleProblems() {
 }
 
 func (w *Workspace) togglePanel(id string) {
-	if w.tools.panelOpen && w.tools.panel == id {
+	if w.panelOpen() && w.tools.panel.Peek() == id {
 		w.TogglePanel()
 		return
 	}
@@ -148,44 +231,31 @@ func (w *Workspace) problemCounts() map[problems.Severity]int {
 	return out
 }
 
-func (w *Workspace) editorStatus(tab *layout.Tab) {
-	st := tab.Editor
-	buf := st.Buffer
-	if !w.statusHidden[statusPosition] {
-		pos := st.CursorPos()
-		text := fmt.Sprintf("Ln %d, Col %d", pos.Line+1, pos.Col+1)
-		if n := len(st.Selections()); n > 1 {
-			text += fmt.Sprintf(" (%d selections)", n)
-		}
-		chrome.StatusItem(text, chrome.StatusOptions{ID: "position", Command: gotoLineID, Tooltip: "Go to Line/Column"})
+func (w *Workspace) editorStatus(k editorStatusKey) {
+	tab := k.tab
+	if !statusIsHidden(k.hidden, statusPosition) {
+		chrome.StatusItem(k.position, chrome.StatusOptions{ID: "position", Command: gotoLineID, Tooltip: "Go to Line/Column"})
 	}
-	if !w.statusHidden[statusIndent] {
-		indent := indentLabel(effectiveIndent(st))
-		chrome.StatusItem(indent, chrome.StatusOptions{ID: "indent", Label: statusIndent + ": " + indent, Tooltip: "Select Indentation", Menu: func(m *ui.Menu) { w.indentMenu(m, tab) }})
+	if !statusIsHidden(k.hidden, statusIndent) {
+		chrome.StatusItem(k.indent, chrome.StatusOptions{ID: "indent", Label: statusIndent + ": " + k.indent, Tooltip: "Select Indentation", Menu: func(m *ui.Menu) { w.indentMenu(m, tab) }})
 	}
-	d := w.doc(tab.Path)
-	if d != nil && d.Locked {
+	if k.locked {
 		chrome.StatusItem(readOnlyText, chrome.StatusOptions{ID: "read-only", Icon: icons.Lock, Tooltip: lockedTooltip})
 	}
-	if !w.statusHidden[statusEncoding] {
+	if !statusIsHidden(k.hidden, statusEncoding) {
 		text := "UTF-8"
-		if d != nil && d.NotUTF8 {
+		if k.notUTF8 {
 			text = "Read-only (not UTF-8)"
 		}
 		chrome.StatusItem(text, chrome.StatusOptions{ID: "encoding", Tooltip: encodingTip})
 	}
-	if d != nil && d.Kind == document.Plain {
+	if k.plain {
 		chrome.StatusItem(plainFileText, chrome.StatusOptions{ID: "plain", Tooltip: plainFileTip})
 	}
-	if !w.statusHidden[statusLineEnding] {
-		eol := lineEndingNames[buf.LineEnding()]
-		chrome.StatusItem(eol, chrome.StatusOptions{ID: "eol", Label: statusLineEnding + ": " + eol, Tooltip: "Select End of Line Sequence", Menu: func(m *ui.Menu) { w.lineEndingMenu(m, tab) }})
+	if !statusIsHidden(k.hidden, statusLineEnding) {
+		chrome.StatusItem(k.eol, chrome.StatusOptions{ID: "eol", Label: statusLineEnding + ": " + k.eol, Tooltip: "Select End of Line Sequence", Menu: func(m *ui.Menu) { w.lineEndingMenu(m, tab) }})
 	}
-	if !w.statusHidden[statusLanguage] {
-		lang := plainTextName
-		if l := buf.Language(); l != nil {
-			lang = l.Name
-		}
-		chrome.StatusItem(lang, chrome.StatusOptions{ID: "language", Label: statusLanguage + ": " + lang, Tooltip: "Select Language Mode", OnClick: w.ChangeLanguage})
+	if !statusIsHidden(k.hidden, statusLanguage) {
+		chrome.StatusItem(k.language, chrome.StatusOptions{ID: "language", Label: statusLanguage + ": " + k.language, Tooltip: "Select Language Mode", OnClick: w.ChangeLanguage})
 	}
 }

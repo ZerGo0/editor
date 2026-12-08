@@ -2,7 +2,6 @@ package resources
 
 import (
 	"testing"
-	"testing/fstest"
 )
 
 func TestLogoParses(t *testing.T) {
@@ -12,15 +11,15 @@ func TestLogoParses(t *testing.T) {
 }
 
 func TestBundledFontsExist(t *testing.T) {
-	entries, err := fonts.ReadDir(fontDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("bundled fonts = %v, %v", entries, err)
+	for i, data := range [][]byte{fontRegular, fontBold, fontItalic, fontBoldItalic, skeletonFont} {
+		if len(data) == 0 {
+			t.Fatalf("bundled font %d is empty", i)
+		}
 	}
 }
 
 func TestRegisterFontsRejectsBadData(t *testing.T) {
-	bad := fstest.MapFS{fontDir + "/Broken" + fontExt: {Data: []byte("not a font")}}
-	if err := registerFonts(bad); err == nil {
+	if err := registerFonts([][]byte{[]byte("not a font")}); err == nil {
 		t.Fatal("broken font data registered without an error")
 	}
 }

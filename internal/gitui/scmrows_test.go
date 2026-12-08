@@ -63,6 +63,18 @@ func TestChangesViewIsAListByDefault(t *testing.T) {
 	}
 }
 
+func TestChangeEntriesAreBuiltAgainOnlyWhenTheirInputsChange(t *testing.T) {
+	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Files: []git.FileStatus{{Path: "src/a.go", Index: '.', WorkTree: 'M'}}}})
+	first := g.changes.current()
+	if again := g.changes.current(); &again[0] != &first[0] {
+		t.Error("entries were built again with the same inputs")
+	}
+	g.changes.setTree(true)
+	if tree := g.changes.current(); &tree[0] == &first[0] {
+		t.Error("entries were not built again after the layout changed")
+	}
+}
+
 func TestDiscardQuestionsMatchVSCode(t *testing.T) {
 	tracked := []changeRow{rowOf(groupChanges, "dir/a.go", '.', 'M')}
 	if q := trackedQuestion(tracked); q.message != "Are you sure you want to discard changes in 'a.go'?" || q.action != "Discard File" {

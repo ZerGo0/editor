@@ -199,6 +199,7 @@ func doubleClicked(ev ui.PointerEvent) bool {
 func (r tabRenderer) item(tab ui.Element, i int) {
 	p, o := r.p, r.o
 	at := func() Tab { return itemAt(r.tabs, i) }
+	shown := ui.NewMemoFunc(at, sameTab)
 	active := func() bool { return r.selected.Get() == i }
 	idle := s.Hover(s.Background(p.List.Hover), list.Outline(p.List.HoverOutline))
 	chosen := s.Of(s.Background(p.List.InactiveSelection), list.Outline(p.List.SelectionOutline))
@@ -222,7 +223,7 @@ func (r tabRenderer) item(tab ui.Element, i int) {
 			dropMark(p, o.Drop(i, tab))
 		}
 		ui.Dynamic(func() {
-			t := at()
+			t := shown.Get()
 			ui.Untrack(func() struct{} {
 				r.content(t, i)
 				return struct{}{}
@@ -287,6 +288,11 @@ func (r tabRenderer) content(t Tab, i int) {
 	ui.Box().Style(endSlotShape).Children(func() {
 		ui.DynamicOn(func() bool { return r.selected.Get() == i }, func(active bool) { r.end(t, i, active) })
 	})
+}
+
+func sameTab(a, b Tab) bool {
+	return a.Label == b.Label && a.Description == b.Description && a.Tooltip == b.Tooltip && a.Icon == b.Icon && (a.Leading == nil) == (b.Leading == nil) &&
+		a.Git == b.Git && a.Dirty == b.Dirty && a.Preview == b.Preview && a.Pinned == b.Pinned && a.ReadOnly == b.ReadOnly && a.Deleted == b.Deleted
 }
 
 func (t Tab) accessName() string {

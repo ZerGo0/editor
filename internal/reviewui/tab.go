@@ -234,9 +234,20 @@ func (t *Tab) switchMode() {
 }
 
 func (t *Tab) View() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	c := ui.Current()
+	var root ui.Element
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).TabStop(false).FocusRing(false).Ref(&root).Children(func() {
 		t.toolbar()
 		ui.Show(t.done, t.final, t.workArea)
+	})
+	ui.Watch(t.Composing, func(open, was bool) {
+		if was && !open {
+			c.Post(func() {
+				if !c.Root().FocusWithin() {
+					root.Focus()
+				}
+			})
+		}
 	})
 	t.followPick()
 }

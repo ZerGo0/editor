@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo/ui"
@@ -62,6 +63,7 @@ func (i *Issues) dataFor(number int) *issueData {
 	d := i.details[number]
 	if d == nil {
 		d = newIssueData(number)
+		d.md.Theme = detail.MarkdownTheme()
 		d.md.Resolve = i.resolveReference
 		d.md.OnLink = i.openLink
 		i.details[number] = d

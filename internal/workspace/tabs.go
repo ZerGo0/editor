@@ -23,9 +23,10 @@ func (w *Workspace) openIn(g *layout.Group, path string, preview, focus bool) *l
 	w.active = g
 	w.touchRecent(path)
 	if focus {
-		w.focusTab = t
+		w.focusTab.Set(t)
 	}
 	w.dropUnused()
+	w.layoutChanged()
 	return t
 }
 
@@ -34,8 +35,9 @@ func (w *Workspace) activate(g *layout.Group, t *layout.Tab) {
 		g.Active = i
 	}
 	w.active = g
-	w.focusTab = t
+	w.focusTab.Set(t)
 	w.touchRecent(t.Path)
+	w.layoutChanged()
 }
 
 func (w *Workspace) CloseActiveTab() {
@@ -100,9 +102,10 @@ func (w *Workspace) removeTabs(g *layout.Group, tabs []*layout.Tab) {
 		w.active = w.layout.Groups()[0]
 	}
 	if t := w.active.ActiveTab(); t != nil {
-		w.focusTab = t
+		w.focusTab.Set(t)
 	}
 	w.dropUnused()
+	w.layoutChanged()
 }
 
 func unpinned(tabs []*layout.Tab, keep func(t *layout.Tab) bool) []*layout.Tab {
@@ -131,12 +134,14 @@ func (w *Workspace) closeAll(g *layout.Group) {
 func (w *Workspace) UnpinActive() {
 	if t := w.active.ActiveTab(); t != nil {
 		w.active.SetPinned(t, false)
+		w.layoutChanged()
 	}
 }
 
 func (w *Workspace) TogglePinActive() {
 	if t := w.active.ActiveTab(); t != nil {
 		w.active.SetPinned(t, !t.Pinned)
+		w.layoutChanged()
 	}
 }
 
@@ -152,13 +157,14 @@ func (w *Workspace) LastEditorInGroup() {
 
 func (w *Workspace) CycleTab(delta int) {
 	w.active.Cycle(delta)
-	w.focusTab = w.active.ActiveTab()
+	w.focusTab.Set(w.active.ActiveTab())
+	w.layoutChanged()
 }
 
 func (w *Workspace) ToggleSidebar() {
-	w.sidebarHidden = !w.sidebarHidden
+	w.sidebarHidden.Update(func(hidden bool) bool { return !hidden })
 }
 
 func (w *Workspace) CloseSidebar() {
-	w.sidebarHidden = true
+	w.sidebarHidden.Set(true)
 }

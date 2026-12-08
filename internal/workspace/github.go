@@ -34,6 +34,9 @@ func (w *Workspace) initGitHub() {
 	w.addSideView(toolView{id: GitHubView, title: "GitHub", command: "workbench.view.github", icon: icons.Github, view: w.githubView, badge: w.githubBadge, badgeTip: w.githubBadgeTip, focus: w.focusPullRequests})
 	w.statusLeft = append(w.statusLeft, w.githubStatusItems)
 	w.insights.todoList.EntryMenu = w.todoMenu
+	for _, id := range githubSections {
+		w.setCollapsed(&w.githubPanes, id, w.tools.collapsed[id])
+	}
 }
 
 func (w *Workspace) attachGitHub() {
@@ -93,7 +96,7 @@ func (w *Workspace) githubBadgeTip(int) string {
 }
 
 func (w *Workspace) focusPullRequests() bool {
-	if w.prs == nil || w.githubPanes.Collapsed[sectionPullRequests] {
+	if w.prs == nil || w.githubPanes.Collapsed.Peek()[sectionPullRequests] {
 		return false
 	}
 	return w.prs.FocusList()
@@ -113,23 +116,22 @@ func (w *Workspace) githubView() {
 		detail.Loading(loadingLabel)
 		return
 	}
-	if w.prs.StateView() {
-		return
-	}
-	if w.githubPanes.Collapsed == nil {
-		w.githubPanes.Collapsed = map[string]bool{}
-		for _, id := range githubSections {
-			w.githubPanes.Collapsed[id] = w.tools.collapsed[id]
-		}
-	}
+	ui.Show(func() bool { return !w.prs.Closed() && !w.prs.Ready() }, w.prs.StateView, w.githubStack)
+
+}
+
+func (w *Workspace) githubStack() {
 	pane.Stack(&w.githubPanes, []pane.Pane{
-		{ID: sectionPullRequests, Title: w.prs.Title(), Count: w.prs.Badge(), Actions: w.prs.SideActions, Body: w.prs.SideView},
-		{ID: sectionIssues, Title: w.issues.Title(), Count: w.issues.Badge(), Actions: w.issues.SideActions, Body: w.issues.SideView},
-		{ID: sectionNotifications, Title: w.prs.NotificationsTitle(), Count: w.prs.NotificationsBadge(), Actions: w.prs.NotificationsActions,
-			Busy: w.prs.NotificationsLoading(), Body: w.prs.NotificationsView},
+		{ID: sectionPullRequests, Title: w.prs.Title(), Count: w.prs.Badge, Actions: w.prs.SideActions, Body: w.prs.SideView},
+		{ID: sectionIssues, Title: w.issues.Title(), Count: w.issues.Badge, Actions: w.issues.SideActions, Body: w.issues.SideView},
+		{ID: sectionNotifications, Title: w.prs.NotificationsTitle(), Count: w.prs.NotificationsBadge, Actions: w.prs.NotificationsActions,
+			Busy: w.prs.NotificationsLoading, Body: w.prs.NotificationsView},
 	})
+}
+
+func (w *Workspace) syncGitHubCollapsed() {
 	for _, id := range githubSections {
-		w.tools.collapsed[id] = w.githubPanes.Collapsed[id]
+		w.tools.collapsed[id] = w.githubPanes.Collapsed.Peek()[id]
 	}
 }
 
@@ -139,10 +141,7 @@ func (w *Workspace) RunPullRequests(id string) {
 	}
 	if id == prui.ActionSearch {
 		w.ShowSideView(GitHubView)
-		w.tools.collapsed[sectionPullRequests] = false
-		if w.githubPanes.Collapsed != nil {
-			w.githubPanes.Collapsed[sectionPullRequests] = false
-		}
+		w.setCollapsed(&w.githubPanes, sectionPullRequests, false)
 	}
 	w.prs.Run(id)
 }

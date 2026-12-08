@@ -25,8 +25,13 @@ func TestCommandCenterIsCenteredFromTheFirstFrame(t *testing.T) {
 	var laidOut []ui.Rect
 	tt := ui.NewTester(func() {
 		w.View()
-		laidOut = append(laidOut, chrome.CommandCenterBounds())
+		ui.OnFrame(func(ui.Frame) bool {
+			laidOut = append(laidOut, chrome.CommandCenterBounds())
+			return true
+		}).Start()
 	}, testWideW, testViewH)
+	tt.Frame()
+	tt.Frame()
 	tt.Frame()
 	first, settled := laidOut[1], laidOut[len(laidOut)-1]
 	if first != settled {
@@ -46,11 +51,20 @@ func TestCmdClickOnTheCommandCenterShowsThePathOfTheFile(t *testing.T) {
 	w.OpenFile(file, false, true)
 	tt := ui.NewTester(w.View, testWideW, testViewH)
 	tt.Frame()
-	if err := tt.ClickWith(ui.Cmd, "Search Everywhere"); err != nil {
+	tt.HoldModifiers(ui.Cmd)
+	err := tt.Click("Search Everywhere")
+	tt.HoldModifiers(0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	menu := tt.Menu()
+	tt.Frame()
+	var menu []string
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleMenuItem {
+			menu = append(menu, a.Name)
+		}
+	}
 	if w.search.dialog.IsOpen() || len(menu) < 3 || !slices.Equal(menu[:2], []string{"a.txt", filepath.Base(root)}) || menu[len(menu)-1] != "/" {
 		t.Fatalf("Cmd-click menu = %v, search open %v", menu, w.search.dialog.IsOpen())
 	}

@@ -35,6 +35,7 @@ type Git struct {
 	paths   pathMap
 
 	snap    *ui.Signal[snapshot]
+	columns *ui.Signal[logWidths]
 	refresh refresher
 
 	writeMu sync.Mutex
@@ -57,6 +58,7 @@ type Git struct {
 	remotes    remotesState
 	change     changeState
 	caret      caretBlame
+	baseRev    *ui.Signal[int]
 
 	bases      map[string]*baseEntry
 	untracked  untrackedCache
@@ -93,6 +95,7 @@ func newGit(h Host, d deps) *Git {
 		phase:      ui.NewSignal(phaseLoading),
 		openErr:    ui.NewSignalFunc[error](nil, nil),
 		snap:       ui.NewSignalFunc(snapshot{}, nil),
+		columns:    ui.NewSignal(logWidths{}),
 		busy:       ui.NewSignal(""),
 		tasks:      ui.NewSignalFunc[[]*task](nil, nil),
 		clipboard:  ui.NewSignal(""),
@@ -114,7 +117,15 @@ func (g *Git) initViews() {
 	g.commit = newCommitState()
 	g.changes = newChangesState(g.changeEntries)
 	g.graph = newGraphState()
+	g.branches = newBranchesState()
+	g.picker = newQuickPickState()
+	g.push = newPushState()
+	g.shelf = newShelfState()
+	g.worktrees = newWorktreeState()
+	g.submodules = newSubmoduleState()
+	g.remotes = newRemotesState()
 	g.log = newLogState(g, "")
+	g.initDiffViews()
 	g.restoreState()
 	g.registerRestorers()
 }

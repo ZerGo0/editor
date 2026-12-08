@@ -110,7 +110,8 @@ func placeholderMerge() (base, ours, theirs string) {
 
 func (t *mergeTool) skeleton() {
 	if t.placeholder == nil {
-		t.placeholder = &mergeTool{g: t.g, rel: t.rel, rebasing: t.rebasing}
+		t.placeholder = newMergeTool(t.g, t.rel, "")
+		t.placeholder.rebasing = t.rebasing
 		t.placeholder.setup(placeholderMerge())
 	}
 	feedback.Skeleton("Loading conflict", func() {
@@ -133,9 +134,9 @@ func todoSkeleton(label string) {
 	boxFrame(func() {
 		feedback.Skeleton(label, func() {
 			for i := range list.SkeletonRows {
-				choice := string(git.ActionPick)
+				choice := ui.NewSignal(string(git.ActionPick))
 				todoRow().Key(i).Children(func() {
-					todoRowContent(placeholderOID(i), placeholderSubject(i), &choice, options)
+					todoRowContent(placeholderOID(i), func() string { return placeholderSubject(i) }, choice, options)
 				})
 			}
 		})

@@ -12,10 +12,36 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type submoduleState struct {
 	listState[git.Submodule]
+}
+
+type submoduleKind int
+
+const (
+	submoduleFailed submoduleKind = iota
+	submoduleLoading
+	submoduleEmpty
+	submoduleShown
+)
+
+func newSubmoduleState() submoduleState {
+	return submoduleState{listState: newListState[git.Submodule](false)}
+}
+
+func (s *submoduleState) kind() submoduleKind {
+	switch {
+	case s.err.Get() != nil:
+		return submoduleFailed
+	case s.loading.Get() && s.items.Get() == nil:
+		return submoduleLoading
+	case len(s.items.Get()) == 0:
+		return submoduleEmpty
+	}
+	return submoduleShown
 }
 
 const submoduleClean byte = ' '
@@ -36,13 +62,12 @@ func (g *Git) openSubmodules() {
 	if !g.ready() {
 		return
 	}
-	g.submodules = submoduleState{listState: openList[git.Submodule]()}
+	g.submodules.reopen()
 	g.loadSubmodules()
 }
 
 func (g *Git) loadSubmodules() {
 	s := &g.submodules
-	s.gen++
 	gen, r := s.begin(), g.repo
 	applog.Go(func() {
 		items, err := r.Submodules(g.ctx)
@@ -52,34 +77,28 @@ func (g *Git) loadSubmodules() {
 
 func (g *Git) submodulesDialog() {
 	s := &g.submodules
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(&s.open, "Submodules", token.DialogWidth, func() {
-		switch {
-		case s.err != nil:
-			errorState("Cannot list the submodules", s.err, g.loadSubmodules)
-		case s.loading && s.items == nil:
-			boxedSkeleton("Loading submodules", func(i int) list.Item {
-				return submoduleItem(git.Submodule{Path: placeholderPath(i), OID: placeholderOID(i), Status: submoduleClean})
-			})
-		case len(s.items) == 0:
-			emptyState("No submodules", "This repository has no submodules.")
-		default:
-			items := s.items
-			s.list.Key = func(i int) any { return items[i].Path }
-			s.list.Selected = &s.selected
-			boxedList(list.ViewOptions{Label: "Submodules", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
-		}
-		busy := g.busy.Get() != ""
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Submodules", token.DialogWidth, func() {
+		ui.DynamicOn(s.kind, func(k submoduleKind) {
+			switch k {
+			case submoduleFailed:
+				errorState("Cannot list the submodules", s.err.Peek(), g.loadSubmodules)
+			case submoduleLoading:
+				boxedSkeleton("Loading submodules", func(i int) list.Item {
+					return submoduleItem(git.Submodule{Path: placeholderPath(i), OID: placeholderOID(i), Status: submoduleClean})
+				})
+			case submoduleEmpty:
+				emptyState("No submodules", "This repository has no submodules.")
+			default:
+				boxedList(s.rows, listRowKey[git.Submodule],
+					list.ViewOptions[listRow[git.Submodule], int]{Label: "Submodules", Select: s.selected, RowLabel: func(r listRow[git.Submodule]) string { return r.Item.Path }},
+					func(r listRow[git.Submodule]) list.Item { return submoduleItem(r.Item) })
+			}
+		})
 		dialog.Actions(func() {
-			if button("Update", len(s.items) == 0 || busy) {
-				g.updateSubmodules()
-			}
+			button("Update", func() bool { return len(s.items.Get()) == 0 || g.isBusy() }, g.updateSubmodules)
 			design.Spacer()
-			if button("Close", false) {
-				s.open = false
-			}
+			button("Close", nil, func() { s.open.Set(false) })
 		})
 	})
 }

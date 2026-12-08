@@ -49,16 +49,35 @@ type refSpec struct {
 }
 
 type branchesState struct {
-	open    bool
-	query   string
-	input   quickinput.State
-	page    *branchEntry
-	actions quickinput.State
-	tags    []git.Tag
-	tagsErr error
-	loaded  bool
+	open    *ui.Signal[bool]
+	session *ui.Signal[int]
+	input   *quickinput.State
+	actions *quickinput.State
+	page    *ui.Signal[*branchEntry]
+	tags    *ui.Signal[[]git.Tag]
+	tagsErr *ui.Signal[error]
+	loaded  *ui.Signal[bool]
+	spec    *ui.Signal[refSpec]
 	gen     int
-	spec    refSpec
+}
+
+type pickPage struct {
+	session int
+	entry   *branchEntry
+}
+
+func newBranchesState() branchesState {
+	return branchesState{
+		open:    ui.NewSignal(false),
+		session: ui.NewSignal(0),
+		input:   quickinput.NewState(),
+		actions: quickinput.NewState(),
+		page:    ui.NewSignal[*branchEntry](nil),
+		tags:    ui.NewSignalFunc[[]git.Tag](nil, nil),
+		tagsErr: ui.NewSignalFunc[error](nil, nil),
+		loaded:  ui.NewSignal(false),
+		spec:    ui.NewSignalFunc(refSpec{}, nil),
+	}
 }
 
 type pickRow struct {
@@ -122,19 +141,23 @@ func (g *Git) openRefs(spec refSpec) {
 		return
 	}
 	s := &g.branches
-	s.open, s.query, s.page = true, "", nil
-	s.input, s.actions = quickinput.State{}, quickinput.State{}
-	s.tags, s.tagsErr = nil, nil
-	s.spec = spec
+	s.page.Set(nil)
+	s.input.Reset("")
+	s.actions.Reset("")
+	s.tags.Set(nil)
+	s.tagsErr.Set(nil)
 	if spec.withHead && g.status() != nil {
-		s.spec.query.head = g.status().OID
+		spec.query.head = g.status().OID
 	}
+	s.spec.Set(spec)
 	g.refreshNow()
 	needTags := spec.items == nil && slices.Contains(spec.query.kinds, kindTag)
-	s.loaded = !needTags
+	s.loaded.Set(!needTags)
 	if needTags {
 		g.loadTags()
 	}
+	s.session.Set(s.session.Peek() + 1)
+	s.open.Set(true)
 }
 
 func (g *Git) loadTags() {
@@ -145,7 +168,9 @@ func (g *Git) loadTags() {
 		tags, err := r.Tags(g.ctx)
 		g.post(func() {
 			if gen == s.gen {
-				s.tags, s.tagsErr, s.loaded = tags, err, true
+				s.tagsErr.Set(err)
+				s.tags.Set(tags)
+				s.loaded.Set(true)
 			}
 		})
 	})
@@ -167,36 +192,37 @@ func (g *Git) currentRefSkip() map[string]bool {
 func (g *Git) pickRows() []pickRow {
 	c := ui.Current()
 	s := &g.branches
-	text := strings.TrimSpace(s.query)
-	if s.spec.items != nil {
+	spec, query := s.spec.Get(), s.input.Query.Get()
+	text := strings.TrimSpace(query)
+	if spec.items != nil {
 		var rows []pickRow
-		for _, i := range matchOrder(text, len(s.spec.items), func(i int) string { return s.spec.items[i].label }) {
-			it := s.spec.items[i]
+		for _, i := range matchOrder(text, len(spec.items), func(i int) string { return spec.items[i].label }) {
+			it := spec.items[i]
 			rows = append(rows, pickRow{item: quickinput.Item{Label: it.label, Description: it.description, Icon: it.icon}, run: it.run})
 		}
 		return rows
 	}
 	var cmds []pickRow
-	if s.spec.commands != nil {
-		for _, cmd := range s.spec.commands(text) {
+	if spec.commands != nil {
+		for _, cmd := range spec.commands(text) {
 			cmds = append(cmds, pickRow{item: quickinput.Item{Label: cmd.label, Icon: cmd.icon}, run: cmd.run})
 		}
 	}
-	q := s.spec.query
-	q.text = s.query
+	q := spec.query
+	q.text = query
 	var picks []pickRow
 	group := ""
-	for _, e := range buildBranchEntries(g.branchList(), s.tags, q) {
+	for _, e := range buildBranchEntries(g.branchList(), s.tags.Get(), q) {
 		if e.header {
 			group = e.title
 			continue
 		}
-		picks = append(picks, g.entryRow(e, group, c.Now()))
+		picks = append(picks, g.entryRow(spec, e, group, c.Now()))
 	}
-	if len(picks) == 0 && s.spec.emptyRow != "" && s.loaded && text == "" {
-		picks = append(picks, pickRow{item: quickinput.Item{Label: s.spec.emptyRow, Icon: icons.Info}})
+	if len(picks) == 0 && spec.emptyRow != "" && s.loaded.Get() && text == "" {
+		picks = append(picks, pickRow{item: quickinput.Item{Label: spec.emptyRow, Icon: icons.Info}})
 	}
-	if text == "" || s.spec.pinCommands {
+	if text == "" || spec.pinCommands {
 		return append(cmds, picks...)
 	}
 	if len(picks) > 0 && len(cmds) > 0 {
@@ -205,12 +231,11 @@ func (g *Git) pickRows() []pickRow {
 	return append(picks, cmds...)
 }
 
-func (g *Git) entryRow(e branchEntry, group string, now time.Time) pickRow {
-	s := &g.branches
-	pick := s.spec.pick
+func (g *Git) entryRow(spec refSpec, e branchEntry, group string, now time.Time) pickRow {
+	pick := spec.pick
 	it := quickinput.Item{Label: e.name, Group: group, Icon: refIcon(e.kind), Description: refDescription(e, now)}
 	row := pickRow{item: it, run: func() { pick(e) }}
-	if s.spec.actionsPage && e.kind != kindHead {
+	if spec.actionsPage && e.kind != kindHead {
 		row.item.Action = &quickinput.Action{Icon: icons.More, Label: moreActions}
 		row.more = &e
 	}
@@ -276,65 +301,88 @@ func refShortHash(oid string) string {
 
 func (g *Git) branchesPopup() {
 	s := &g.branches
-	if !s.open {
-		return
-	}
-	if !g.ready() {
-		s.open = false
-		return
-	}
-	if s.page != nil {
-		g.branchPage(*s.page)
-		return
-	}
-	rows := g.pickRows()
-	items := make([]quickinput.Item, len(rows))
-	for i, row := range rows {
-		items[i] = row.item
-	}
-	empty := noMatches
-	if s.tagsErr != nil {
-		empty = "Cannot load tags: " + s.tagsErr.Error()
-	}
-	res := quickinput.View(s.spec.title, &s.input, items, quickinput.Options{Placeholder: s.spec.placeholder, Busy: g.busy.Get() != "", Empty: empty})
-	s.query = s.input.Query
-	switch {
-	case res.Closed:
-		s.open = false
-	case res.Pressed >= 0 && res.Pressed < len(rows):
-		s.page, s.actions = rows[res.Pressed].more, quickinput.State{}
-	case res.Accepted >= 0 && res.Accepted < len(rows):
-		s.open = false
-		if run := rows[res.Accepted].run; run != nil {
-			run()
+	g.closeWhenUnavailable(s.open)
+	ui.Show(s.open, func() {
+		ui.DynamicOn(func() pickPage { return pickPage{session: s.session.Get(), entry: s.page.Get()} }, func(p pickPage) {
+			if p.entry != nil {
+				g.branchPage(*p.entry)
+				return
+			}
+			g.refPicker()
+		})
+	})
+}
+
+func (g *Git) refPicker() {
+	s := &g.branches
+	spec := s.spec.Peek()
+	rows := ui.NewMemoFunc(g.pickRows, nil)
+	items := func() []quickinput.Item {
+		rs := rows.Get()
+		items := make([]quickinput.Item, len(rs))
+		for i, row := range rs {
+			items[i] = row.item
 		}
+		return items
 	}
+	quickinput.View(spec.title, s.input, items, quickinput.Options{
+		Placeholder: spec.placeholder,
+		Busy:        g.isBusy,
+		Empty: func() string {
+			if err := s.tagsErr.Get(); err != nil {
+				return "Cannot load tags: " + err.Error()
+			}
+			return noMatches
+		},
+		OnClose: func() { s.open.Set(false) },
+		OnAction: func(i int) {
+			if rs := rows.Peek(); i >= 0 && i < len(rs) {
+				s.actions.Reset("")
+				s.page.Set(rs[i].more)
+			}
+		},
+		OnAccept: func(i int, _ bool) {
+			rs := rows.Peek()
+			if i < 0 || i >= len(rs) {
+				return
+			}
+			s.open.Set(false)
+			if run := rs[i].run; run != nil {
+				run()
+			}
+		},
+	})
 }
 
 func (g *Git) branchPage(e branchEntry) {
 	s := &g.branches
-	var acts []branchAction
-	for _, a := range g.branchActions(e) {
-		if !a.separator && !a.disabled {
-			acts = append(acts, a)
+	shown := ui.NewMemoFunc(func() []branchAction {
+		query := strings.ToLower(strings.TrimSpace(s.actions.Query.Get()))
+		var out []branchAction
+		for _, a := range g.branchActions(e) {
+			if a.separator || a.disabled || query != "" && !strings.Contains(strings.ToLower(a.label), query) {
+				continue
+			}
+			out = append(out, a)
 		}
-	}
-	query := strings.ToLower(strings.TrimSpace(s.actions.Query))
-	var shown []branchAction
-	items := make([]quickinput.Item, 0, len(acts))
-	for _, a := range acts {
-		if query != "" && !strings.Contains(strings.ToLower(a.label), query) {
-			continue
+		return out
+	}, nil)
+	items := func() []quickinput.Item {
+		acts := shown.Get()
+		items := make([]quickinput.Item, len(acts))
+		for i, a := range acts {
+			items[i] = quickinput.Item{Label: a.label}
 		}
-		shown = append(shown, a)
-		items = append(items, quickinput.Item{Label: a.label})
+		return items
 	}
-	res := quickinput.View(e.name, &s.actions, items, quickinput.Options{Placeholder: "Choose an action for " + e.name})
-	switch {
-	case res.Closed:
-		s.page = nil
-	case res.Accepted >= 0:
-		s.open = false
-		shown[res.Accepted].run()
-	}
+	quickinput.View(e.name, s.actions, items, quickinput.Options{
+		Placeholder: "Choose an action for " + e.name,
+		OnClose:     func() { s.page.Set(nil) },
+		OnAccept: func(i int, _ bool) {
+			if acts := shown.Peek(); i >= 0 && i < len(acts) {
+				s.open.Set(false)
+				acts[i].run()
+			}
+		},
+	})
 }

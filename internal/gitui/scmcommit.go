@@ -127,10 +127,10 @@ func (g *Git) recallMessage(k ui.TextKey, step int) bool {
 
 func (g *Git) hasChangesToCommit(st *git.Status) bool {
 	s := g.settings.Get()
-	n := len(st.Staged())
+	n := st.CountStaged()
 	switch {
 	case s.SmartCommit && s.SmartCommitTracked:
-		n += len(st.Unstaged())
+		n += st.CountUnstaged()
 	case s.SmartCommit || s.SuggestSmartCommit:
 		n += workingChanges(st)
 	}
@@ -211,7 +211,7 @@ func (g *Git) commitEnabled() bool {
 	if st == nil || g.busy.Get() != "" {
 		return false
 	}
-	resolved := (g.merging() || g.rebasing()) && len(st.Conflicted()) == 0
+	resolved := (g.merging() || g.rebasing()) && st.CountConflicted() == 0
 	return g.hasChangesToCommit(st) || resolved
 }
 
@@ -297,7 +297,7 @@ func (g *Git) conflictCount() int {
 	if st == nil {
 		return 0
 	}
-	return len(st.Conflicted())
+	return st.CountConflicted()
 }
 
 func (g *Git) rememberMessage(msg string) {

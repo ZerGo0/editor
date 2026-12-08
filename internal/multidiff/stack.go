@@ -33,7 +33,10 @@ func (v *View) items() []item {
 }
 
 func (v *View) stack(o Options) {
-	l := ui.List(v.items, func(it item) string { return it.key }, func(it item, _ ui.ListRow) { v.row(it, o) }).
+	l := ui.List(v.items, func(it item) string { return it.key }, func(it item, r ui.ListRow) {
+		r.Element().Role(ui.RoleNone)
+		v.row(it, o)
+	}).
 		Header(func(it item) bool { return it.kind != rowBody }).
 		EstimatedRowHeight(filediff.Height()).
 		Label(diffsLabelPrefix + o.Label).

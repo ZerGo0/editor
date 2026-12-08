@@ -19,14 +19,38 @@ import (
 
 type conflictsState struct {
 	listState[git.ConflictFile]
-	focusList bool
+}
+
+type conflictsKind int
+
+const (
+	conflictsFailed conflictsKind = iota
+	conflictsLoading
+	conflictsEmpty
+	conflictsShown
+)
+
+func newConflictsState() conflictsState {
+	return conflictsState{listState: newListState[git.ConflictFile](false)}
+}
+
+func (s *conflictsState) kind() conflictsKind {
+	switch {
+	case s.err.Get() != nil:
+		return conflictsFailed
+	case s.loading.Get() && s.items.Get() == nil:
+		return conflictsLoading
+	case len(s.items.Get()) == 0:
+		return conflictsEmpty
+	}
+	return conflictsShown
 }
 
 func (g *Git) openConflicts() {
 	if !g.ready() {
 		return
 	}
-	g.conflicts = conflictsState{listState: openList[git.ConflictFile](), focusList: true}
+	g.conflicts.reopen()
 	g.loadConflicts()
 }
 
@@ -58,110 +82,92 @@ func (g *Git) rebasing() bool {
 
 func (g *Git) conflictsDialog() {
 	s := &g.conflicts
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(&s.open, "Conflicts", token.DialogWidthWide, func() {
-		if g.rebasing() {
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Conflicts", token.DialogWidthWide, func() {
+		ui.Show(g.rebasing, func() {
 			feedback.Notice(feedback.NoticeOptions{Tone: token.ToneInfo, Text: "During a rebase, Yours is the branch you rebase onto and Theirs is your commit."})
-		}
-		switch {
-		case s.err != nil:
-			errorState("Cannot load the conflicts", s.err, g.loadConflicts)
-		case s.loading && s.items == nil:
-			conflictHeader()
-			boxedSkeleton("Loading conflicts", func(i int) list.Item {
-				return conflictItem(git.ConflictFile{Path: placeholderPath(i), Ours: true, Theirs: true}, nil)
-			})
-		case len(s.items) == 0:
-			emptyState("No conflicts", "All conflicts are resolved.")
-		default:
-			g.conflictList()
-		}
-		f, ok := s.selectedFile()
-		busy := g.busy.Get() != ""
-		// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		})
+		ui.DynamicOn(s.kind, func(k conflictsKind) {
+			switch k {
+			case conflictsFailed:
+				errorState("Cannot load the conflicts", s.err.Peek(), g.loadConflicts)
+			case conflictsLoading:
+				conflictHeader()
+				boxedSkeleton("Loading conflicts", func(i int) list.Item {
+					return conflictItem(git.ConflictFile{Path: placeholderPath(i), Ours: true, Theirs: true})
+				})
+			case conflictsEmpty:
+				emptyState("No conflicts", "All conflicts are resolved.")
+			default:
+				g.conflictList()
+			}
+		})
+		noFile := func() bool { _, ok := s.selectedFile(); return !ok || g.isBusy() }
+		cannotMerge := func() bool { f, ok := s.selectedFile(); return !ok || !f.Ours || !f.Theirs }
 		ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapControl.Px()), style.Wrap(true)).Children(func() {
-			if button("Accept Yours", !ok || busy) {
-				g.acceptSide(f.Path, true, true)
-			}
-			if button("Accept Theirs", !ok || busy) {
-				g.acceptSide(f.Path, false, true)
-			}
-			if button("Resolve Simple Conflicts", len(s.items) == 0 || busy) {
-				g.resolveSimple(s.items)
-			}
+			button("Accept Yours", noFile, func() { g.acceptSelected(true) })
+			button("Accept Theirs", noFile, func() { g.acceptSelected(false) })
+			button("Resolve Simple Conflicts", func() bool { return len(s.items.Get()) == 0 || g.isBusy() }, func() { g.resolveSimple(s.items.Peek()) })
 			design.Spacer()
-			if button("Close", false) {
-				s.open = false
-			}
-			if primaryButton("Merge...", !ok || !f.Ours || !f.Theirs) {
-				s.open = false
-				g.openMergeTool(f.Path)
-			}
+			button("Close", nil, func() { s.open.Set(false) })
+			primaryButton("Merge...", cannotMerge, func() {
+				if f, ok := s.selectedFile(); ok {
+					g.mergeConflict(f)
+				}
+			})
 		})
 	})
 }
 
-func (g *Git) conflictList() {
-	s := &g.conflicts
-	items := s.items
-	s.list.Key = func(i int) any { return items[i].Path }
-	s.list.Selected = &s.selected
-	conflictHeader()
-	merge := func(f git.ConflictFile) {
-		s.open = false
-		g.openMergeTool(f.Path)
-	}
-	l := boxedList(list.ViewOptions{Label: "Conflicted Files", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item {
-		f := items[i]
-		return conflictItem(f, func() { merge(f) })
-	})
-	if s.focusList {
-		// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
-		l.Focus()
-		s.focusList = false
-	}
-	// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-	if f, ok := s.selectedFile(); ok && l.Submitted() && f.Ours && f.Theirs {
-		merge(f)
+func (g *Git) acceptSelected(ours bool) {
+	if f, ok := g.conflicts.selectedFile(); ok {
+		g.acceptSide(f.Path, ours, true)
 	}
 }
 
+func (g *Git) mergeConflict(f git.ConflictFile) {
+	g.conflicts.open.Set(false)
+	g.openMergeTool(f.Path)
+}
+
+func (g *Git) conflictList() {
+	s := &g.conflicts
+	conflictHeader()
+	l := boxedList(s.rows, listRowKey[git.ConflictFile],
+		list.ViewOptions[listRow[git.ConflictFile], int]{Label: "Conflicted Files", Select: s.selected, RowLabel: func(r listRow[git.ConflictFile]) string { return r.Item.Path }},
+		func(r listRow[git.ConflictFile]) list.Item { return conflictItem(r.Item) })
+	l.AutoFocus()
+	l.OnActivate(func(r listRow[git.ConflictFile]) {
+		if r.Item.Ours && r.Item.Theirs {
+			g.mergeConflict(r.Item)
+		}
+	})
+}
+
 func conflictHeader() {
-	// TODO(mygo 1.0): .Padding(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Width(style.Fill), style.Padding(token.Space0.Px(), token.PadRow.Px()), style.Gap(token.GapControl.Px())).Children(func() {
 		secondary("Name").Style(style.Grow(1))
-		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		secondary("Yours").Style(style.Width(token.ColumnMedium.Px()))
-		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		secondary("Theirs").Style(style.Width(token.ColumnMedium.Px()))
 	})
 }
 
-func conflictItem(f git.ConflictFile, merge func()) list.Item {
+func conflictItem(f git.ConflictFile) list.Item {
 	it := changedFileItem(f.Path, codeConflict, func(bool, bool) {})
-	it.OnClick = nil
-	it.OnDoubleClick = func() {
-		if f.Ours && f.Theirs {
-			merge()
-		}
-	}
+	it.OnClick, it.OnDoubleClick = nil, nil
 	it.Trailing = func() {
-		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		secondary(sideState(f.Ours)).Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true))
-		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		secondary(sideState(f.Theirs)).Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true))
 	}
 	return it
 }
 
 func (s *conflictsState) selectedFile() (git.ConflictFile, bool) {
-	if s.selected < 0 || s.selected >= len(s.items) {
+	items, i := s.items.Get(), s.selected.Get()
+	if i < 0 || i >= len(items) {
 		return git.ConflictFile{}, false
 	}
-	return s.items[s.selected], true
+	return items[i], true
 }
 
 func (g *Git) resolveSimple(files []git.ConflictFile) {

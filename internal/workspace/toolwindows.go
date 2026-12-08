@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/ZerGo0/editor/internal/design/action"
@@ -8,12 +9,14 @@ import (
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
+	doubleClickCount      = 2
 	ExplorerView          = "explorer"
 	defaultPanelPercent   = 70
 	defaultSidePanel      = 65
@@ -38,50 +41,87 @@ type toolView struct {
 	focus     func() bool
 }
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type toolState struct {
-	side              string
-	sideViews         []toolView
-	panels            []toolView
-	panelOpen         bool
-	panel             string
-	panelPercent      float32
-	panelMax          bool
-	panelRight        bool
-	sidePercent       float32
-	hiddenViews       map[string]bool
-	explorerCollapsed bool
-	openEditors       bool
-	openList          ui.ListState
-	openRow           int
-	revealed          string
-	collapsed         map[string]bool
+	side         *ui.Signal[string]
+	sideViews    []toolView
+	panels       []toolView
+	panelHidden  *ui.Signal[bool]
+	panel        *ui.Signal[string]
+	panelPercent *ui.Signal[float32]
+	panelMax     *ui.Signal[bool]
+	panelRight   *ui.Signal[bool]
+	sidePercent  *ui.Signal[float32]
+	hiddenViews  *ui.Signal[map[string]bool]
+	openSel      *ui.Signal[*layout.Tab]
+	revealed     string
+	collapsed    map[string]bool
+}
+
+type panelMode struct {
+	kind  panelKind
+	right bool
+}
+
+type panelKind uint8
+
+const (
+	panelNone panelKind = iota
+	panelMaximized
+	panelSplit
+)
+
+func newBoolMap(keys []string) *ui.Signal[map[string]bool] {
+	m := map[string]bool{}
+	for _, id := range keys {
+		m[id] = true
+	}
+	return ui.NewSignalFunc(m, maps.Equal[map[string]bool])
 }
 
 func (w *Workspace) initTools(saved session.Project) {
-	w.tools.sideViews = []toolView{{id: ExplorerView, title: "Explorer", command: "workbench.view.explorer", icon: icons.Explorer, view: w.explorerView, badge: w.unsavedCount, badgeTip: unsavedTip,
+	t := &w.tools
+	t.sideViews = []toolView{{id: ExplorerView, title: "Explorer", command: "workbench.view.explorer", icon: icons.Explorer, view: w.explorerView, badge: w.unsavedCount, badgeTip: unsavedTip,
 		focus: w.focusExplorerTree}}
-	w.tools.side = cmpOr(saved.SideView, ExplorerView)
-	w.tools.collapsed = map[string]bool{}
+	t.side = ui.NewSignal(cmpOr(saved.SideView, ExplorerView))
+	t.collapsed = map[string]bool{}
 	for _, id := range saved.Collapsed {
-		w.tools.collapsed[id] = true
+		t.collapsed[id] = true
 	}
-	w.tools.hiddenViews = map[string]bool{}
-	for _, id := range saved.HiddenViews {
-		w.tools.hiddenViews[id] = true
-	}
-	for _, id := range saved.StatusHidden {
-		w.statusHidden[id] = true
-	}
-	w.tools.openEditors, w.tools.panelRight, w.tools.sidePercent = saved.OpenEditors, saved.PanelRight, defaultSidePanel
+	t.hiddenViews = newBoolMap(saved.HiddenViews)
+	w.statusHidden = newBoolMap(saved.StatusHidden)
+	sidePercent := float32(defaultSidePanel)
 	if saved.PanelSide > 0 {
-		w.tools.sidePercent = saved.PanelSide
+		sidePercent = saved.PanelSide
 	}
-	w.tools.panelOpen, w.tools.panel, w.tools.panelMax = saved.PanelOpen, saved.Panel, saved.PanelMax && saved.PanelOpen
-	w.tools.panelPercent = saved.PanelPercent
-	if w.tools.panelPercent <= 0 {
-		w.tools.panelPercent = defaultPanelPercent
+	panelPercent := saved.PanelPercent
+	if panelPercent <= 0 {
+		panelPercent = defaultPanelPercent
 	}
+	t.sidePercent = ui.NewSignal(sidePercent)
+	t.panelPercent = ui.NewSignal(panelPercent)
+	t.panelRight = ui.NewSignal(saved.PanelRight)
+	t.panelHidden = ui.NewSignal(!saved.PanelOpen)
+	t.panel = ui.NewSignal(saved.Panel)
+	t.panelMax = ui.NewSignal(saved.PanelMax && saved.PanelOpen)
+	t.openSel = ui.NewSignal[*layout.Tab](nil)
+	w.setCollapsed(&w.explorerPanes, openEditorsPane, !saved.OpenEditors)
+}
+
+func (w *Workspace) panelOpen() bool {
+	return !w.tools.panelHidden.Get()
+}
+
+func (w *Workspace) setCollapsed(st *pane.StackState, id string, collapsed bool) {
+	next := maps.Clone(st.Collapsed.Peek())
+	if next == nil {
+		next = map[string]bool{}
+	}
+	next[id] = collapsed
+	st.Collapsed.Set(next)
+}
+
+func (w *Workspace) expandExplorer() {
+	w.setCollapsed(&w.explorerPanes, foldersPane, false)
 }
 
 func cmpOr(a, b string) string {
@@ -92,9 +132,11 @@ func cmpOr(a, b string) string {
 }
 
 func (w *Workspace) snapshotTools(p *session.Project) {
-	p.SideView, p.PanelOpen, p.Panel, p.PanelPercent = w.tools.side, w.tools.panelOpen, w.tools.panel, w.tools.panelPercent
-	p.PanelRight, p.OpenEditors, p.PanelSide, p.PanelMax = w.tools.panelRight, w.tools.openEditors, w.tools.sidePercent, w.tools.panelMax
-	p.Collapsed, p.HiddenViews, p.StatusHidden = trueKeys(w.tools.collapsed), trueKeys(w.tools.hiddenViews), trueKeys(w.statusHidden)
+	t := &w.tools
+	w.syncGitHubCollapsed()
+	p.SideView, p.PanelOpen, p.Panel, p.PanelPercent = t.side.Peek(), !t.panelHidden.Peek(), t.panel.Peek(), t.panelPercent.Peek()
+	p.PanelRight, p.OpenEditors, p.PanelSide, p.PanelMax = t.panelRight.Peek(), !w.explorerPanes.Collapsed.Peek()[openEditorsPane], t.sidePercent.Peek(), t.panelMax.Peek()
+	p.Collapsed, p.HiddenViews, p.StatusHidden = trueKeys(t.collapsed), trueKeys(t.hiddenViews.Peek()), trueKeys(w.statusHidden.Peek())
 }
 
 func trueKeys(m map[string]bool) []string {
@@ -129,10 +171,10 @@ func findView(views []toolView, id string) *toolView {
 }
 
 func (w *Workspace) ShowSideView(id string) {
-	w.sidebarHidden = false
-	w.tools.side = id
-	if w.tools.hiddenViews[id] {
-		w.tools.hiddenViews[id] = false
+	w.sidebarHidden.Set(false)
+	w.tools.side.Set(id)
+	if w.tools.hiddenViews.Peek()[id] {
+		w.setViewHidden(id, false)
 	}
 }
 
@@ -142,127 +184,166 @@ func (w *Workspace) FocusPanel(id string) {
 }
 
 func (w *Workspace) ShowPanel(id string) {
-	if w.tools.panelOpen && w.tools.panel == id {
+	if w.panelOpen() && w.tools.panel.Peek() == id {
 		return
 	}
-	w.tools.panelOpen, w.tools.panel = true, id
+	w.tools.panelHidden.Set(false)
+	w.tools.panel.Set(id)
 }
 
 func (w *Workspace) TogglePanel() {
-	w.tools.panelOpen = !w.tools.panelOpen
-	if !w.tools.panelOpen {
-		w.tools.panelMax = false
-		w.focusTab = w.active.ActiveTab()
-	}
+	w.tools.panelHidden.Update(func(hidden bool) bool { return !hidden })
 }
 
 func (w *Workspace) ToggleMaximizedPanel() {
-	w.tools.panelOpen = true
-	w.tools.panelMax = !w.tools.panelMax
+	w.tools.panelHidden.Set(false)
+	w.tools.panelMax.Update(func(max bool) bool { return !max })
 }
 
 func (w *Workspace) TogglePanelPosition() {
-	w.tools.panelRight = !w.tools.panelRight
-	w.tools.panelOpen = true
+	w.tools.panelRight.Update(func(right bool) bool { return !right })
+	w.tools.panelHidden.Set(false)
+}
+
+func (w *Workspace) watchPanelClosed() {
+	started := false
+	ui.Watch(w.tools.panelHidden.Get, func(hidden, was bool) {
+		if started && hidden && !was {
+			w.tools.panelMax.Set(false)
+			w.focusTab.Set(w.active.ActiveTab())
+		}
+		started = true
+	})
+}
+
+func (w *Workspace) panelModeOf() panelMode {
+	t := &w.tools
+	switch {
+	case len(t.panels) == 0:
+		return panelMode{}
+	case w.panelOpen() && t.panelMax.Get():
+		return panelMode{kind: panelMaximized}
+	}
+	return panelMode{kind: panelSplit, right: t.panelRight.Get()}
 }
 
 func (w *Workspace) withPanel(editors func()) {
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	switch {
-	case len(w.tools.panels) == 0:
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(editors)
-	case w.tools.panelOpen && w.tools.panelMax:
-		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() { w.panelView() })
-	default:
-		w.panelSplit(editors).Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0))
-	}
+	ui.DynamicOn(w.panelModeOf, func(m panelMode) {
+		switch m.kind {
+		case panelNone:
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(editors)
+		case panelMaximized:
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() { w.panelView(false) })
+		default:
+			w.panelSplit(m.right, editors).Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0))
+		}
+	})
 }
 
-func (w *Workspace) panelView() {
-	p := token.Of()
-	v := findView(w.tools.panels, w.tools.panel)
-	// TODO(mygo 1.0): .Background(p.Layer.Panel) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .BorderColor(p.Border.Default) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	col := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(p.Layer.Panel), s.BorderColor(p.Border.Default)).Role(ui.RoleRegion).Label(panelLabel)
-	if w.tools.panelRight {
-		// TODO(mygo 1.0): .BorderWidth is an attribute now: put s.BorderWidth(…) in the element's Style, given a signal or a function of the state
-		col.BorderWidth(0, 0, 0, token.BorderWidth.Px())
-	} else {
-		// TODO(mygo 1.0): .BorderWidth is an attribute now: put s.BorderWidth(…) in the element's Style, given a signal or a function of the state
-		col.BorderWidth(token.BorderWidth.Px(), 0, 0, 0)
+func (w *Workspace) panelIndex() int {
+	id := w.tools.panel.Get()
+	v := findView(w.tools.panels, id)
+	if v == nil {
+		return -1
 	}
-	w.focus.panel = col.FocusWithin()
+	return slices.IndexFunc(w.tools.panels, func(t toolView) bool { return t.id == v.id })
+}
+
+func (w *Workspace) panelTabs() []chrome.ViewTab {
+	w.activity.Get()
+	tabs := make([]chrome.ViewTab, len(w.tools.panels))
+	for i, t := range w.tools.panels {
+		tabs[i] = chrome.ViewTab{Title: t.title, Keys: w.keyLabel(t.command)}
+		if t.badge != nil {
+			tabs[i].Badge = t.badge()
+		}
+	}
+	return tabs
+}
+
+func (w *Workspace) panelView(right bool) {
+	p := token.Of()
+	border := token.BorderWidth.Px()
+	edge := s.BorderWidth(border, 0, 0, 0)
+	if right {
+		edge = s.BorderWidth(0, 0, 0, border)
+	}
+	col := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Background(p.Layer.Panel), s.BorderColor(p.Border.Default), edge).
+		Role(ui.RoleRegion).Label(panelLabel)
+	w.trackFocus(col, &w.focus.panel, nil)
 	col.Children(func() {
-		// TODO(mygo 1.0): .Height(token.ViewTitleHeight.Px() - token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Padding(token.PadRow.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		header := ui.Row().Style(s.Height(token.ViewTitleHeight.Px()-token.BorderWidth.Px()), s.NoShrink(true), s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapInline.Px()), s.Align(s.Center))
 		header.Children(func() {
-			selected := slices.IndexFunc(w.tools.panels, func(t toolView) bool { return t.id == v.id })
-			tabs := make([]chrome.ViewTab, len(w.tools.panels))
-			for i, t := range w.tools.panels {
-				tabs[i] = chrome.ViewTab{Title: t.title, Keys: w.keyLabel(t.command)}
-				if t.badge != nil {
-					tabs[i].Badge = t.badge()
-				}
-			}
+			selected := ui.NewSignal(w.panelIndex())
+			ui.Watch(w.panelIndex, func(i, _ int) { selected.Set(i) })
 			ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-				viewTabs := chrome.ViewTabs(panelLabel, &selected, tabs)
+				viewTabs := chrome.ViewTabs(panelLabel, selected, w.panelTabs, func(i int) {
+					if i >= 0 && i < len(w.tools.panels) {
+						w.tools.panel.Set(w.tools.panels[i].id)
+					}
+				})
 				w.takeFocus(partPanel, viewTabs)
-				if viewTabs.Changed() {
-					w.tools.panel = w.tools.panels[selected].id
+			})
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Clicks == doubleClickCount {
+					w.ToggleMaximizedPanel()
 				}
 			})
-			gap := ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0))
-			// TODO(mygo 1.0): DoubleClicked() is gone: use .OnPointer and the event's click count
-			if gap.DoubleClicked() {
-				w.ToggleMaximizedPanel()
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if v.actions != nil {
-				// TODO(mygo 1.0): .Gap(token.GapTight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Height(s.Fill), s.Gap(token.GapTight.Px()), s.Align(s.Center)).Children(func() { v.actions() })
-			}
+			ui.DynamicOn(w.tools.panel.Get, func(id string) {
+				if v := findView(w.tools.panels, id); v != nil && v.actions != nil {
+					ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Height(s.Fill), s.Gap(token.GapTight.Px()), s.Align(s.Center)).Children(v.actions)
+				}
+			})
 			pane.Separator(true)
 			w.panelActions()
 		})
 		header.ContextMenu(w.panelMenu)
-		ui.Column().Key("panel-view-"+v.id).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() { v.view() })
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+			ui.DynamicOn(w.tools.panel.Get, func(id string) {
+				if v := findView(w.tools.panels, id); v != nil {
+					ui.Column().Key("panel-view-"+v.id).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.MinWidth(0), s.Overflow(s.Clip)).Children(v.view)
+				}
+			})
+		})
 	})
 }
 
 func (w *Workspace) panelActions() {
-	posIcon, posLabel := icons.SidebarRight, panelRightLabel
-	if w.tools.panelRight {
-		posIcon, posLabel = icons.Panel, panelBottomLabel
-	}
+	t := &w.tools
 	action.MenuIconButton(icons.More, panelMoreLabel, action.IconOptions{ID: "panel-more"}, w.panelMenu)
-	w.iconButton(posIcon, posLabel, togglePanelPositionID, false, w.TogglePanelPosition)
-	maxIcon, maxLabel := icons.ChevronUp, maximizePanelLabel
-	if w.tools.panelMax {
-		maxIcon, maxLabel = icons.ChevronDown, restorePanelLabel
-	}
-	w.iconButton(maxIcon, maxLabel, "workbench.action.toggleMaximizedPanel", false, w.ToggleMaximizedPanel)
-	w.iconButton(icons.Close, closePanelLabel, togglePanelID, false, w.TogglePanel)
+	ui.DynamicOn(t.panelRight.Get, func(right bool) {
+		posIcon, posLabel := icons.SidebarRight, panelRightLabel
+		if right {
+			posIcon, posLabel = icons.Panel, panelBottomLabel
+		}
+		w.iconButton(posIcon, posLabel, togglePanelPositionID, nil, w.TogglePanelPosition)
+	})
+	ui.DynamicOn(t.panelMax.Get, func(max bool) {
+		maxIcon, maxLabel := icons.ChevronUp, maximizePanelLabel
+		if max {
+			maxIcon, maxLabel = icons.ChevronDown, restorePanelLabel
+		}
+		w.iconButton(maxIcon, maxLabel, "workbench.action.toggleMaximizedPanel", nil, w.ToggleMaximizedPanel)
+	})
+	w.iconButton(icons.Close, closePanelLabel, togglePanelID, nil, w.TogglePanel)
 }
 
 func (w *Workspace) panelMenu(m *ui.Menu) {
 	for _, p := range w.tools.panels {
-		// TODO(mygo 1.0): this handler changes w.tools.panel, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-		m.Item(p.title).Radio(p.id == w.tools.panel).OnClick(func() {
-			w.tools.panel = p.id
+		m.Item(p.title).Radio(p.id == w.tools.panel.Peek()).OnClick(func() {
+			w.tools.panel.Set(p.id)
 		})
 	}
 	m.Separator()
 	label := maximizePanelLabel
-	if w.tools.panelMax {
+	if w.tools.panelMax.Peek() {
 		label = restorePanelLabel
 	}
 	m.Item(label).OnClick(func() {
 		w.ToggleMaximizedPanel()
 	})
 	pos := panelRightLabel
-	if w.tools.panelRight {
+	if w.tools.panelRight.Peek() {
 		pos = panelBottomLabel
 	}
 	w.commandItem(m, pos, togglePanelPositionID)

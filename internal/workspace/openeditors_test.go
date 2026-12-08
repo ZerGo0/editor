@@ -9,21 +9,22 @@ import (
 func openEditorsBed(t *testing.T) *mouseBed {
 	t.Helper()
 	b := newMouseBed(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
-	b.w.tools.openEditors = true
+	b.w.setCollapsed(&b.w.explorerPanes, openEditorsPane, false)
 	b.open("a.txt", "b.txt", "c.txt")
 	return b
 }
 
 func TestOpenEditorsMiddleClickCloses(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	b := openEditorsBed(t)
 	x, y := center(b.bounds(ui.RoleListItem, "b.txt"))
 	if x == 0 && y == 0 {
 		t.Fatal("no Open Editors row for b.txt")
 	}
-	b.tt.PressButton(mouseButtonMid, x, y)
+	b.tt.PressButton(ui.Point{X: x, Y: y}, mouseButtonMid, 1)
 	b.tt.Frame()
-	b.tt.ReleaseButton(mouseButtonMid, x, y)
+	b.tt.ReleaseButton(ui.Point{X: x, Y: y}, mouseButtonMid)
 	b.tt.Frame()
 	if got := b.tabs(); got != "a.txt,*c.txt" {
 		t.Fatalf("after the middle click: %s", got)
@@ -32,19 +33,15 @@ func TestOpenEditorsMiddleClickCloses(t *testing.T) {
 
 func TestOpenEditorsKeys(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	b := openEditorsBed(t)
 	b.tt.Frame()
-	if b.w.tools.openRow != 2 {
-		t.Fatalf("the Open Editors row is %d; want the active editor, 2", b.w.tools.openRow)
+	if got, want := b.w.tools.openSel.Peek(), b.w.active.ActiveTab(); got != want {
+		t.Fatalf("the Open Editors row is %v; want the active editor", got)
 	}
-	focus := true
-	b.tt = ui.NewTester(func() {
-		b.w.View()
-		if focus && b.w.tools.openList.Focus() {
-			focus = false
-		}
-	}, mouseViewW, mouseViewH)
-	b.tt.Frame()
+	if err := b.tt.Focus("c.txt"); err != nil {
+		t.Fatal(err)
+	}
 	b.tt.Frame()
 	b.tt.Key(0, ui.KeyUp)
 	b.tt.Frame()

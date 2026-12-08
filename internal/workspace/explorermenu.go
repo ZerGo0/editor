@@ -26,12 +26,14 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 			w.startCreate(dir, true)
 		})
 	}
-	if file && commandItem(m, openToSideID).Chosen() {
-		w.openToSide(p)
+	if file {
+		commandItem(m, openToSideID).OnClick(func() {
+			w.openToSide(p)
+		})
 	}
-	if action.Item(m, revealInFinderLabel, w.commandOptions(revealInFinderID)).Chosen() {
+	action.Item(m, revealInFinderLabel, w.commandOptions(revealInFinderID)).OnClick(func() {
 		w.revealInFinder(p)
-	}
+	})
 	m.Item(openInTerminalLabel).OnClick(func() {
 		w.openInTerminal(dir)
 	})
@@ -42,8 +44,10 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 		m.Item(showHistoryLabel).OnClick(func() {
 			w.showFileHistory(p)
 		})
-	} else if commandItem(m, findInFolderID).Chosen() {
-		w.findInFolder(dir)
+	} else {
+		commandItem(m, findInFolderID).OnClick(func() {
+			w.findInFolder(dir)
+		})
 	}
 	m.Separator()
 	w.clipboardItems(m, targets, dir, root, file)
@@ -63,16 +67,18 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 
 func (w *Workspace) compareItems(m *ui.Menu, p string, targets []string) {
 	if left, right, ok := w.filePair(targets); ok {
-		if commandItem(m, compareSelectedID).Chosen() {
+		commandItem(m, compareSelectedID).OnClick(func() {
 			w.compareWith(left, right)
-		}
+		})
 		return
 	}
-	if commandItem(m, selectForCompareID).Chosen() {
+	commandItem(m, selectForCompareID).OnClick(func() {
 		w.compareSource = p
-	}
-	if w.canCompareWith(p) && commandItem(m, compareFilesID).Chosen() {
-		w.compareWith(w.compareSource, p)
+	})
+	if w.canCompareWith(p) {
+		commandItem(m, compareFilesID).OnClick(func() {
+			w.compareWith(w.compareSource, p)
+		})
 	}
 }
 

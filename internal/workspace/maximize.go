@@ -24,20 +24,25 @@ func (w *Workspace) ToggleMaximizeEditorGroup() {
 	case len(w.layout.Groups()) > 1:
 		w.maxGroup = w.active
 	}
-	w.focusTab = w.active.ActiveTab()
+	w.focusTab.Set(w.active.ActiveTab())
+	w.layoutChanged()
 }
 
 func (w *Workspace) ToggleHideToolWindows() {
-	if !w.sidebarHidden || w.tools.panelOpen {
-		w.hidden = &hiddenParts{sidebar: !w.sidebarHidden, panel: w.tools.panelOpen}
-		w.sidebarHidden, w.tools.panelOpen = true, false
+	sidebarShown, panelShown := !w.sidebarHidden.Peek(), w.panelOpen()
+	if sidebarShown || panelShown {
+		w.hidden = &hiddenParts{sidebar: sidebarShown, panel: panelShown}
+		w.sidebarHidden.Set(true)
+		w.tools.panelHidden.Set(true)
 		if len(w.layout.Groups()) > 1 {
 			w.maxGroup = w.active
 		}
 	} else if h := w.hidden; h != nil {
-		w.sidebarHidden, w.tools.panelOpen = !h.sidebar, h.panel
+		w.sidebarHidden.Set(!h.sidebar)
+		w.tools.panelHidden.Set(!h.panel)
 		w.maxGroup = nil
 		w.hidden = nil
 	}
-	w.focusTab = w.active.ActiveTab()
+	w.focusTab.Set(w.active.ActiveTab())
+	w.layoutChanged()
 }

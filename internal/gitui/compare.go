@@ -23,7 +23,7 @@ func (g *Git) showLog() {
 		return
 	}
 	g.wantsPanel = true
-	g.log.focusList = true
+	g.log.focusList.Set(true)
 }
 
 func (g *Git) compareWithLocal(rev string) {

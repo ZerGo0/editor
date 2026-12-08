@@ -2,7 +2,6 @@ package filetree
 
 import (
 	"path"
-	"path/filepath"
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
@@ -77,14 +76,17 @@ func rank(s token.GitStatus) int {
 	return len(folderPriority)
 }
 
+func (s gitState) statusOf(rel string, dir bool) token.GitStatus {
+	if dir {
+		return s.dirs[rel]
+	}
+	return s.files[rel]
+}
+
 func (t *Tree) gitStatus(p string) token.GitStatus {
-	rel, err := filepath.Rel(t.Root, p)
-	if err != nil || !filepath.IsLocal(rel) {
+	rel, ok := t.relOf(p)
+	if !ok {
 		return token.GitNone
 	}
-	rel = filepath.ToSlash(rel)
-	if t.isDir[p] {
-		return t.git.Get().dirs[rel]
-	}
-	return t.git.Get().files[rel]
+	return t.git.Get().statusOf(rel, t.isDir[p])
 }

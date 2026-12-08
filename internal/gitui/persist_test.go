@@ -27,14 +27,15 @@ func TestProjectStateRoundTripsThroughTheSession(t *testing.T) {
 	g, h := newFakeGit(t, r)
 	g.commit.message.Set(savedDraft)
 	g.rememberMessage("fix: first")
-	g.log.filter = logFilter{text: "fix", branch: "main", author: "Ada", path: "src"}
+	g.log.edit.set(logFilter{text: "fix", branch: "main", author: "Ada", path: "src"})
 	g.viewed.SetViewed("git-changes:changes", &multidiff.Entry{Path: "a.txt", Fingerprint: "f1"}, true)
 	g.changes.stack.Weights.Set(map[string]float32{paneChanges: 120, paneGraph: 300})
 	g.changes.stack.Collapsed.Set(map[string]bool{paneGraph: true})
-	g.log.split, g.log.details.split = 40, 70
+	g.log.split.Set(40)
+	g.log.details.split.Set(70)
 	g.layout.DiffSplit, g.layout.TreeWidth, g.layout.TreeHidden = 30, 260, true
 	g.layout.MergeSplit, g.layout.ResultSplit = 25, 60
-	g.layout.Columns[colDate] = 150
+	g.columns.Set(logWidths{colDate: 150})
 	g.changes.setTree(true)
 	g.changes.setSort(sortStatus)
 
@@ -42,8 +43,8 @@ func TestProjectStateRoundTripsThroughTheSession(t *testing.T) {
 	if g2.commit.message.Get() != savedDraft || len(g2.commit.history) != 1 || g2.commit.history[0] != "fix: first" {
 		t.Errorf("commit = %q %v", g2.commit.message.Get(), g2.commit.history)
 	}
-	if g2.log.filter != g.log.filter || g2.log.applied != g.log.filter {
-		t.Errorf("log filter = %+v, applied %+v", g2.log.filter, g2.log.applied)
+	if g2.log.edit.value() != g.log.edit.value() || g2.log.applied.Peek() != g.log.edit.value() {
+		t.Errorf("log filter = %+v, applied %+v", g2.log.edit.value(), g2.log.applied.Peek())
 	}
 	if !g2.viewed.IsViewed("git-changes:changes", &multidiff.Entry{Path: "a.txt", Fingerprint: "f1"}) {
 		t.Error("the viewed mark is lost")
@@ -54,8 +55,8 @@ func TestProjectStateRoundTripsThroughTheSession(t *testing.T) {
 	if !g2.changes.tree.Get() || g2.changes.sort.Get() != sortStatus {
 		t.Errorf("changes view = tree %v, sort %v", g2.changes.tree, g2.changes.sort)
 	}
-	if g2.log.split != 40 || g2.log.details.split != 70 {
-		t.Errorf("log splits = %v %v", g2.log.split, g2.log.details.split)
+	if g2.log.split.Peek() != 40 || g2.log.details.split.Peek() != 70 {
+		t.Errorf("log splits = %v %v", g2.log.split.Peek(), g2.log.details.split.Peek())
 	}
 	l := g2.layout
 	if l.DiffSplit != 30 || l.TreeWidth != 260 || !l.TreeHidden || l.MergeSplit != 25 || l.ResultSplit != 60 || l.Columns.of(colDate) != 150 {
@@ -77,11 +78,11 @@ func TestCommitClearsTheSavedDraft(t *testing.T) {
 
 func TestDefaultsWhenNothingWasSaved(t *testing.T) {
 	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main"}})
-	if g.layout.MergeSplit != mergeSplitDefault || g.layout.ResultSplit != resultSplitDefault || g.log.split != defaultLogSplit {
-		t.Errorf("layout = %+v, log split %v", g.layout, g.log.split)
+	if g.layout.MergeSplit != mergeSplitDefault || g.layout.ResultSplit != resultSplitDefault || g.log.split.Peek() != defaultLogSplit {
+		t.Errorf("layout = %+v, log split %v", g.layout, g.log.split.Peek())
 	}
-	if g.diffOpts.layout != 0 || g.log.filter.branch != allBranches || g.changes.stack.Weights.Get()[paneChanges] != changesPaneWeight {
-		t.Errorf("diff options %+v, filter %+v", g.diffOpts, g.log.filter)
+	if g.diffOpts.layout != 0 || g.log.edit.branch.Peek() != allBranches || g.changes.stack.Weights.Get()[paneChanges] != changesPaneWeight {
+		t.Errorf("diff options %+v, filter %+v", g.diffOpts, g.log.edit.value())
 	}
 }
 
@@ -99,18 +100,19 @@ func TestDiffLayoutChoiceIsRememberedGlobally(t *testing.T) {
 	if g.diffOpts.layout != 1 {
 		t.Fatalf("layout choice = %d", g.diffOpts.layout)
 	}
-	before := currentDiffChoice(tab.layout)
+	before := currentDiffChoice(tab.layout.Peek())
 	diffmode.Session.Whitespace.Set(git.WhitespaceIgnore)
-	g.noteDiffChoice(before, tab.layout)
+	g.noteDiffChoice(before, tab.layout.Peek())
 	g.diffOpts.hideNumbers = true
 	g.saveDiffPrefs()
-	if other := g.diffTabFor(diffSource{kind: diffStaged, path: "b.txt"}); other.layout != 1 {
-		t.Errorf("a new diff tab opens with layout %d", other.layout)
+	if other := g.diffTabFor(diffSource{kind: diffStaged, path: "b.txt"}); other.layout.Peek() != 1 {
+		t.Errorf("a new diff tab opens with layout %d", other.layout.Peek())
 	}
 	if v := g.newDiffView(); v.Layout() != 1 {
 		t.Errorf("a new stacked diff opens with layout %d", v.Layout())
 	}
 
+	tt.Close()
 	diffmode.Session.Whitespace.Set(git.WhitespaceNone)
 	g2, _ := newFakeGitOn(t, r, restartedHost(t, h))
 	if g2.diffOpts.layout != 1 || !g2.diffOpts.hideNumbers || diffmode.Session.Whitespace.Get() != git.WhitespaceIgnore || !diffmode.Session.ShowMoves.Get() {
@@ -177,12 +179,12 @@ func TestRestoredTabsWaitForTheRepository(t *testing.T) {
 	if !tt.HasText("Loading changes") && len(tt.Texts()) == 0 {
 		t.Errorf("no skeleton before the repository is ready: %v", tt.Texts())
 	}
-	if g.patchTabs[changesTabID].loading {
+	if g.patchTabs[changesTabID].loading.Peek() {
 		t.Error("the tab loads before the repository is ready")
 	}
 	close(release)
 	tab := g.patchTabs[changesTabID]
-	h.drain(t, func() bool { tt.Frame(); return tab.loaded && !tab.loading })
+	h.drain(t, func() bool { tt.Frame(); return tab.loaded.Peek() && !tab.loading.Peek() })
 	if got := tab.view.Entries(); len(got) != 1 || got[0].Path != "a.txt" {
 		t.Errorf("entries = %+v", got)
 	}
@@ -261,8 +263,7 @@ func TestMergePanesResizeAndReset(t *testing.T) {
 			break
 		}
 	}
-	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
-	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	tt.ClickCount(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 2)
 	tt.Frame()
 	if g.layout.MergeSplit != mergeSplitDefault {
 		t.Errorf("a double click left %v%%, want %v", g.layout.MergeSplit, mergeSplitDefault)
@@ -292,7 +293,7 @@ func TestLogColumnsResizeFromTheHeader(t *testing.T) {
 	tt.Release(ui.Point{X: x - authorDrag, Y: y})
 	tt.Frame()
 	want := authorWidth() + authorDrag
-	if got := g.layout.Columns.of(colAuthor); got != want {
+	if got := g.columns.Peek().of(colAuthor); got != want {
 		t.Fatalf("author width = %v, want %v", got, want)
 	}
 	if cell, _ := tt.Find(longAuthor); cell.W > want || cell.W < want-1 {
@@ -300,11 +301,10 @@ func TestLogColumnsResizeFromTheHeader(t *testing.T) {
 	}
 	sash, _ = tt.AccessByRole(ui.RoleSplitter, "Resize Author Column")
 	b = sash.Bounds
-	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
-	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	tt.ClickCount(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 2)
 	tt.Frame()
-	if g.layout.Columns[colAuthor] != 0 {
-		t.Errorf("a double click left the author width at %v", g.layout.Columns[colAuthor])
+	if w := g.columns.Peek()[colAuthor]; w != 0 {
+		t.Errorf("a double click left the author width at %v", w)
 	}
 }
 

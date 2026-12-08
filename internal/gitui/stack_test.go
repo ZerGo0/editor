@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/testutil"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -45,7 +46,7 @@ func loadedTab(t *testing.T, g *Git, h *fakeHost, id string) *patchTab {
 	if tab == nil {
 		t.Fatalf("no tab %s in %v", id, g.patchOrder)
 	}
-	h.drain(t, func() bool { return tab.loaded && !tab.loading })
+	h.drain(t, func() bool { return tab.loaded.Peek() && !tab.loading.Peek() })
 	return tab
 }
 
@@ -81,9 +82,16 @@ func TestStageFromTheFileHeaderUpdatesTheStack(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	if err := tt.Click("Stage Changes"); err != nil {
-		t.Fatal(err)
+	var stage ui.AccessInfo
+	for _, a := range tt.AccessAll() {
+		if a.Name == "Stage Changes" && a.Bounds.H > 0 && (stage.Bounds.H == 0 || a.Bounds.Y < stage.Bounds.Y) {
+			stage = a
+		}
 	}
+	if stage.Bounds.H == 0 {
+		t.Fatalf("no Stage Changes button: %v", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: stage.Bounds.X + stage.Bounds.W/2, Y: stage.Bounds.Y + stage.Bounds.H/2})
 	h.drain(t, func() bool { return len(tab.view.Entries()) == 3 })
 	if got := tab.view.Entries()[0].Path; got != "b.txt" {
 		t.Errorf("first file after staging a.txt: %s", got)

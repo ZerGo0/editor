@@ -89,11 +89,12 @@ func TestPRRowShowsDraftAndChecks(t *testing.T) {
 	draft.Draft = true
 	hs.be.lists["review"] = []github.PullRequest{draft}
 	hs.ready(t)
-	hs.p.checks[31] = checkFailure
+	hs.p.setCheck(31, checkFailure)
 	tt := sideTester(hs.p)
 	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Draft", "Draft work")
+	mustBeTracked(t, tt)
 	if _, ok := tt.AccessNamed("Draft work, #31 by alice, Checks failed"); !ok {
 		t.Error("the check state is not part of the row name")
 	}
@@ -114,7 +115,7 @@ func TestLoadMorePagesSection(t *testing.T) {
 	if !hs.side().review.get().more {
 		t.Fatal("a full page must offer more")
 	}
-	hs.side().review.get().items = hs.side().review.get().items[:3]
+	hs.side().review.update(func(d *sectionData) { d.items = d.items[:3] })
 	hs.side().current.open.Set(false)
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Load more")
@@ -182,7 +183,7 @@ func TestSearchSection(t *testing.T) {
 	ghtest.MustClick(t, tt, "Search pull requests")
 	tt.Type("is:open label:bug")
 	tt.Key(0, ui.KeyEnter)
-	hs.h.Pump(t, func() bool { return hs.side().search.Peek() != nil && hs.side().search.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().search.Peek() != nil && hs.side().search.Peek().get().loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Search Results", "Bug hunt")
 	hs.p.runSearch("")
@@ -238,7 +239,7 @@ func TestStaleCurrentResultIgnored(t *testing.T) {
 func TestStatusItems(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
-	hs.p.checks[12] = checkSuccess
+	hs.p.setCheck(12, checkSuccess)
 	tt := ghtest.StatusTester(hs.p.StatusItems)
 	ghtest.MustHaveText(t, tt, "#12")
 	if _, ok := tt.AccessNamed("Pull request #12, Checks passed"); !ok {
@@ -317,18 +318,18 @@ func TestAutoRefreshOnlyWhenVisibleAndDue(t *testing.T) {
 	hs.ready(t)
 	now := testNow
 	hs.p.env.Now = func() time.Time { return now }
-	hs.p.refreshed = now
+	hs.p.refreshed.Set(now)
 	tt := sideTester(hs.p)
 	hs.h.Drain()
 	base := hs.be.Count("Current:acme:feature")
 	now = now.Add(autoRefreshInterval - time.Second)
-	tt.Frame()
+	tt.Advance(autoRefreshInterval - time.Second)
 	hs.h.Drain()
 	if hs.be.Count("Current:acme:feature") != base {
 		t.Error("refreshed before the interval")
 	}
 	now = now.Add(2 * time.Second)
-	tt.Frame()
+	tt.Advance(2 * time.Second)
 	hs.h.Pump(t, func() bool { return hs.be.Count("Current:acme:feature") > base })
 }
 
@@ -367,10 +368,7 @@ func TestStateViewGatesTheWholeGitHubView(t *testing.T) {
 	hs.token = github.ErrNotLoggedIn
 	hs.start(t)
 	tt := ui.NewTester(func() {
-		if hs.p.StateView() {
-			return
-		}
-		ui.Text("sections")
+		ui.Show(hs.p.Ready, func() { ui.Text("sections") }, hs.p.StateView)
 	}, ghtest.SideWidth, ghtest.SideHeight)
 	ghtest.MustHaveText(t, tt, "Sign in to GitHub", "Copy Command")
 	if tt.HasText("sections") {
@@ -379,10 +377,7 @@ func TestStateViewGatesTheWholeGitHubView(t *testing.T) {
 	ready := newHarness(t)
 	ready.ready(t)
 	rt := ui.NewTester(func() {
-		if ready.p.StateView() {
-			return
-		}
-		ui.Text("sections")
+		ui.Show(ready.p.Ready, func() { ui.Text("sections") }, ready.p.StateView)
 	}, ghtest.SideWidth, ghtest.SideHeight)
 	ghtest.MustHaveText(t, rt, "sections")
 }

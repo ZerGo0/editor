@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	stressGitHubLoadMoreMax = 40
+	stressGitHubLoadMoreMax = 80
 	stressGitHubMoreWait    = 2 * time.Second
 	stressGitHubScroll      = 2000
 	stressGitHubReadme      = "README.md"
@@ -95,6 +95,7 @@ func scrollGitHubListAction(pane, list string, dy int, load func(q *QAApp) error
 			if k.target, err = q.TryWait(RoleLabel("list", list), q.waitFor()); err != nil {
 				return err
 			}
+			q.FocusNode(k.target)
 			k.scrollToTop(q, d, 0)
 			q.WaitCPUQuiet()
 			return nil
@@ -105,19 +106,27 @@ func scrollGitHubListAction(pane, list string, dy int, load func(q *QAApp) error
 
 func openLargePullRequestAction() latencyAction {
 	k := &actionKit{}
+	pr, _ := mockStressRepoData().pr(mockStressBigPR)
+	row := fmt.Sprintf("%s, #%d by %s", pr.Title, pr.Number, pr.Author)
+	findRow := func(q *QAApp) (err error) {
+		k.target, err = q.TryWait(RoleNamed("listItem", row), q.waitFor())
+		return err
+	}
 	return latencyAction{
 		Owner: qa.OwnerGitHub,
-		Prepare: func(q *QAApp, d DemoProject) (err error) {
-			pr, _ := mockStressRepoData().pr(mockStressBigPR)
-			row := fmt.Sprintf("%s, #%d by %s", pr.Title, pr.Number, pr.Author)
-			if err = q.enterGitHubPane(pullRequestsPane, row); err != nil {
+		Prepare: func(q *QAApp, d DemoProject) error {
+			if err := q.enterGitHubPane(pullRequestsPane, row); err != nil {
 				return err
 			}
-			k.target, err = q.TryWait(RoleNamed("listItem", row), q.waitFor())
-			return err
+			return findRow(q)
 		},
-		Reset: closeEditorAfterFirstRun,
-		Do:    func(q *QAApp, d DemoProject, i int) { q.Act(q.Win, k.target.ID, "press", "") },
+		Reset: func(q *QAApp, d DemoProject, i int) {
+			closeEditorAfterFirstRun(q, d, i)
+			if err := findRow(q); err != nil {
+				q.t.Fatalf("row %q: %v", row, err)
+			}
+		},
+		Do: func(q *QAApp, d DemoProject, i int) { q.Act(q.Win, k.target.ID, "press", "") },
 	}
 }
 

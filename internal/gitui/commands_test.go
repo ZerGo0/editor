@@ -23,7 +23,7 @@ func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}, branches: []git.Branch{{Name: "main", Current: true}, {Name: "feature"}}}
 	g, h := newFakeGit(t, r)
 	h.answer = "topic name"
-	if !g.Run("git.branchFrom") || !g.branches.open || g.branches.spec.pick == nil {
+	if !g.Run("git.branchFrom") || !g.branches.open.Peek() || g.branches.spec.Peek().pick == nil {
 		t.Fatal("git.branchFrom did not open the ref picker")
 	}
 	tt := newTester(g, func() {})
@@ -35,7 +35,7 @@ func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if g.branches.open {
+	if g.branches.open.Peek() {
 		t.Error("the picker stayed open after a ref was chosen")
 	}
 	h.drain(t, func() bool { return r.called("branch topic-name from feature checkout true") })

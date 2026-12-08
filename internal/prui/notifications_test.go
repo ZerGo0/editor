@@ -35,6 +35,7 @@ func TestNotificationsLoadAtConnectAndBadge(t *testing.T) {
 	}
 	tt := notificationsTester(hs.p)
 	ghtest.MustHaveText(t, tt, "Add caching", "acme/widgets #3 · 1h ago", "Fix flaky test", "acme/widgets #4 · 2h ago")
+	mustBeTracked(t, tt)
 	if _, ok := tt.AccessNamed("Unread"); !ok {
 		t.Error("the unread marker has no name")
 	}
@@ -123,13 +124,13 @@ func TestNotificationsEmptyAndError(t *testing.T) {
 	failing := newHarness(t)
 	failing.be.errs["Notifications"] = &github.APIError{Status: 403, Message: "no scope"}
 	failing.ready(t)
-	failing.h.Pump(t, func() bool { return failing.p.notifs.err != nil })
+	failing.h.Pump(t, func() bool { return failing.p.notifs.Peek().err != nil })
 	tt = notificationsTester(failing.p)
 	ghtest.MustHaveText(t, tt, "GitHub denied access. Check that your account can access this repository.", "Retry")
 	failing.be.clearErr("Notifications")
 	failing.withNotifications()
 	ghtest.MustClick(t, tt, "Retry")
-	failing.h.Pump(t, func() bool { return failing.p.notifs.loaded && len(failing.p.notifs.items) == 2 })
+	failing.h.Pump(t, func() bool { return failing.p.notifs.Peek().loaded && len(failing.p.notifs.Peek().items) == 2 })
 }
 
 func TestNotificationsPollingObeysInterval(t *testing.T) {
@@ -139,19 +140,19 @@ func TestNotificationsPollingObeysInterval(t *testing.T) {
 	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	now := testNow
 	hs.p.env.Now = func() time.Time { return now }
-	hs.p.notifs.Peek().fetchedAt = now
+	hs.p.updateNotifs(func(ns *notifState) { ns.fetchedAt = now })
 	tt := notificationsTester(hs.p)
 	hs.h.Drain()
 	base := hs.be.Count("Notifications")
 	now = now.Add(80 * time.Second)
-	tt.Frame()
+	tt.Advance(80 * time.Second)
 	hs.h.Drain()
 	if hs.be.Count("Notifications") != base {
 		t.Error("polled before X-Poll-Interval elapsed")
 	}
 	hs.be.notifs.NotModified = true
 	now = now.Add(11 * time.Second)
-	tt.Frame()
+	tt.Advance(11 * time.Second)
 	hs.h.Pump(t, func() bool { return hs.be.Count("Notifications") > base && !hs.p.notifs.Peek().loading })
 	if hs.be.arg != "Thu, 26 Nov 2026 10:00:00 GMT" {
 		t.Errorf("If-Modified-Since %q", hs.be.arg)

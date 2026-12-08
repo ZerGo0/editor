@@ -37,7 +37,7 @@ func CommandCenter(text, command string, pathMenu func(m *ui.Menu)) ui.Element {
 	info, _ := action.Lookup(command)
 	hover := s.Background(p.Bar.CommandCenterHover)
 	b := ui.ButtonBase().Key("command-center:"+command).Style(commandCenterShape, s.BorderColor(p.Bar.CommandCenterBorder),
-		s.Background(p.Bar.CommandCenter), s.Hover(hover), s.Pressed(hover)).Label(info.Title)
+		s.Background(p.Bar.CommandCenter), s.Hover(hover), s.Pressed(hover)).Label(info.Title).KeepFocus()
 	track(c.Root(), b)
 	action.Tooltip(b, func() string {
 		info, _ := action.Lookup(command)

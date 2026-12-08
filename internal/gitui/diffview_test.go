@@ -37,9 +37,9 @@ func TestImageDiffShowsTheComparison(t *testing.T) {
 	g, h := newRealGit(t, dir)
 	g.openDiff(diffWorkTree, imagePath)
 	tab := g.tabs[diffSource{kind: diffWorkTree, path: imagePath}.id()]
-	h.drain(t, func() bool { return tab.media != nil || tab.err != nil })
-	if tab.err != nil || tab.state != nil {
-		t.Fatalf("err %v, text diff %v", tab.err, tab.state != nil)
+	h.drain(t, func() bool { return tab.media != nil || tab.err.Peek() != nil })
+	if tab.err.Peek() != nil || tab.state != nil {
+		t.Fatalf("err %v, text diff %v", tab.err.Peek(), tab.state != nil)
 	}
 	tt := newTester(g, tab.view)
 	tt.Frame()

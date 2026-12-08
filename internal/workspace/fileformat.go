@@ -63,7 +63,7 @@ func (w *Workspace) indentMenu(m *ui.Menu, tab *layout.Tab) {
 	cur := effectiveIndent(tab.Editor)
 	set := func(o indentOverride) {
 		w.indents[tab.Path] = o
-		w.focusTab = tab
+		w.indentsChanged(tab)
 	}
 	m.Item("Indent Using Spaces").Radio(!cur.tabs).OnClick(func() {
 		set(indentOverride{tabs: false, size: cur.size})
@@ -79,23 +79,30 @@ func (w *Workspace) indentMenu(m *ui.Menu, tab *layout.Tab) {
 	}
 	if _, ok := w.indents[tab.Path]; ok {
 		m.Separator()
-		// TODO(mygo 1.0): this handler changes w.focusTab, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		m.Item("Reset to Settings").OnClick(func() {
 			delete(w.indents, tab.Path)
-			w.focusTab = tab
+			w.indentsChanged(tab)
 		})
 	}
+}
+
+func (w *Workspace) indentsChanged(tab *layout.Tab) {
+	w.configChanged()
+	w.layoutChanged()
+	w.focusTab.Set(tab)
 }
 
 func (w *Workspace) lineEndingMenu(m *ui.Menu, tab *layout.Tab) {
 	buf := tab.Editor.Buffer
 	cur := buf.LineEnding()
 	for _, end := range []string{lineFeed, carriageReturnLF} {
-		// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-		if m.Item(lineEndingNames[end]).Radio(cur == end).Disabled(tab.Editor.ReadOnly).Chosen() && cur != end {
-			buf.SetLineEnding(end)
-			w.focusTab = tab
-		}
+		m.Item(lineEndingNames[end]).Radio(cur == end).Disabled(tab.Editor.ReadOnly).OnClick(func() {
+			if cur != end {
+				buf.SetLineEnding(end)
+				w.layoutChanged()
+				w.focusTab.Set(tab)
+			}
+		})
 	}
 }
 
@@ -130,5 +137,6 @@ func (w *Workspace) setLanguage(pick languagePick) {
 	if e := w.insights.problems[t.Path]; e != nil {
 		e.items = nil
 	}
-	w.focusTab = t
+	w.layoutChanged()
+	w.focusTab.Set(t)
 }

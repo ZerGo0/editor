@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"github.com/egoist/mygo/ui"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,6 +54,7 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			ui.TakeTurn(t)
 			w, root := stateWorkspace(t, session.Project{})
 			tt.setup(w, root)
 			g := w.Snapshot().Layout.Group
@@ -65,6 +67,7 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 
 func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	p := filepath.Join(root, "a.go")
 	tab, e := openTab(t, w, p)
@@ -91,6 +94,7 @@ func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 
 func TestClosedViewStateSurvivesARestart(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	p := filepath.Join(root, "b.go")
 	tab, _ := openTab(t, w, p)
@@ -106,6 +110,7 @@ func TestClosedViewStateSurvivesARestart(t *testing.T) {
 
 func TestOpenTabsKeepFoldsAndSelectionsAcrossARestart(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	tab, e := openTab(t, w, filepath.Join(root, "a.go"))
 	tab.Editor.Fold(stateFoldLine - 1)
@@ -123,6 +128,7 @@ func TestOpenTabsKeepFoldsAndSelectionsAcrossARestart(t *testing.T) {
 
 func TestRestoredToolTabsComeBackThroughTheirRestorer(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	saved := session.Project{Layout: &session.Node{Group: &session.Group{Active: 1, Tabs: []session.Tab{
 		{Path: "a.go"}, {Path: virtualPrefix + toolViewID, Title: "Tool"}, {Path: virtualPrefix + "gone:1", Title: "Gone"},
 	}}}}

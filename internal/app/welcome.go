@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/action"
@@ -35,12 +36,27 @@ const (
 	newFileTooltip = "Create a file and open its folder"
 )
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
+type recentProject struct {
+	Root    string
+	Missing bool
+}
+
 type welcomeState struct {
-	list    ui.ListState
-	row     int
-	missing map[string]bool
-	notice  *unopened
+	recent *ui.Signal[[]recentProject]
+	chosen *ui.Signal[string]
+	notice *ui.Signal[*unopened]
+	linked *ui.Signal[bool]
+	config *ui.Signal[int]
+}
+
+func newWelcomeState() welcomeState {
+	return welcomeState{
+		recent: ui.NewSignalFunc([]recentProject(nil), nil),
+		chosen: ui.NewSignal(""),
+		notice: ui.NewSignal[*unopened](nil),
+		linked: ui.NewSignal(false),
+		config: ui.NewSignal(0),
+	}
 }
 
 func (a *App) showWelcome() {
@@ -61,7 +77,6 @@ func (a *App) showWelcome() {
 	win.OnFocus(func() {
 		a.checkRecent()
 		a.syncViewMenu()
-		win.Update(func() {})
 	})
 	win.OnClosed(func() {
 		if a.welcome == win {
@@ -76,32 +91,60 @@ func (a *App) closeWelcome() {
 	}
 }
 
-func (a *App) checkRecent() {
-	missing := map[string]bool{}
-	for _, root := range a.store.State.Recent {
-		if info, err := os.Stat(root); err != nil || !info.IsDir() {
-			missing[root] = true
-		}
+func (a *App) updateHome(fn func()) {
+	if a.welcome != nil {
+		a.welcome.Update(fn)
+		return
 	}
-	a.home.missing = missing
+	fn()
+}
+
+func (a *App) checkRecent() {
+	rows := make([]recentProject, 0, len(a.store.State.Recent))
+	for _, root := range a.store.State.Recent {
+		info, err := os.Stat(root)
+		rows = append(rows, recentProject{Root: root, Missing: err != nil || !info.IsDir()})
+	}
+	linked := a.lastActiveWindow() != nil
+	a.updateHome(func() {
+		prev := a.home.recent.Peek()
+		chosen := a.home.chosen.Peek()
+		at := max(slices.IndexFunc(prev, func(r recentProject) bool { return r.Root == chosen }), 0)
+		a.home.recent.Set(rows)
+		a.home.linked.Set(linked)
+		if slices.ContainsFunc(rows, func(r recentProject) bool { return r.Root == chosen }) {
+			return
+		}
+		next := ""
+		if len(rows) > 0 {
+			next = rows[min(at, len(rows)-1)].Root
+		}
+		a.home.chosen.Set(next)
+	})
+}
+
+func (a *App) welcomeThemeSettings() design.Settings {
+	a.home.config.Get()
+	return workspace.ThemeSettings(a.settings)
 }
 
 func (a *App) welcomeView() {
 	c := ui.Current()
-	c.SetZoom(workspace.Zoom(a.settings.Int(settings.ZoomLevel)))
-	p := workspace.ApplyTheme(a.settings)
-	// TODO(mygo 1.0): .Background(p.Layer.Editor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	root := c.Root().Style(s.Background(p.Layer.Editor))
-	// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
-	for _, path := range root.DroppedFiles() {
-		a.openPath(path)
-	}
-	// TODO(mygo 1.0): .Padding(token.PadView.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Gap(token.GapSection.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Watch(a.home.config.Get, func(int, int) { c.SetZoom(workspace.Zoom(a.settings.Int(settings.ZoomLevel))) })
+	design.Root(a.welcomeThemeSettings, a.welcomeContent)
+}
+
+func (a *App) welcomeContent() {
+	c := ui.Current()
+	p := token.Of()
+	c.Root().Style(s.Background(p.Layer.Editor)).OnFileDrop(func(files []string) {
+		for _, path := range files {
+			a.openPath(path)
+		}
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(token.PadView.Px()), s.Gap(token.GapSection.Px())).Children(func() {
 		design.Inline(token.GapGroup, func() {
 			if logo := resources.Logo(); logo != nil {
-				// TODO(mygo 1.0): .Size(token.IconButtonSize.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Image(logo).Style(s.Width(token.IconButtonSize.Px()), s.Height(token.IconButtonSize.Px()))
 			}
 			design.Text("Editor", token.TextHeading)
@@ -115,15 +158,16 @@ func (a *App) welcomeView() {
 }
 
 func (a *App) welcomeNotice() {
-	n := a.home.notice
-	if n == nil {
-		return
-	}
-	o := feedback.NoticeOptions{Tone: token.ToneWarning, Text: n.message, OnDismiss: func() { a.home.notice = nil }}
-	if n.recent != "" {
-		o.Action, o.OnAction = removeRecent, func() { a.removeRecent(n.recent) }
-	}
-	feedback.Notice(o)
+	ui.DynamicOn(a.home.notice.Get, func(n *unopened) {
+		if n == nil {
+			return
+		}
+		o := feedback.NoticeOptions{Tone: token.ToneWarning, Text: n.message, OnDismiss: func() { a.home.notice.Set(nil) }}
+		if n.recent != "" {
+			o.Action, o.OnAction = removeRecent, func() { a.removeRecent(n.recent) }
+		}
+		feedback.Notice(o)
+	})
 }
 
 func (a *App) welcomeStart() {
@@ -134,9 +178,9 @@ func (a *App) welcomeStart() {
 		a.commandButton(openFileID, "Open File...", action.ButtonOptions{Icon: icons.File, ID: "open-file"}).OnClick(func() {
 			a.openFileDialog(a.welcome)
 		})
-		if action.Button(newFileTitle+"...", action.ButtonOptions{Icon: icons.FileAdd, ID: "new-file", Tooltip: newFileTooltip}).Clicked() {
+		action.Button(newFileTitle+"...", action.ButtonOptions{Icon: icons.FileAdd, ID: "new-file", Tooltip: newFileTooltip}).OnClick(func() {
 			a.newFileDialog(a.welcome)
-		}
+		})
 	})
 }
 
@@ -146,69 +190,74 @@ func (a *App) commandButton(id, label string, o action.ButtonOptions) ui.Element
 }
 
 func (a *App) recentProjects() {
-	recent := a.store.State.Recent
-	a.home.list.Selected = &a.home.row
-	l := list.View(&a.home.list, len(recent), list.ViewOptions{Label: recentTitle, Empty: func() {
+	opts := list.ViewOptions[recentProject, string]{Label: recentTitle, Select: a.home.chosen, Empty: func() {
 		feedback.Empty(feedback.EmptyOptions{Icon: icons.FolderOpen, Title: "No recent projects", Message: "Open a folder to start."})
-	}}, func(i int) list.Item {
-		root := recent[i]
-		name := filepath.Base(root)
-		it := list.Item{
-			Label:       name,
-			Description: fsutil.DisplayPath(root),
-			Icon:        icons.Folder,
-			Tooltip:     "Open " + name,
-			OnClick:     func() { a.openPath(root) },
-			Menu: func(m *ui.Menu) {
-				m.Item(removeRecent).OnClick(func() {
-					a.removeRecent(root)
-				})
-			},
-			Actions: func() {
-				if action.IconButton(icons.Close, "Remove "+name+" from Recent Projects", action.IconOptions{Tooltip: removeRecent, ID: "remove"}).Clicked() {
-					a.removeRecent(root)
-				}
-			},
-		}
-		if a.home.missing[root] {
-			gone := "The folder " + name + " no longer exists"
-			it.Muted, it.Tooltip = true, gone
-			it.Pills = []list.Pill{{Text: missingFolder, Icon: icons.Warning, Tone: token.ToneWarning, Tooltip: gone}}
-		}
-		return it
-	}).Grow(1).FillWidth()
-	row := a.home.row
-	if row < 0 || row >= len(recent) || !l.FocusWithin() {
-		return
+	}}
+	list.View(a.home.recent, func(r recentProject) string { return r.Root }, opts, a.recentItem).
+		OnActivate(func(r recentProject) { a.openPath(r.Root) }).
+		OnKey(a.recentKey)
+}
+
+func (a *App) recentItem(r recentProject) list.Item {
+	root := r.Root
+	name := filepath.Base(root)
+	it := list.Item{
+		Label:       name,
+		Description: fsutil.DisplayPath(root),
+		Icon:        icons.Folder,
+		Tooltip:     "Open " + name,
+		OnClick:     func() { a.openPath(root) },
+		Menu: func(m *ui.Menu) {
+			m.Item(removeRecent).OnClick(func() {
+				a.removeRecent(root)
+			})
+		},
+		Actions: func() {
+			action.IconButton(icons.Close, "Remove "+name+" from Recent Projects", action.IconOptions{Tooltip: removeRecent, ID: "remove"}).OnClick(func() {
+				a.removeRecent(root)
+			})
+		},
 	}
-	switch {
-	case l.Submitted():
-		a.openPath(recent[row])
-	case l.Shortcut(0, ui.KeyBackspace) || l.Shortcut(0, ui.KeyDelete) || l.Shortcut(ui.Cmd, ui.KeyBackspace):
-		a.removeRecent(recent[row])
-		a.home.row = min(row, len(recent)-2)
+	if r.Missing {
+		gone := "The folder " + name + " no longer exists"
+		it.Muted, it.Tooltip = true, gone
+		it.Pills = []list.Pill{{Text: missingFolder, Icon: icons.Warning, Tone: token.ToneWarning, Tooltip: gone}}
 	}
+	return it
+}
+
+func (a *App) recentKey(k ui.KeyEvent) bool {
+	removing := k.Mods == 0 && (k.Key == ui.KeyBackspace || k.Key == ui.KeyDelete) || k.Mods == ui.Cmd && k.Key == ui.KeyBackspace
+	root := a.home.chosen.Peek()
+	if !removing || root == "" {
+		return false
+	}
+	a.removeRecent(root)
+	return true
 }
 
 func (a *App) welcomeLinks() {
-	pw := a.lastActiveWindow()
-	if pw == nil {
-		return
-	}
-	design.Inline(token.GapControl, func() {
-		for _, link := range []struct{ id, label string }{{settingsID, "Settings"}, {keybindingsID, "Keyboard Shortcuts"}} {
-			a.commandButton(link.id, link.label, action.ButtonOptions{Variant: action.Ghost, Icon: icons.Settings, ID: link.id}).OnClick(func() {
-				a.runMenuCommand(link.id, pw.win)
-			})
-		}
+	ui.Show(a.home.linked.Get, func() {
+		design.Inline(token.GapControl, func() {
+			for _, link := range []struct{ id, label string }{{settingsID, "Settings"}, {keybindingsID, "Keyboard Shortcuts"}} {
+				a.commandButton(link.id, link.label, action.ButtonOptions{Variant: action.Ghost, Icon: icons.Settings, ID: link.id}).OnClick(func() {
+					if pw := a.lastActiveWindow(); pw != nil {
+						a.runMenuCommand(link.id, pw.win)
+					}
+				})
+			}
+		})
 	})
 }
 
 func (a *App) removeRecent(root string) {
 	a.store.RemoveRecent(root)
-	if n := a.home.notice; n != nil && n.recent == root {
-		a.home.notice = nil
-	}
+	a.updateHome(func() {
+		if n := a.home.notice.Peek(); n != nil && n.recent == root {
+			a.home.notice.Set(nil)
+		}
+	})
+	a.checkRecent()
 	a.saveSession()
 	a.refreshMenu()
 }

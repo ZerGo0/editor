@@ -77,7 +77,7 @@ func stressHotExitOptions(d DemoProject) QAOptions {
 
 func expectRestoredBuffers(q *QAApp, d DemoProject) error {
 	last := fmt.Sprintf("Untitled-%d", stressDirtyUntitled)
-	if _, err := q.TryWait(RoleLabel("tab", last), q.waitFor()); err != nil {
+	if _, err := q.TryWait(RoleNamed("tab", last), q.waitFor()); err != nil {
 		return fmt.Errorf("the last restored buffer %s has no tab: %w", last, err)
 	}
 	return nil

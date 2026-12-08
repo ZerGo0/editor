@@ -2,6 +2,7 @@ package gitui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/quickinput"
@@ -17,40 +18,58 @@ type pickChoice struct {
 }
 
 type quickPickState struct {
-	open        bool
+	open        *ui.Signal[bool]
+	session     *ui.Signal[int]
 	placeholder string
 	choices     []pickChoice
-	input       quickinput.State
+	input       *quickinput.State
+}
+
+func newQuickPickState() quickPickState {
+	return quickPickState{open: ui.NewSignal(false), session: ui.NewSignal(0), input: quickinput.NewState()}
 }
 
 func (g *Git) openQuickPick(placeholder string, choices []pickChoice) {
-	g.picker = quickPickState{open: true, placeholder: placeholder, choices: choices}
+	s := &g.picker
+	s.placeholder, s.choices = placeholder, choices
+	s.input.Reset("")
+	s.session.Set(s.session.Peek() + 1)
+	s.open.Set(true)
 }
 
 func (g *Git) quickPickPopup() {
 	s := &g.picker
-	if !s.open {
-		return
+	g.closeWhenUnavailable(s.open)
+	ui.Show(s.open, func() {
+		ui.DynamicOn(s.session.Get, func(int) { g.quickPicker() })
+	})
+}
+
+func (g *Git) quickPicker() {
+	s := &g.picker
+	choices := s.choices
+	order := ui.NewMemoFunc(func() []int {
+		return matchOrder(strings.TrimSpace(s.input.Query.Get()), len(choices), func(i int) string { return choices[i].label })
+	}, slices.Equal[[]int])
+	items := func() []quickinput.Item {
+		idx := order.Get()
+		items := make([]quickinput.Item, len(idx))
+		for i, at := range idx {
+			ch := choices[at]
+			items[i] = quickinput.Item{Label: ch.label, Description: ch.description, Icon: ch.icon}
+		}
+		return items
 	}
-	if !g.ready() {
-		s.open = false
-		return
-	}
-	order := matchOrder(strings.TrimSpace(s.input.Query), len(s.choices), func(i int) string { return s.choices[i].label })
-	items := make([]quickinput.Item, len(order))
-	for i, idx := range order {
-		ch := s.choices[idx]
-		items[i] = quickinput.Item{Label: ch.label, Description: ch.description, Icon: ch.icon}
-	}
-	res := quickinput.View(s.placeholder, &s.input, items, quickinput.Options{Placeholder: s.placeholder})
-	switch {
-	case res.Closed:
-		s.open = false
-	case res.Accepted >= 0 && res.Accepted < len(order):
-		ch := s.choices[order[res.Accepted]]
-		s.open = false
-		ch.run()
-	}
+	quickinput.View(s.placeholder, s.input, items, quickinput.Options{
+		Placeholder: s.placeholder,
+		OnClose:     func() { s.open.Set(false) },
+		OnAccept: func(i int, _ bool) {
+			if idx := order.Peek(); i >= 0 && i < len(idx) {
+				s.open.Set(false)
+				choices[idx[i]].run()
+			}
+		},
+	})
 }
 
 func (g *Git) addRemoteChoice() pickChoice {

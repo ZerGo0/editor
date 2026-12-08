@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/feedback"
@@ -74,10 +75,10 @@ func (t *Tree) View(h Handlers) ui.Element {
 	box := ui.Column().Style(boxShape)
 	box.Children(func() {
 		ui.Show(t.find.open, t.findBar)
-		o := list.ViewOptions[node, string]{Label: filesLabel, RowLabel: func(n node) string { return n.access }, Empty: t.empty(h),
+		o := list.ViewOptions[node, string]{Label: filesLabel, RowLabel: t.accessName, Empty: t.empty(h),
 			Select: t.chosen, SelectMany: t.selection, Expanded: t.open}
 		tree := list.Tree(func() []node { return t.decorate(t.shown.Get().roots, h) }, nodeKey,
-			func(n node) []node { return t.decorate(t.shown.Get().kids[n.path], h) }, o,
+			func(n node) []node { return t.kidsOf(n, h) }, o,
 			func(n node) list.Item { return t.item(n, h) })
 		tree.ContextMenu(func(m *ui.Menu) { h.Menu(m, t.Root) })
 		tree.OnDrop(func(paths Paths, _ ui.Point) { dropPaths(h, paths, t.Root) })
@@ -89,6 +90,13 @@ func (t *Tree) View(h Handlers) ui.Element {
 		t.mount(tree)
 	})
 	return box
+}
+
+func (t *Tree) kidsOf(n node, h Handlers) []node {
+	if !n.dir {
+		return nil
+	}
+	return t.decorate(t.shown.Get().kids[n.path], h)
 }
 
 func nodeKey(n node) string {
@@ -151,23 +159,24 @@ func (t *Tree) decorate(nodes []node, h Handlers) []node {
 		return nil
 	}
 	e := t.edit.Get()
-	out := make([]node, len(nodes))
-	for i, n := range nodes {
-		n.access = n.name
-		if n.placeholder {
-			n.access = editLabel(e)
+	query, ignored, clip, git := t.filter(), t.ignored.Get(), t.clip.Get(), t.git.Get()
+	for i := range nodes {
+		n := &nodes[i]
+		n.matches = matchPositions(query, n.name)
+		rel, local := t.relOf(n.path)
+		n.muted = clip.cut && slices.Contains(clip.paths, n.path) || local && ignored.Has(rel)
+		n.git = token.GitNone
+		if local {
+			n.git = git.statusOf(rel, n.dir)
 		}
-		n.label, n.matches = tablabel.LTRMatches(n.name, t.matches(n.name))
-		n.muted = t.isCut(n.path) || t.IsIgnored(n.path)
-		n.git = t.gitStatus(n.path)
 		n.editing = e != nil && (n.placeholder || !e.create && e.path == n.path)
 		n.folder = n.placeholder && e.folder
+		n.count, n.tone = 0, token.ToneNeutral
 		if !n.editing && h.Marker != nil && !n.dir {
 			n.count, n.tone = h.Marker(n.path)
 		}
-		out[i] = n
 	}
-	return out
+	return nodes
 }
 
 func (t *Tree) empty(h Handlers) func() {
@@ -290,7 +299,8 @@ func (t *Tree) activate(p string, preview bool, h Handlers) {
 
 func (t *Tree) item(n node, h Handlers) list.Item {
 	p := n.path
-	it := list.Item{Label: n.label, Matches: n.matches, Leading: t.leading(n), Muted: n.muted, Git: n.git}
+	label, matches := tablabel.LTRMatches(n.name, n.matches)
+	it := list.Item{Label: label, Matches: matches, Leading: t.leading(n), Muted: n.muted, Git: n.git}
 	if n.editing {
 		it.Content = func() { t.editSlot(h) }
 		return it
@@ -325,6 +335,13 @@ func (t *Tree) leading(n node) func() {
 	return func() {
 		ui.DynamicOn(func() bool { return t.open.Has(n.path) }, func(open bool) { icons.FileIcon(name, true, open, size) })
 	}
+}
+
+func (t *Tree) accessName(n node) string {
+	if n.placeholder {
+		return editLabel(t.edit.Peek())
+	}
+	return n.name
 }
 
 func editLabel(e *edit) string {

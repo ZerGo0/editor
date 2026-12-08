@@ -77,9 +77,9 @@ func TestOldSideScrollbarScrollsBothSides(t *testing.T) {
 	_, length := bar.Thumb()
 	room := tab.bar.bar.Box
 	x := room.X + room.W - bar.Style.TrackWidth/2
-	tt.Press(x, room.Y+length/2)
-	tt.Move(x, room.Y+room.H-1)
-	tt.Release(x, room.Y+room.H-1)
+	tt.Press(ui.Point{X: x, Y: room.Y + length/2}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: room.Y + room.H - 1})
+	tt.Release(ui.Point{X: x, Y: room.Y + room.H - 1})
 	tt.Frame()
 	if tab.state.ScrollY() <= 0 {
 		t.Fatalf("dragging the old side bar did not scroll: %.1f", tab.state.ScrollY())

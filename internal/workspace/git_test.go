@@ -46,6 +46,7 @@ func TestOpenFileShowsCodeAtItsSettledX(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ui.TakeTurn(t)
 			root := newCommittedRepo(t, map[string]string{trackedFile: trackedSource, trackedOther: trackedSource})
 			w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
 			w.attachGit()

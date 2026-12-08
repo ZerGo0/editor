@@ -39,6 +39,7 @@ type compareTab struct {
 	state    *editor.DiffState
 	engine   *diffmode.Engine
 	modified bool
+	caret    *ui.Signal[int]
 }
 
 func (w *Workspace) activeTextDoc() *document.Document {
@@ -85,7 +86,7 @@ func (w *Workspace) openCompare(id, title, path, old string, saved bool) {
 	if live == nil {
 		return
 	}
-	ct := &compareTab{path: path, saved: saved, live: live, state: &editor.DiffState{}}
+	ct := &compareTab{path: path, saved: saved, live: live, state: &editor.DiffState{}, caret: ui.NewSignal(0)}
 	ct.engine = diffmode.NewEngine(w.ctx, ct.state, w.update)
 	ct.engine.Install(nil)
 	ct.engine.SetSource(diffmode.Source{Old: old, New: live.String(), Live: live, Language: live.Language()})
@@ -98,31 +99,62 @@ func (w *Workspace) openCompare(id, title, path, old string, saved bool) {
 }
 
 func (w *Workspace) compareView(ct *compareTab) {
-	c := ui.Current()
-	if w.Buffer(ct.path) != ct.live {
-		placeholder("This file is closed", "Open "+filepath.Base(ct.path)+" again to compare it.")
-		return
-	}
-	w.syncSavedSide(ct)
-	ct.engine.Refresh()
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		w.compareToolbar(ct)
-		if !ct.engine.Ready() {
-			feedback.DiffSkeleton(compareLoadingLabel, multidiff.CountUnknown, multidiff.CountUnknown, func(d *editor.DiffState) { w.ConfigureDiff(d, ct.path) })
+	ui.DynamicOn(func() bool { return w.Buffer(ct.path) == ct.live }, func(open bool) {
+		if !open {
+			placeholder("This file is closed", "Open "+filepath.Base(ct.path)+" again to compare it.")
 			return
 		}
-		w.ConfigureDiff(ct.state, ct.path)
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		editor.DiffView(c.Key("compare"), ct.state).Grow(1).FillWidth().MinHeight(0)
+		w.compareBody(ct)
 	})
 }
 
-func (w *Workspace) syncSavedSide(ct *compareTab) {
-	d := w.doc(ct.path)
-	if !ct.saved || d == nil {
-		return
+func (w *Workspace) compareBody(ct *compareTab) {
+	tab := w.mountTab
+	configure := func(d *editor.DiffState) {
+		w.mountTab = tab
+		defer func() { w.mountTab = "" }()
+		w.ConfigureDiff(d, ct.path)
 	}
-	modified := d.Modified()
+	if ct.saved {
+		ui.Watch(func() bool { return w.compareModified(ct) }, func(modified, _ bool) { w.syncSavedSide(ct, modified) })
+	}
+	ct.engine.Follow()
+	started := false
+	ui.Watch(w.config.Get, func(int, int) {
+		if started {
+			configure(ct.state)
+			ct.state.Refresh()
+		}
+		started = true
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		w.compareToolbar(ct)
+		ui.DynamicOn(ct.engine.Texts, func(t diffmode.Texts) {
+			if t == (diffmode.Texts{}) {
+				feedback.DiffSkeleton(compareLoadingLabel, multidiff.CountUnknown, multidiff.CountUnknown, configure)
+				return
+			}
+			configure(ct.state)
+			c := ui.Current()
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).ObserveInput(func(ev ui.InputEvent) {
+				switch ev.Kind {
+				case ui.InputKeyDown, ui.InputPointerDown, ui.InputPointerUp:
+					c.Post(func() { ct.caret.Update(func(n int) int { return n + 1 }) })
+				}
+			}).Children(func() {
+				editor.DiffView(ct.state).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Key("compare")
+			})
+		})
+	})
+}
+
+func (w *Workspace) compareModified(ct *compareTab) bool {
+	w.activity.Get()
+	d := w.doc(ct.path)
+	return d != nil && d.Modified()
+}
+
+func (w *Workspace) syncSavedSide(ct *compareTab, modified bool) {
 	if ct.modified && !modified {
 		ct.engine.SetSource(diffmode.Source{Old: ct.live.String(), New: ct.live.String(), Live: ct.live, Language: ct.live.Language()})
 	}
@@ -131,28 +163,44 @@ func (w *Workspace) syncSavedSide(ct *compareTab) {
 
 func (w *Workspace) compareToolbar(ct *compareTab) {
 	pane.Toolbar(compareToolbarLabel, func() {
-		// TODO(mygo 1.0): .Padding(token.PadRow.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapControl.Px()), s.Align(s.Center)).Children(func() {
-			design.Text(w.rel(ct.path), token.TextLabel).SingleLine().Shrink(1).MinWidth(0).TruncateStart().Tooltip(ct.path)
+			design.Text(w.rel(ct.path), token.TextLabel).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).TruncateStart().Tooltip(ct.path)
 			design.Spacer()
 			d := ct.state
-			hunks := d.Hunks()
-			i, _ := d.CurrentHunk()
-			label := plural.Count(len(hunks), "change", "changes")
-			switch {
-			case i >= 0 && len(hunks) > 0:
-				label = fmt.Sprintf("%d of %d", i+1, len(hunks))
-			case len(hunks) == 1:
-				label = "1 change"
-			}
-			design.Text(label, token.TextLabel).SingleLine().Shrink(0)
-			if action.IconButton(icons.ChevronUp, previousChangeLabel, action.IconOptions{Disabled: i <= 0}).Clicked() {
-				d.GoToHunk(i - 1)
-			}
-			if action.IconButton(icons.ChevronDown, nextChangeLabel, action.IconOptions{Disabled: i >= len(hunks)-1}).Clicked() {
-				d.GoToHunk(i + 1)
-			}
+			design.Text(func() string {
+				ct.caret.Get()
+				ct.engine.Texts()
+				hunks := d.Hunks()
+				i, _ := d.CurrentHunk()
+				switch {
+				case i >= 0 && len(hunks) > 0:
+					return fmt.Sprintf("%d of %d", i+1, len(hunks))
+				case len(hunks) == 1:
+					return "1 change"
+				}
+				return plural.Count(len(hunks), "change", "changes")
+			}, token.TextLabel).Style(s.SingleLine(true), s.Shrink(0))
+			action.IconButton(icons.ChevronUp, previousChangeLabel, action.IconOptions{Disabled: func() bool { return ct.step(-1) < 0 }}).OnClick(func() { ct.goTo(-1) })
+			action.IconButton(icons.ChevronDown, nextChangeLabel, action.IconOptions{Disabled: func() bool { return ct.step(1) < 0 }}).OnClick(func() { ct.goTo(1) })
 		})
 	})
+}
+
+func (ct *compareTab) step(delta int) int {
+	ct.caret.Get()
+	ct.engine.Texts()
+	d := ct.state
+	i, _ := d.CurrentHunk()
+	target := i + delta
+	if target < 0 || target >= len(d.Hunks()) {
+		return -1
+	}
+	return target
+}
+
+func (ct *compareTab) goTo(delta int) {
+	if target := ct.step(delta); target >= 0 {
+		ct.state.GoToHunk(target)
+		ct.caret.Update(func(n int) int { return n + 1 })
+	}
 }

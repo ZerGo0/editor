@@ -45,20 +45,31 @@ type patchOpen struct {
 type patchTab struct {
 	g       *Git
 	id      string
-	title   string
+	title   *ui.Signal[string]
 	load    func(ctx context.Context, r repo) ([]patchItem, error)
 	quick   func() []patchItem
 	prepare func()
-	items   []patchItem
-	loaded  bool
-	loading bool
-	err     error
+	items   *ui.Signal[[]patchItem]
+	loaded  *ui.Signal[bool]
+	loading *ui.Signal[bool]
+	err     *ui.Signal[error]
 	gen     int
 	view    *multidiff.View
 
 	decorate func([]multidiff.Entry) []multidiff.Entry
 
 	placeholder *multidiff.View
+}
+
+func newPatchTab(g *Git, id, title string, view *multidiff.View) *patchTab {
+	return &patchTab{
+		g: g, id: id, view: view,
+		title:   ui.NewSignal(title),
+		items:   ui.NewSignalFunc[[]patchItem](nil, nil),
+		loaded:  ui.NewSignal(false),
+		loading: ui.NewSignal(false),
+		err:     ui.NewSignalFunc[error](nil, nil),
+	}
 }
 
 func (g *Git) openPatchTab(id, title string, load func(ctx context.Context, r repo) ([]patchItem, error)) {
@@ -88,7 +99,7 @@ func (g *Git) patchTabFor(id, title string) *patchTab {
 	if t, ok := g.patchTabs[id]; ok {
 		return t
 	}
-	t := &patchTab{g: g, id: id, title: title, view: g.newDiffView()}
+	t := newPatchTab(g, id, title, g.newDiffView())
 	g.patchTabs[id] = t
 	g.patchOrder = append(g.patchOrder, id)
 	if len(g.patchOrder) > maxKeptTabs {
@@ -101,7 +112,7 @@ func (g *Git) patchTabFor(id, title string) *patchTab {
 
 func (g *Git) reloadGroupTabs() {
 	for _, t := range g.patchTabs {
-		if t.prepare != nil && t.loaded {
+		if t.prepare != nil && t.loaded.Peek() {
 			t.reload()
 		}
 	}
@@ -120,10 +131,12 @@ func (t *patchTab) reload() {
 	}
 	t.gen++
 	gen, r, load := t.gen, g.repo, t.load
-	t.loading, t.err = true, nil
-	if !t.loaded && t.quick != nil {
-		t.items, t.loaded = t.quick(), true
+	t.loading.Set(true)
+	t.err.Set(nil)
+	if !t.loaded.Peek() && t.quick != nil {
+		t.items.Set(t.quick())
 		t.view.SetEntries(t.entries(r))
+		t.loaded.Set(true)
 	}
 	applog.Go(func() {
 		items, err := load(g.ctx, r)
@@ -131,11 +144,13 @@ func (t *patchTab) reload() {
 			if gen != t.gen {
 				return
 			}
-			t.loading, t.err, t.loaded = false, err, true
 			if err == nil {
-				t.items = items
+				t.items.Set(items)
 				t.view.SetEntries(t.entries(r))
 			}
+			t.loading.Set(false)
+			t.err.Set(err)
+			t.loaded.Set(true)
 		})
 	})
 }
@@ -143,7 +158,7 @@ func (t *patchTab) reload() {
 func (t *patchTab) options() multidiff.Options {
 	g := t.g
 	return multidiff.Options{
-		Label: t.title,
+		Label: t.title.Peek(),
 		Set:   t.id,
 		Ctx:   g.ctx,
 		Post:  g.post,
@@ -155,12 +170,10 @@ func (t *patchTab) options() multidiff.Options {
 		Language: func(rel, text string) *editor.Language { return g.h.Language(g.paths.abs(rel), text) },
 		Viewed:   g.viewed,
 		OpenFile: t.openFile,
-		Busy:     t.loading,
+		Busy:     t.loading.Get,
 		Toolbar: func() {
 			g.diffOptionsButton()
-			if iconButton("Reload Changes", icons.Refresh, t.loading) {
-				t.reload()
-			}
+			iconButton("Reload Changes", icons.Refresh, t.loading.Get, t.reload)
 		},
 	}
 }
@@ -173,38 +186,62 @@ func (t *patchTab) openFile(rel string) {
 	t.g.openSources([]sourceLine{{rel: rel, line: line}})
 }
 
+type patchBody struct {
+	err    string
+	loaded bool
+	empty  bool
+}
+
+func (t *patchTab) wantsLoad() bool {
+	g := t.g
+	return !t.loaded.Get() && !t.loading.Get() && t.err.Get() == nil && (t.load != nil || t.prepare != nil) && g.ready() && g.status() != nil
+}
+
+func (t *patchTab) bodyKey() patchBody {
+	k := patchBody{loaded: t.loaded.Get(), empty: len(t.items.Get()) == 0}
+	if err := t.err.Get(); err != nil {
+		k.err = err.Error()
+	}
+	return k
+}
+
 func (t *patchTab) render() {
 	g := t.g
-	if g.unavailable() {
-		return
-	}
-	if !t.loaded && !t.loading && t.err == nil && (t.load != nil || t.prepare != nil) && g.ready() && g.status() != nil {
-		t.reload()
-	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		switch {
-		case t.err != nil:
-			errorState("Cannot load the changes", t.err, t.reload)
-		case !t.loaded:
-			t.skeleton()
-		case len(t.items) == 0:
-			emptyState("No changes", "")
-		default:
-			before := currentDiffChoice(t.view.Layout())
-			width, shown := t.view.Tree()
-			t.view.Render(t.options())
-			g.noteDiffChoice(before, t.view.Layout())
-			g.noteTree(t.view, width, shown)
+	ui.DynamicOn(g.unavailable, func(unavailable bool) {
+		if unavailable {
+			return
 		}
+		ui.Watch(t.wantsLoad, func(want, _ bool) {
+			if want {
+				t.reload()
+			}
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.DynamicOn(t.bodyKey, func(k patchBody) {
+				switch {
+				case k.err != "":
+					errorState("Cannot load the changes", t.err.Peek(), t.reload)
+				case !k.loaded:
+					t.skeleton()
+				case k.empty:
+					emptyState("No changes", "")
+				default:
+					g.followDiffChoice(t.view.Layout)
+					g.followTree(t.view)
+					t.view.Render(t.options())
+				}
+			})
+		})
 	})
 }
 
 func (t *patchTab) entries(r repo) []multidiff.Entry {
 	g := t.g
-	entries := make([]multidiff.Entry, 0, len(t.items))
+	items := t.items.Peek()
+	entries := make([]multidiff.Entry, 0, len(items))
 	seen := map[string]int{}
-	for i := range t.items {
-		it := t.items[i]
+	for i := range items {
+		it := items[i]
 		var e multidiff.Entry
 		switch {
 		case it.header:
@@ -268,7 +305,13 @@ func (t *patchTab) fileEntry(r repo, it patchItem) multidiff.Entry {
 		ops.d = d
 		d.RenderHunkActions = ops.render
 	}
-	e.Frame = func(d *editor.DiffState, eng *diffmode.Engine) { d.HunkActions = ops.enabled() && !eng.Filtered() }
+	e.Mount = func(d *editor.DiffState, eng *diffmode.Engine) {
+		g.followDiffOptions(d)
+		ui.Watch(func() bool { return ops.enabled() && !eng.Filtered() }, func(on, _ bool) {
+			d.HunkActions = on
+			d.Refresh()
+		})
+	}
 	e.Actions = func() { t.fileActions(it, src) }
 	return e
 }
@@ -282,23 +325,16 @@ func noteError(err error) error {
 
 func (t *patchTab) fileActions(it patchItem, src diffSource) {
 	g := t.g
-	busy := g.busy.Get() != ""
 	switch src.kind {
 	case diffWorkTree, diffUntracked, diffHead:
-		if iconButton("Stage Changes", icons.Plus, busy) {
-			g.stage(src.path)
-		}
-		if it.row != nil && iconButton("Discard Changes", icons.Undo, busy) {
-			g.rollback([]changeRow{*it.row})
+		iconButton("Stage Changes", icons.Plus, g.isBusy, func() { g.stage(src.path) })
+		if it.row != nil {
+			iconButton("Discard Changes", icons.Undo, g.isBusy, func() { g.rollback([]changeRow{*it.row}) })
 		}
 	case diffStaged:
-		if iconButton("Unstage Changes", icons.Minus, busy) {
-			g.unstage(src.path)
-		}
+		iconButton("Unstage Changes", icons.Minus, g.isBusy, func() { g.unstage(src.path) })
 	}
-	if iconButton("Open Single File Diff", icons.Preview, false) {
-		g.openSingleDiff(src, false, true)
-	}
+	iconButton("Open Single File Diff", icons.Preview, nil, func() { g.openSingleDiff(src, false, true) })
 }
 
 func fileDiffItems(fds []git.FileDiff) []patchItem {

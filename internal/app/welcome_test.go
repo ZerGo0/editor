@@ -11,18 +11,11 @@ import (
 func TestWelcomeShowsStaleProjectsAndTakesTheKeyboard(t *testing.T) {
 	a := newMenuApp(t)
 	a.store, _ = session.Load(filepath.Join(t.TempDir(), sessionFile))
-	gone := filepath.Join(t.TempDir(), "gone-project")
-	a.store.State.Recent = []string{t.TempDir(), gone}
+	first, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone-project")
+	a.store.State.Recent = []string{first, gone}
 	a.checkRecent()
-	a.home.notice = &unopened{message: "The folder gone-project no longer exists", recent: gone}
-	focus := true
-	tt := ui.NewTester(func() {
-		a.welcomeView()
-		if focus {
-			focus = false
-			a.home.list.Focus()
-		}
-	}, welcomeWidth, welcomeHeight)
+	a.home.notice.Set(&unopened{message: "The folder gone-project no longer exists", recent: gone})
+	tt := ui.NewTester(a.welcomeView, welcomeWidth, welcomeHeight)
 	tt.Frame()
 	tt.Frame()
 	texts := tt.Texts()
@@ -31,9 +24,18 @@ func TestWelcomeShowsStaleProjectsAndTakesTheKeyboard(t *testing.T) {
 			t.Errorf("Welcome lacks %q: %v", want, texts)
 		}
 	}
-	tt.KeyDown(ui.KeyDown)
+	if got := a.home.chosen.Peek(); got != first {
+		t.Fatalf("Recent Projects chose %q at first, want %q", got, first)
+	}
+	if err := tt.Focus(recentTitle); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if a.home.row != 1 {
-		t.Fatalf("Down in Recent Projects chose row %d, want 1", a.home.row)
+	if got := a.home.chosen.Peek(); got != gone {
+		t.Fatalf("Down in Recent Projects chose %q, want %q", got, gone)
+	}
+	if reads := tt.Untracked(); len(reads) != 0 {
+		t.Errorf("Welcome reads signals outside bindings: %v", reads)
 	}
 }

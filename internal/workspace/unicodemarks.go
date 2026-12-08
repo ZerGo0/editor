@@ -87,7 +87,7 @@ func (w *Workspace) unicodeConfig(st *editor.State) unicodeConfig {
 		nonBasic:  s.String(settings.UnicodeNonBasicASCII) == settings.UnicodeOn,
 		allowed:   string(s.JSON(settings.UnicodeAllowedChars)),
 		locales:   string(s.JSON(settings.UnicodeAllowedLocale)),
-		font:      st.Font,
+		font:      ui.Font{Family: st.Font.Family, Size: st.Font.Size, Weight: st.Font.Weight, Italic: st.Font.Italic, Features: st.Font.Features},
 		dark:      token.Of().Dark,
 	}
 	if lang := st.Buffer.Language(); lang == nil || proseLanguages[lang.Name] {

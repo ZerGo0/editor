@@ -54,7 +54,7 @@ func (g *Git) withForceMode(force bool, run func(git.ForceMode)) {
 		run(git.ForceNone)
 		return
 	}
-	s := g.settings.Get()
+	s := g.settings.Peek()
 	if !s.AllowForcePush {
 		g.h.ShowError(forcePushNotAllowed, errors.New(forcePushNotAllowedHelp))
 		return
@@ -132,7 +132,7 @@ func (g *Git) startPush(opts git.PushOptions, publishWhenMissing bool) {
 }
 
 func (g *Git) pushed() {
-	if g.settings.Get().PushSuccessMessage {
+	if g.settings.Peek().PushSuccessMessage {
 		g.h.Notify(pushSuccessMessage)
 	}
 }

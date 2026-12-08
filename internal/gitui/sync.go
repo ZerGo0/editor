@@ -102,7 +102,7 @@ func (g *Git) fetchAll() {
 }
 
 func (g *Git) runFetch(s fetchSpec) {
-	prune := s.prune || g.settings.Get().PruneOnFetch
+	prune := s.prune || g.settings.Peek().PruneOnFetch
 	g.do(op{
 		title:      fetchTitle,
 		banner:     true,
@@ -147,7 +147,7 @@ func (g *Git) pullFrom(t remoteBranch, rebase bool) {
 }
 
 func (g *Git) pullStep(o git.PullOptions) pullStep {
-	win, branch, s, upstream := g.h.Window(), g.currentBranch(), g.settings.Get(), g.upstreamTarget().remote
+	win, branch, s, upstream := g.h.Window(), g.currentBranch(), g.settings.Peek(), g.upstreamTarget().remote
 	return func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error) {
 		if s.FetchOnPull {
 			if err := r.FetchAll(ctx, s.PruneOnFetch, progress); err != nil {
@@ -289,7 +289,7 @@ func (g *Git) abortRebase() {
 
 func (g *Git) update() {
 	step := g.pullStep(g.pullOptions(false))
-	prune := g.settings.Get().PruneOnFetch
+	prune := g.settings.Peek().PruneOnFetch
 	g.do(op{
 		title:  "Update Project",
 		banner: true,
@@ -305,7 +305,7 @@ func (g *Git) update() {
 }
 
 func (g *Git) syncChanges() {
-	g.syncWith(g.settings.Get().RebaseWhenSync)
+	g.syncWith(g.settings.Peek().RebaseWhenSync)
 }
 
 func (g *Git) syncRebase() {
@@ -322,7 +322,7 @@ func (g *Git) syncWith(rebase bool) {
 		return
 	}
 	t := g.upstreamTarget()
-	if !g.settings.Get().ConfirmSync || g.readOnlyRemote(t.remote) {
+	if !g.settings.Peek().ConfirmSync || g.readOnlyRemote(t.remote) {
 		g.runSync(t, rebase)
 		return
 	}
@@ -339,7 +339,7 @@ func (g *Git) syncWith(rebase bool) {
 
 func (g *Git) runSync(t remoteBranch, rebase bool) {
 	st := g.status()
-	branch, ahead, followTags := st.Branch, st.Ahead, g.settings.Get().FollowTagsWhenSync
+	branch, ahead, followTags := st.Branch, st.Ahead, g.settings.Peek().FollowTagsWhenSync
 	push := ahead > 0 && !g.readOnlyRemote(t.remote)
 	o := g.pullOptions(rebase)
 	o.Remote, o.Branch = t.remote, t.branch

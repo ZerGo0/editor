@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -30,6 +31,19 @@ type changesState struct {
 	sort    *ui.Signal[sortKey]
 	stack   pane.StackState
 	entries func() []changeEntry
+	input   entriesInput
+	built   []changeEntry
+}
+
+type entriesInput struct {
+	status *git.Status
+	tree   bool
+	sort   sortKey
+	closed map[string]bool
+}
+
+func (a entriesInput) same(b entriesInput) bool {
+	return a.status == b.status && a.tree == b.tree && a.sort == b.sort && maps.Equal(a.closed, b.closed)
 }
 
 type changesKind int
@@ -56,7 +70,12 @@ func newChangesState(entries func() []changeEntry) changesState {
 
 func (g *Git) changeEntries() []changeEntry {
 	s := &g.changes
-	return flattenChanges(changeGroups(g.status()), s.tree.Get(), s.sort.Get(), s.closed.Get())
+	in := entriesInput{status: g.status(), tree: s.tree.Get(), sort: s.sort.Get(), closed: s.closed.Get()}
+	if s.built != nil && s.input.same(in) {
+		return s.built
+	}
+	s.input, s.built = in, flattenChanges(changeGroups(in.status), in.tree, in.sort, in.closed)
+	return s.built
 }
 
 func (s *changesState) current() []changeEntry {

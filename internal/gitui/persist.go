@@ -70,8 +70,9 @@ func (g *Git) restoreState() {
 		if f.Branch == "" {
 			f.Branch = g.log.defaultBranch()
 		}
-		g.log.filter = logFilter{text: f.Text, branch: f.Branch, author: f.Author, path: f.Path}
-		g.log.applied = g.log.filter
+		saved := logFilter{text: f.Text, branch: f.Branch, author: f.Author, path: f.Path}
+		g.log.edit.set(saved)
+		g.log.applied.Set(saved)
 	}
 	var marks []string
 	project.Load(viewedKey, &marks)
@@ -82,7 +83,7 @@ func (g *Git) restoreState() {
 		return savedCommit{Message: g.commit.message.Peek(), History: g.commit.history, Post: g.commit.post.Peek()}
 	})
 	project.Track(logFilterKey, func() any {
-		f := g.log.filter
+		f := g.log.edit.peek()
 		return savedLogFilter{Text: f.text, Branch: f.branch, Author: f.author, Path: f.path}
 	})
 	project.Track(viewedKey, func() any { return g.viewed.Marks() })
@@ -99,9 +100,11 @@ func (g *Git) restoreLayout() {
 			g.changes.stack.Collapsed.Set(l.Collapsed)
 		}
 		if l.LogSplit > 0 {
-			g.log.split = l.LogSplit
+			g.log.split.Set(l.LogSplit)
 		}
-		g.log.details.split = l.FilesSplit
+		if l.FilesSplit > 0 {
+			g.log.details.split.Set(l.FilesSplit)
+		}
 		g.changes.setTree(l.Tree)
 		if l.Sort >= sortPath && l.Sort <= sortStatus {
 			g.changes.setSort(l.Sort)
@@ -114,6 +117,7 @@ func (g *Git) restoreLayout() {
 		l.ResultSplit = resultSplitDefault
 	}
 	l.Columns = l.Columns.clamped()
+	g.columns.Set(l.Columns)
 	l.Collapsed, l.Weights = nil, nil
 	g.layout = l
 }
@@ -121,7 +125,8 @@ func (g *Git) restoreLayout() {
 func (g *Git) saveLayout() any {
 	l := g.layout
 	l.Collapsed, l.Weights = g.changes.stack.Collapsed.Peek(), g.changes.stack.Weights.Peek()
-	l.LogSplit, l.FilesSplit = g.log.split, g.log.details.split
+	l.LogSplit, l.FilesSplit = g.log.split.Peek(), g.log.details.split.Peek()
+	l.Columns = g.columns.Peek()
 	l.Tree, l.Sort = g.changes.tree.Peek(), g.changes.sort.Peek()
 	return l
 }
@@ -185,10 +190,4 @@ func (g *Git) newDiffView() *multidiff.View {
 	v.SetLayout(g.diffOpts.layout)
 	v.SetTree(g.layout.TreeWidth, !g.layout.TreeHidden)
 	return v
-}
-
-func (g *Git) noteTree(v *multidiff.View, width float32, shown bool) {
-	if w, s := v.Tree(); w != width || s != shown {
-		g.layout.TreeWidth, g.layout.TreeHidden = w, !s
-	}
 }

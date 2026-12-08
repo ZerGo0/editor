@@ -37,6 +37,7 @@ const (
 	selfQualifier     = "@me"
 	sideViewName      = "Pull Requests"
 	notificationsName = "Notifications"
+	doubleClickWindow = time.Second
 )
 
 type section struct {
@@ -91,6 +92,8 @@ type sideState struct {
 	custom   *ui.Signal[[]*section]
 	field    *ui.Signal[string]
 	selected *ui.Signal[string]
+
+	toggledAt time.Time
 }
 
 func newSideState() *sideState {
@@ -518,8 +521,8 @@ func (p *PRs) sideSearch(side *sideState) {
 			p.runSearch(side.field.Peek())
 		})
 	})
-	ui.Watch(side.field.Get, func(text, _ string) {
-		if text == "" && side.search.Peek() != nil {
+	ui.Watch(side.field.Get, func(text, prev string) {
+		if text == "" && prev != "" && side.search.Peek() != nil {
 			p.runSearch("")
 		}
 	})
@@ -578,8 +581,17 @@ func (p *PRs) sideItem(r sideRow) list.Item {
 	return list.Item{}
 }
 
+func (p *PRs) clickHeader(sec *section) {
+	side, now := p.side.Peek(), ui.Current().Now()
+	if now.Sub(side.toggledAt) <= doubleClickWindow {
+		return
+	}
+	side.toggledAt = now
+	sec.toggle()
+}
+
 func (p *PRs) headerItem(r sideRow) list.Item {
-	it := list.Item{Label: r.sec.title, Strong: true, Branch: true, Open: r.open, OnClick: r.sec.toggle, Menu: func(m *ui.Menu) { p.sectionMenu(m, r.sec) }}
+	it := list.Item{Label: r.sec.title, Strong: true, Branch: true, Open: r.open, OnClick: func() { p.clickHeader(r.sec) }, Menu: func(m *ui.Menu) { p.sectionMenu(m, r.sec) }}
 	if r.text != "" {
 		it.Description = r.text
 	} else {

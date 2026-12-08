@@ -36,7 +36,7 @@ type focusOrigin struct {
 }
 
 var focusOrigins = []focusOrigin{
-	{"editor", whereEditor, func(b *goToLineBed) { b.w.focusTab = b.tab }},
+	{"editor", whereEditor, func(b *goToLineBed) { b.w.focusTab.Set(b.tab) }},
 	{"explorer", whereSide, func(b *goToLineBed) { b.w.tree.Focus() }},
 	{"panel", wherePanel, func(b *goToLineBed) {
 		b.w.ShowPanel(FindPanel)
@@ -66,7 +66,7 @@ var transientSurfaces = []transientSurface{
 	{name: "go to line", command: gotoLineID, open: func(w *Workspace) { w.GoToLine() }, isOpen: func(w *Workspace) bool { return w.palette.IsOpen() }},
 	{name: "open recent", open: func(w *Workspace) { w.ShowOpenRecent() }, isOpen: func(w *Workspace) bool { return w.palette.IsOpen() }},
 	{name: "switcher", open: func(w *Workspace) { w.showSwitcher() }, isOpen: func(w *Workspace) bool { return w.palette.IsOpen() }},
-	{name: "prompt", modal: true, open: func(w *Workspace) { w.ask("Rename", "Rename", "x", func(string) error { return nil }) }, isOpen: func(w *Workspace) bool { return w.prompt.open }},
+	{name: "prompt", modal: true, open: func(w *Workspace) { w.ask("Rename", "Rename", "x", func(string) error { return nil }) }, isOpen: func(w *Workspace) bool { return w.prompt.open.Peek() }},
 }
 
 func newTransientBed(t *testing.T) *goToLineBed {
@@ -89,7 +89,7 @@ func newTransientBed(t *testing.T) *goToLineBed {
 	bed.tt.Frame()
 	bed.tt.Frame()
 	bed.tab, _ = openTab(t, bed.w, filepath.Join(root, goToLineFile))
-	bed.w.focusTab = bed.tab
+	bed.w.focusTab.Set(bed.tab)
 	bed.settle()
 	return bed
 }
@@ -143,7 +143,7 @@ func (b *goToLineBed) pressCommand(id string) {
 
 func (b *goToLineBed) openSurfaces() int {
 	n := 0
-	for _, open := range []bool{b.w.palette.IsOpen(), b.w.search.dialog.IsOpen(), b.w.search.recentFiles.IsOpen(), b.w.prompt.open} {
+	for _, open := range []bool{b.w.palette.IsOpen(), b.w.search.dialog.IsOpen(), b.w.search.recentFiles.IsOpen(), b.w.prompt.open.Peek()} {
 		if open {
 			n++
 		}
@@ -195,7 +195,7 @@ func TestTransientSurfacesCloseWhenTheyLoseTheUser(t *testing.T) {
 			}
 			b.tt.SetWindowActive(true)
 			b.settle()
-			b.tt.ClickAt(cornerMargin, float32(testViewH)-cornerMargin)
+			b.tt.ClickAt(ui.Point{X: cornerMargin, Y: float32(testViewH) - cornerMargin})
 			b.settle()
 			if s.isOpen(b.w) && !s.modal {
 				t.Error("a click outside left the surface open")
@@ -267,9 +267,10 @@ func TestEnterInAPickerFocusesTheChosenEditor(t *testing.T) {
 func TestOpeningFromTheCommandCenterReturnsFocusToThePreviousPart(t *testing.T) {
 	for _, o := range focusOrigins[:3] {
 		t.Run(o.name, func(t *testing.T) {
-			b := newTransientBed(t)
+			var b *goToLineBed
 			action.SetCommands(searchCommands{run: func() { b.w.OpenSearch(finder.TabAll) }})
 			t.Cleanup(func() { action.SetCommands(nil) })
+			b = newTransientBed(t)
 			b.startFrom(o)
 			if err := b.tt.Click(keyedTitle); err != nil {
 				t.Fatal(err)
@@ -306,14 +307,17 @@ func TestNotificationCenterTakesFocusAndLeavesItWhereItWas(t *testing.T) {
 			}
 			b.tt.SetWindowActive(false)
 			b.settle()
-			if b.w.noteCenter {
+			if b.w.noteCenter.Peek() {
 				t.Error("the notification center stayed open in an inactive window")
 			}
 			b.tt.SetWindowActive(true)
 			b.w.ToggleNotifications()
 			b.settle()
 			b.press(0, ui.KeyEscape)
-			if b.w.noteCenter {
+			if b.w.noteCenter.Peek() {
+				b.press(0, ui.KeyEscape)
+			}
+			if b.w.noteCenter.Peek() {
 				t.Error("Escape left the notification center open")
 			}
 			if got := b.where(); got != o.where {

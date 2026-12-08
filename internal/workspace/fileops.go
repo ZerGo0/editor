@@ -62,7 +62,7 @@ func filetreeHandlers(w *Workspace) filetree.Handlers {
 		Delete:     w.deletePermanently,
 		Paste:      w.pasteEntries,
 		Move:       w.moveEntries,
-		Leave:      func() { w.focusTab = w.active.ActiveTab() },
+		Leave:      func() { w.focusTab.Set(w.active.ActiveTab()) },
 		Import:     func(paths []string, dir string) { w.pasteEntries(paths, dir, false) },
 		Error:      func(title string, err error) { w.showError(title, err) },
 		Validate:   func(dir, name string) error { _, err := w.resolveName(dir, name); return err },
@@ -128,7 +128,7 @@ func (w *Workspace) NewFolder() {
 func (w *Workspace) startCreate(dir string, folder bool) {
 	fromEditor := !w.focus.side && w.active.ActiveTab() != nil
 	w.ShowSideView(ExplorerView)
-	w.tools.explorerCollapsed = false
+	w.expandExplorer()
 	w.tree.StartCreate(dir, folder, fromEditor)
 }
 

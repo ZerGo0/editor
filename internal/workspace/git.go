@@ -177,7 +177,7 @@ func (w *Workspace) resourceScheme(t *layout.Tab) (string, bool) {
 }
 
 func (w *Workspace) SourceControlFocused() bool {
-	return !w.sidebarHidden && w.focus.side && w.tools.side == SourceControlView
+	return !w.sidebarHidden.Peek() && w.focus.side && w.tools.side.Peek() == SourceControlView
 }
 
 func (w *Workspace) OpenViewWith(id, title string, view func(), preview, focus bool) {
@@ -233,7 +233,7 @@ func (w *Workspace) applyDiffBase(tab *layout.Tab) {
 	if w.git == nil {
 		return
 	}
-	base := w.git.Base(tab.Path)
+	base := w.git.PeekBase(tab.Path)
 	if tab.Editor == nil {
 		return
 	}
@@ -242,6 +242,7 @@ func (w *Workspace) applyDiffBase(tab *layout.Tab) {
 	}
 	if tab.Editor.DiffBase != base {
 		tab.Editor.DiffBase = base
+		tab.Editor.Refresh()
 	}
 }
 

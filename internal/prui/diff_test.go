@@ -60,6 +60,7 @@ func (hs *harness) diffError(id, path string) error { return hs.p.diffs[id].view
 func TestDiffTabLoadsBothVersionsAndThreads(t *testing.T) {
 	hs := newHarness(t)
 	d, tab, tt := hs.openDiffTab(t)
+	mustBeTracked(t, tt)
 	if err := hs.diffError(diffViewID, diffPath); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestDiffTabShowsResolvedThreadOnDemand(t *testing.T) {
 	_, tab, tt := hs.openDiffTab(t)
 	ghtest.MustClick(t, tt, "Show thread")
 	ghtest.MustHaveText(t, tt, "Old note", "Unresolve")
-	if !tab.expanded["t-done"] {
+	if !tab.expanded.PeekHas("t-done") {
 		t.Error("thread not expanded")
 	}
 }
@@ -111,7 +112,7 @@ func TestDiffTabResolvesThread(t *testing.T) {
 	hs := newHarness(t)
 	d, _, tt := hs.openDiffTab(t)
 	ghtest.MustClick(t, tt, "Resolve")
-	hs.h.Pump(t, func() bool { return hs.be.Count("Resolve") == 1 && d.busy == "" })
+	hs.h.Pump(t, func() bool { return hs.be.Count("Resolve") == 1 && d.busy.Peek() == "" })
 	if !d.threads[0].Resolved {
 		t.Error("thread not marked resolved")
 	}
@@ -123,10 +124,10 @@ func TestDiffTabReplies(t *testing.T) {
 	ghtest.MustClick(t, tt, "Reply")
 	ghtest.MustHaveText(t, tt, "Reply to carol")
 	hs.p.submitDialog()
-	if hs.p.dialog.err != "Write a reply first." {
-		t.Errorf("dialog error %q", hs.p.dialog.err)
+	if hs.p.dialog.Peek().err.Peek() != "Write a reply first." {
+		t.Errorf("dialog error %q", hs.p.dialog.Peek().err.Peek())
 	}
-	hs.p.dialog.body = "Done, thanks"
+	hs.p.dialog.Peek().body.Set("Done, thanks")
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && !hs.dialogOpen() })
 	if hs.be.replied != "t-open:Done, thanks" || len(d.threads[0].Comments) != 2 {
@@ -138,14 +139,14 @@ func TestDiffTabCommentStartsPendingReview(t *testing.T) {
 	hs := newHarness(t)
 	d, tab, _ := hs.openDiffTab(t)
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 2})
-	if hs.p.dialog.title != "Comment on src/widget.go:3" {
-		t.Fatalf("title %q", hs.p.dialog.title)
+	if hs.p.dialog.Peek().spec.title != "Comment on src/widget.go:3" {
+		t.Fatalf("title %q", hs.p.dialog.Peek().spec.title)
 	}
 	hs.p.submitDialog()
-	if hs.p.dialog.err == "" {
+	if hs.p.dialog.Peek().err.Peek() == "" {
 		t.Error("an empty comment was accepted")
 	}
-	hs.p.dialog.body = "Why?"
+	hs.p.dialog.Peek().body.Set("Why?")
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return !hs.dialogOpen() && d.pendingReview != "" })
 	want := github.ReviewCommentOptions{Body: "Why?", Path: diffPath, Line: 3, StartLine: 2, Side: github.SideRight}
@@ -156,7 +157,7 @@ func TestDiffTabCommentStartsPendingReview(t *testing.T) {
 		t.Errorf("threads %d", len(d.threads))
 	}
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffOld, Start: 0, End: 0})
-	hs.p.dialog.body = "Second"
+	hs.p.dialog.Peek().body.Set("Second")
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return !hs.dialogOpen() && len(d.threads) == 5 })
 	if hs.be.Count("StartReview") != 1 || hs.be.lineOpts.Side != github.SideLeft {

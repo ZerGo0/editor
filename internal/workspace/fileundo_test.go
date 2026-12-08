@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
+	"github.com/egoist/mygo/ui"
 )
 
 func exists(p string) bool {
@@ -17,6 +18,7 @@ func exists(p string) bool {
 
 func TestUndoAndRedoARename(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	root := t.TempDir()
 	testutil.WriteFiles(t, root, map[string]string{"a.txt": "a\n"})
 	w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
@@ -39,6 +41,7 @@ func TestUndoAndRedoARename(t *testing.T) {
 
 func TestCreateRecordsAnUndoableChange(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	root := t.TempDir()
 	w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
 	if err := w.createEntry(root, "dir", true); err != nil {
