@@ -76,9 +76,13 @@ func (a *App) touchWindow(pw *projectWindow) {
 }
 
 func (a *App) lastActiveWindow() *projectWindow {
+	return a.lastActiveWhere(func(*projectWindow) bool { return true })
+}
+
+func (a *App) lastActiveWhere(match func(*projectWindow) bool) *projectWindow {
 	var last *projectWindow
 	for _, pw := range a.projects {
-		if last == nil || pw.focused > last.focused {
+		if match(pw) && (last == nil || pw.focused > last.focused) {
 			last = pw
 		}
 	}

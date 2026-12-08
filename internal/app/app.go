@@ -250,12 +250,13 @@ func (a *App) openProject(root string) *projectWindow {
 		Height:               projectHeight,
 		MinWidth:             projectMinWidth,
 		MinHeight:            projectMinHeight,
-		StateKey:             "project:" + root,
+		StateKey:             projectStateKey(root),
 		TitleBarStyle:        mygo.TitleBarHiddenInset,
 		TitleBarHeight:       workspace.TitleBarHeight,
 		TrafficLightPosition: workspace.TrafficLightPosition(),
 		Content:              ui.View(a.projectView(ws)),
 	}
+	a.placeProjectWindow(&o)
 	ws.AttachServices()
 	win := a.newWindow(o)
 	ws.Attach(win)

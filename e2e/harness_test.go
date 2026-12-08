@@ -79,6 +79,7 @@ type Window struct {
 	Title   string `json:"title"`
 	Kind    string `json:"kind"`
 	Visible bool   `json:"visible"`
+	Bounds  Rect   `json:"bounds"`
 }
 
 type App struct {
