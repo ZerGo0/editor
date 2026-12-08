@@ -33,8 +33,8 @@ type quickInput struct {
 }
 
 func (d *Dialog) quickInput() quickInput {
-	in := quickInput{env: d.env, tab: d.tab, query: strings.TrimSpace(d.st.Query)}
-	switch d.tab {
+	in := quickInput{env: d.env, tab: d.Tab(), query: strings.TrimSpace(d.st.query.Peek())}
+	switch in.tab {
 	case TabActions:
 		if d.env.Commands != nil {
 			in.recent, in.other = d.env.Commands()

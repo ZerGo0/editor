@@ -1,6 +1,7 @@
 package finder
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,7 +12,13 @@ import (
 	"github.com/ZerGo0/editor/internal/icons"
 	pl "github.com/ZerGo0/editor/internal/plural"
 	"github.com/ZerGo0/editor/internal/search/textsearch"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	findViewShape = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	summaryShape  = s.Of(s.Width(s.Fill), s.Padding(token.PadInputY.Px(), token.PadRow.Px()))
 )
 
 const (
@@ -25,30 +32,37 @@ const (
 type findRow struct {
 	file  *FileNode
 	match int
+	open  bool
 }
+
+type findKey struct {
+	file  *FileNode
+	match int
+}
+
+func (r findRow) key() findKey { return findKey{file: r.file, match: r.match} }
 
 type FindWindow struct {
 	env       Env
-	res       FindResults
+	res       *ui.Signal[FindResults]
 	collapsed map[string]bool
-	rows      []findRow
-	dirty     bool
-	list      ui.ListState
-	selected  int
-	cursor    findRow
+	rows      *ui.Signal[[]findRow]
+	selected  *ui.Signal[findKey]
+	cursor    findKey
 	hasCursor bool
 }
 
 func NewFindWindow(env Env) *FindWindow {
-	f := &FindWindow{env: env, collapsed: map[string]bool{}, selected: -1, dirty: true}
-	f.list.Selected = &f.selected
-	return f
+	return &FindWindow{env: env, res: ui.NewSignalFunc(FindResults{}, nil), collapsed: map[string]bool{},
+		rows: ui.NewSignalFunc[[]findRow](nil, slices.Equal), selected: ui.NewSignal(findKey{})}
 }
 
 func (f *FindWindow) Show(res FindResults) {
-	f.res = res
 	f.collapsed = map[string]bool{}
-	f.selected, f.hasCursor, f.dirty = -1, false, true
+	f.hasCursor = false
+	f.res.Set(res)
+	f.selected.Set(findKey{})
+	f.build()
 }
 
 func (f *FindWindow) Clear() {
@@ -56,39 +70,37 @@ func (f *FindWindow) Clear() {
 }
 
 func (f *FindWindow) Count() int {
-	return f.res.Total
+	return f.res.Get().Total
 }
 
 func (f *FindWindow) build() {
-	if !f.dirty {
-		return
-	}
-	f.dirty = false
-	f.rows = f.rows[:0]
-	for _, file := range f.res.Files {
-		f.rows = append(f.rows, findRow{file: file, match: -1})
-		if f.collapsed[file.Path] {
+	var rows []findRow
+	for _, file := range f.res.Peek().Files {
+		open := !f.collapsed[file.Path]
+		rows = append(rows, findRow{file: file, match: -1, open: open})
+		if !open {
 			continue
 		}
 		for i := range file.Matches {
-			f.rows = append(f.rows, findRow{file: file, match: i})
+			rows = append(rows, findRow{file: file, match: i})
 		}
 	}
+	f.rows.Set(rows)
 }
 
 func (f *FindWindow) setAllCollapsed(collapsed bool) {
 	f.collapsed = map[string]bool{}
 	if collapsed {
-		for _, file := range f.res.Files {
+		for _, file := range f.res.Peek().Files {
 			f.collapsed[file.Path] = true
 		}
 	}
-	f.dirty = true
+	f.build()
 }
 
 func (f *FindWindow) toggle(file *FileNode) {
 	f.collapsed[file.Path] = !f.collapsed[file.Path]
-	f.dirty = true
+	f.build()
 }
 
 func (f *FindWindow) openRow(r findRow) {
@@ -96,44 +108,42 @@ func (f *FindWindow) openRow(r findRow) {
 }
 
 func (f *FindWindow) openRowWith(r findRow, o OpenOptions) {
-	f.cursor, f.hasCursor = r, true
+	f.cursor, f.hasCursor = r.key(), true
 	f.env.open(r.file.location(r.match), o)
 }
 
-func (f *FindWindow) Actions(c *ui.Context) {
-	empty := len(f.res.Files) == 0
-	if action.IconButton(c, icons.ExpandAll, expandAllLabel, action.IconOptions{Disabled: empty}).Clicked() {
-		f.setAllCollapsed(false)
-	}
-	if action.IconButton(c, icons.CollapseAll, collapseLabel, action.IconOptions{Disabled: empty}).Clicked() {
-		f.setAllCollapsed(true)
-	}
-	if action.IconButton(c, icons.ClearAll, clearLabel, action.IconOptions{Disabled: empty}).Clicked() {
-		f.Clear()
-	}
+func (f *FindWindow) empty() bool {
+	return len(f.res.Get().Files) == 0
 }
 
-func (f *FindWindow) View(c *ui.Context) {
-	f.build()
-	p := token.Of(c)
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		if f.res.Title != "" {
-			ui.Row(c).FillWidth().Padding(token.PadInputY.Px(), token.PadRow.Px()).Children(func() {
-				token.TextLabel.Apply(ui.Text(c, f.summary())).TextColor(p.Text.Secondary).SingleLine().Role(ui.RoleStatus)
+func (f *FindWindow) Actions() {
+	action.IconButton(icons.ExpandAll, expandAllLabel, action.IconOptions{Disabled: f.empty}).OnClick(func() { f.setAllCollapsed(false) })
+	action.IconButton(icons.CollapseAll, collapseLabel, action.IconOptions{Disabled: f.empty}).OnClick(func() { f.setAllCollapsed(true) })
+	action.IconButton(icons.ClearAll, clearLabel, action.IconOptions{Disabled: f.empty}).OnClick(f.Clear)
+}
+
+func (f *FindWindow) View() {
+	p := token.Of()
+	ui.Column().Style(findViewShape).Children(func() {
+		ui.Show(func() bool { return f.res.Get().Title != "" }, func() {
+			ui.Row().Style(summaryShape).Children(func() {
+				token.TextLabel.Apply(ui.Text(f.summary)).Style(s.TextColor(p.Text.Secondary), s.SingleLine(true)).Role(ui.RoleStatus)
 			})
-		}
-		list.View(c, &f.list, len(f.rows), list.ViewOptions{Label: findListLabel, Tree: true, Empty: f.empty}, func(i int) list.Item { return f.item(c, p, i) })
+		})
+		list.View(f.rows, findRow.key, list.ViewOptions[findRow, findKey]{Label: findListLabel, Tree: true, Empty: f.emptyState, Select: f.selected},
+			func(r findRow) list.Item { return f.item(p, r) })
 	})
 }
 
 func (f *FindWindow) summary() string {
-	if len(f.res.Files) == 0 {
-		return f.res.Title
+	res := f.res.Get()
+	if len(res.Files) == 0 {
+		return res.Title
 	}
-	if f.res.Total == len(f.res.Files) {
-		return f.res.Title + " · " + plural(f.res.Total, "file")
+	if res.Total == len(res.Files) {
+		return res.Title + " · " + plural(res.Total, "file")
 	}
-	return f.res.Title + " · " + plural(f.res.Total, "match") + " in " + plural(len(f.res.Files), "file")
+	return res.Title + " · " + plural(res.Total, "match") + " in " + plural(len(res.Files), "file")
 }
 
 func plural(n int, noun string) string {
@@ -143,40 +153,42 @@ func plural(n int, noun string) string {
 	return pl.Count(n, noun, noun+"s")
 }
 
-func (f *FindWindow) empty(c *ui.Context) {
-	if f.res.Busy {
-		f.skeleton(c)
-		return
-	}
-	feedback.Empty(c, feedback.EmptyOptions{Icon: icons.Search, Title: "No results to show", Message: "Choose Open in Find Window in Search Everywhere to keep its results here."})
+func (f *FindWindow) emptyState() {
+	ui.DynamicOn(func() bool { return f.res.Get().Busy }, func(busy bool) {
+		if busy {
+			f.skeleton()
+			return
+		}
+		feedback.Empty(feedback.EmptyOptions{Icon: icons.Search, Title: "No results to show", Message: "Choose Open in Find Window in Search Everywhere to keep its results here."})
+	})
 }
 
-func (f *FindWindow) rowMenu(c *ui.Context, r findRow) func(m *ui.Menu) {
+func (f *FindWindow) rowMenu(r findRow) func(m *ui.Menu) {
+	c := ui.Current()
 	return func(m *ui.Menu) {
-		if m.Item("Open").Chosen() {
+		m.Item("Open").OnClick(func() {
 			f.openRow(r)
-		}
-		if m.Item("Open to the Side").Chosen() {
+		})
+		m.Item("Open to the Side").OnClick(func() {
 			f.openRowWith(r, OpenOptions{Focus: true, Side: true})
-		}
+		})
 		m.Separator()
-		if m.Item("Copy").Disabled(r.match < 0).Chosen() {
+		m.Item("Copy").Disabled(r.match < 0).OnClick(func() {
 			c.WriteClipboard(strings.TrimSpace(r.file.Matches[r.match].Preview))
-		}
-		if m.Item("Copy Path").Chosen() {
+		})
+		m.Item("Copy Path").OnClick(func() {
 			c.WriteClipboard(r.file.Path)
-		}
+		})
 	}
 }
 
-func (f *FindWindow) item(c *ui.Context, p *token.Palette, i int) list.Item {
-	r := f.rows[i]
+func (f *FindWindow) item(p *token.Palette, r findRow) list.Item {
 	if r.match < 0 {
 		file := r.file
 		it := FileItem(file)
-		it.Menu = f.rowMenu(c, r)
+		it.Menu = f.rowMenu(r)
 		if len(file.Matches) > 0 {
-			it.Branch, it.Open = true, !f.collapsed[file.Path]
+			it.Branch, it.Open = true, r.open
 			it.OnClick = func() { f.toggle(file) }
 			it.OnDoubleClick = func() { f.openRow(r) }
 			return it
@@ -186,14 +198,14 @@ func (f *FindWindow) item(c *ui.Context, p *token.Palette, i int) list.Item {
 	}
 	it := MatchItem(p, r.file.Matches[r.match])
 	it.OnClick = func() { f.openRow(r) }
-	it.Menu = f.rowMenu(c, r)
+	it.Menu = f.rowMenu(r)
 	return it
 }
 
-func (f *FindWindow) skeleton(c *ui.Context) {
-	p := token.Of(c)
+func (f *FindWindow) skeleton() {
+	p := token.Of()
 	file := &FileNode{Name: feedback.Placeholder(0, 1), Dir: feedback.Placeholder(1, 1), Matches: make([]textsearch.Match, list.SkeletonRows-1)}
-	list.Skeleton(c, searchingLabel, list.SkeletonRows, func(i int) list.Item {
+	list.Skeleton(searchingLabel, list.SkeletonRows, func(i int) list.Item {
 		if i == 0 {
 			it := FileItem(file)
 			it.Branch, it.Open = true, true
@@ -214,7 +226,7 @@ func MatchItem(p *token.Palette, m textsearch.Match) list.Item {
 
 func (f *FindWindow) targets() []findRow {
 	var out []findRow
-	for _, file := range f.res.Files {
+	for _, file := range f.res.Peek().Files {
 		if len(file.Matches) == 0 {
 			out = append(out, findRow{file: file, match: -1})
 			continue
@@ -238,7 +250,7 @@ func (f *FindWindow) step(dir int) {
 	at := -1
 	if f.hasCursor {
 		for i, t := range targets {
-			if t == f.cursor {
+			if t.key() == f.cursor {
 				at = i
 				break
 			}
@@ -254,6 +266,6 @@ func (f *FindWindow) step(dir int) {
 	}
 	target := targets[at]
 	delete(f.collapsed, target.file.Path)
-	f.dirty = true
+	f.build()
 	f.openRow(target)
 }

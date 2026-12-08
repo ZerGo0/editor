@@ -2,40 +2,66 @@ package multidiff
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 const selectionBarLabel = "Selection Actions"
 
+var selectionShape = s.Of(s.Position(s.Absolute), s.Gap(token.GapTight.Px()), s.Padding(token.PadPopover.Px()),
+	s.BorderWidth(token.BorderWidth.Px()), s.Radius(token.RadiusPopover.Px()))
+
 type TextSelection struct {
 	Side       editor.DiffSide
 	Start, End int
+}
+
+type shownSelection struct {
+	sel TextSelection
+	ok  bool
 }
 
 type selectionTrack struct {
 	on           bool
 	side         editor.DiffSide
 	anchor, head int
-	x, y         float32
+	shown        *ui.Signal[shownSelection]
 }
 
-func (t *selectionTrack) follow(el ui.Element, d *editor.DiffState) {
-	cursor, side := d.Cursor(), d.ActiveSide()
-	x, y, over := el.PointerPosition()
-	dragged := over && (x != t.x || y != t.y)
-	switch {
-	case el.PressedInside():
-		*t = selectionTrack{on: true, side: side, anchor: cursor, head: cursor}
-	case !t.on || cursor == t.head:
-	case side == t.side && dragged:
-		t.head = cursor
-	default:
+func (t *selectionTrack) press(d *editor.DiffState) {
+	cursor := d.Cursor()
+	t.on, t.side, t.anchor, t.head = true, d.ActiveSide(), cursor, cursor
+	t.publish()
+}
+
+func (t *selectionTrack) release(d *editor.DiffState) {
+	if !t.on {
+		return
+	}
+	if d.ActiveSide() == t.side {
+		t.head = d.Cursor()
+	} else {
 		t.on = false
 	}
-	if over {
-		t.x, t.y = x, y
+	t.publish()
+}
+
+func (t *selectionTrack) key(d *editor.DiffState) {
+	if t.on && (d.ActiveSide() != t.side || d.Cursor() != t.head) {
+		t.on = false
+		t.publish()
 	}
+}
+
+func (t *selectionTrack) done() {
+	t.on = false
+	t.publish()
+}
+
+func (t *selectionTrack) publish() {
+	sel, ok := t.selection()
+	t.shown.Set(shownSelection{sel: sel, ok: ok})
 }
 
 func (t *selectionTrack) selection() (TextSelection, bool) {
@@ -45,37 +71,49 @@ func (t *selectionTrack) selection() (TextSelection, bool) {
 	return TextSelection{Side: t.side, Start: min(t.anchor, t.head), End: max(t.anchor, t.head)}, true
 }
 
-func (v *View) selectionBar(c *ui.Context, e *Entry, f *File, d *editor.DiffState, diff ui.Element) {
-	if e.SelectionActions == nil {
+func (v *View) selectionBar(f *File, d *editor.DiffState, diff ui.Element) {
+	if f.entry.SelectionActions == nil {
 		return
 	}
-	f.sel.follow(diff, d)
-	s, ok := f.sel.selection()
-	buf := d.New
-	if s.Side == editor.DiffOld {
-		buf = d.Old
-	}
-	if !ok || buf == nil || s.End > buf.Len() {
-		return
-	}
-	line := buf.Pos(s.End).Line
-	top := d.LineTop(s.Side, line)
-	if line+1 < buf.LineCount() {
-		top = d.LineTop(s.Side, line+1)
-	}
-	p := token.Of(c)
-	bar := ui.Row(c.Key("selection-bar")).Absolute().Top(float32(top)).Gap(token.GapTight.Px()).Padding(token.PadPopover.Px()).
-		Background(p.Layer.Widget).Border(token.BorderWidth.Px(), p.Border.Widget).Radius(token.RadiusPopover.Px()).
-		Role(ui.RoleToolbar).Label(selectionBarLabel)
-	if s.Side == editor.DiffOld && d.Layout == editor.DiffSplit {
-		bar.Left(token.PadPanel.Px())
-	} else {
-		bar.Right(token.PadPanel.Px())
-	}
-	token.ElevationPopover.Apply(bar, p)
-	bar.Children(func() {
-		if e.SelectionActions(c, d, s) {
-			f.sel.on = false
+	t := &f.sel
+	t.on = false
+	t.publish()
+	diff.ObserveInput(func(ev ui.InputEvent) {
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			v.later(func() { t.press(d) })
+		case ev.Kind == ui.InputPointerUp && ev.Button == 0 && !ev.Canceled:
+			v.later(func() { t.release(d) })
+		case ev.Kind == ui.InputKeyDown:
+			v.later(func() { t.key(d) })
 		}
+	})
+	ui.DynamicOn(t.shown.Get, func(sh shownSelection) {
+		actions := f.entry.SelectionActions
+		if !sh.ok || actions == nil {
+			return
+		}
+		sel := sh.sel
+		buf := d.New
+		if sel.Side == editor.DiffOld {
+			buf = d.Old
+		}
+		if buf == nil || sel.End > buf.Len() {
+			return
+		}
+		line := buf.Pos(sel.End).Line
+		top := d.LineTop(sel.Side, line)
+		if line+1 < buf.LineCount() {
+			top = d.LineTop(sel.Side, line+1)
+		}
+		p := token.Of()
+		edge := s.Right(token.PadPanel.Px())
+		if sel.Side == editor.DiffOld && d.Layout == editor.DiffSplit {
+			edge = s.Left(token.PadPanel.Px())
+		}
+		ui.Row().Style(selectionShape, s.Top(float32(top)), edge, s.Background(p.Layer.Widget), s.BorderColor(p.Border.Widget),
+			token.ElevationPopover.Attr(p)).Role(ui.RoleToolbar).Label(selectionBarLabel).Children(func() {
+			actions(d, sel, t.done)
+		})
 	})
 }

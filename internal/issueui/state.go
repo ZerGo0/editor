@@ -13,24 +13,26 @@ type sideMemo struct {
 }
 
 func (i *Issues) sideMemo() sideMemo {
-	if i.side == nil {
+	side := i.side.Peek()
+	if side == nil {
 		return i.saved
 	}
 	if i.saved.Open == nil {
 		i.saved.Open = map[string]bool{}
 	}
-	for _, s := range i.side.sections {
-		i.saved.Open[s.id] = s.open
+	for _, s := range side.sections {
+		i.saved.Open[s.id] = s.open.Peek()
 	}
 	return i.saved
 }
 
 func (i *Issues) resetSide() {
 	i.sideMemo()
-	i.side = newSideState(i.settings.Queries)
-	for _, s := range i.side.sections {
+	side := newSideState(i.settings.Queries)
+	for _, s := range side.sections {
 		if open, ok := i.saved.Open[s.id]; ok {
-			s.open = open
+			s.open.Set(open)
 		}
 	}
+	i.side.Set(side)
 }

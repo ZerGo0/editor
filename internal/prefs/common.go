@@ -1,54 +1,104 @@
 package prefs
 
 import (
+	"slices"
+
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/jsonc"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	viewShape     = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	growShape     = s.Of(s.Grow(1), s.MinWidth(0))
+	shrinkShape   = s.Of(s.Shrink(1), s.MinWidth(0))
+	iconShape     = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()), s.NoShrink(true))
+	underline     = s.BorderWidth(0, 0, token.BorderWidth.Px(), 0)
+	toolbarShape  = s.Of(s.Gap(token.GapControl.Px()), s.Padding(token.GapStack.Px(), token.PadView.Px()), s.Align(s.Center), s.Width(s.Fill), s.NoShrink(true), underline)
+	problemsShape = s.Of(s.Gap(token.GapInline.Px()), s.Padding(token.GapStack.Px(), token.PadView.Px()), s.Width(s.Fill), s.NoShrink(true), underline)
+)
+
+type viewWidth func() float32
+
+func (w viewWidth) get() float32 {
+	if w == nil {
+		return 0
+	}
+	return w()
+}
+
+func (w viewWidth) narrow() bool {
+	x := w.get()
+	return x > 0 && x < token.NarrowViewWidth.Px()
+}
+
 type searchFocus struct {
-	want, focused bool
+	want *ui.Signal[bool]
+	in   *ui.TextInputElement
 }
 
-func (s *searchFocus) apply(in ui.Element) {
-	if s.want {
-		in.Focus()
-		s.want = false
-	}
-	s.focused = in.Focused()
+func newSearchFocus() searchFocus {
+	return searchFocus{want: ui.NewSignal(false)}
 }
 
-func toolbar(c *ui.Context, label string, fn func()) {
-	p := token.Of(c)
-	ui.Row(c).Gap(token.GapControl.Px()).Padding(token.GapStack.Px(), token.PadView.Px()).AlignItems(ui.Center).FillWidth().Shrink(0).
-		BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Section).Role(ui.RoleToolbar).Label(label).Children(fn)
-}
-
-func openJSONButton(c *ui.Context, label string, width float32) bool {
-	if width > 0 && width < token.NarrowViewWidth.Px() {
-		return action.IconButton(c, icons.File, label, action.IconOptions{}).Clicked()
-	}
-	return action.Button(c, label, action.ButtonOptions{Variant: action.Ghost, Icon: icons.File}).Clicked()
-}
-
-func problems(c *ui.Context, errs []string) {
-	if len(errs) == 0 {
-		return
-	}
-	p := token.Of(c)
-	ui.Column(c).Gap(token.GapInline.Px()).Padding(token.GapStack.Px(), token.PadView.Px()).FillWidth().Shrink(0).
-		Background(p.Severity.WarningBackground).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Severity.WarningBorder).
-		Role(ui.RoleAlert).Children(func() {
-		for _, e := range errs {
-			design.Inline(c, token.GapRowIcon, func() {
-				ui.Icon(c, feedback.ToneIcon(token.ToneWarning)).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Severity.Warning).Shrink(0)
-				design.Text(c, e, token.TextBody).Wrap().Shrink(1).MinWidth(0)
-			})
+func (f *searchFocus) bind(in *ui.TextInputElement) {
+	f.in = in
+	ui.Watch(f.want.Get, func(on, _ bool) {
+		if on {
+			f.want.Set(false)
+			in.Focus()
 		}
+	})
+}
+
+func (f *searchFocus) focused() bool {
+	return f.in != nil && f.in.Focused()
+}
+
+func follow[T comparable](read func() T) *ui.Signal[T] {
+	var zero T
+	sig := ui.NewSignal(zero)
+	ui.WatchFunc(read, func(v, _ T) { sig.Set(v) }, nil)
+	return sig
+}
+
+func toolbar(label string, fn func()) {
+	p := token.Of()
+	ui.Row().Style(toolbarShape, s.BorderColor(p.Border.Section)).Role(ui.RoleToolbar).Label(label).Children(fn)
+}
+
+func openJSONButton(label string, width viewWidth, open func()) {
+	ui.DynamicOn(width.narrow, func(narrow bool) {
+		if narrow {
+			action.IconButton(icons.File, label, action.IconOptions{}).OnClick(open)
+			return
+		}
+		action.Button(label, action.ButtonOptions{Variant: action.Ghost, Icon: icons.File}).OnClick(open)
+	})
+}
+
+func problems(errs func() []string) {
+	p := token.Of()
+	shown := ui.NewMemoFunc(errs, slices.Equal[[]string])
+	ui.Dynamic(func() {
+		texts := shown.Get()
+		if len(texts) == 0 {
+			return
+		}
+		ui.Column().Style(problemsShape, s.Background(p.Severity.WarningBackground), s.BorderColor(p.Severity.WarningBorder)).
+			Role(ui.RoleAlert).Children(func() {
+			for _, e := range texts {
+				design.Inline(token.GapRowIcon, func() {
+					ui.Icon(feedback.ToneIcon(token.ToneWarning)).Style(iconShape, s.TextColor(p.Severity.Warning))
+					design.Text(e, token.TextBody).Style(shrinkShape)
+				})
+			}
+		})
 	})
 }
 

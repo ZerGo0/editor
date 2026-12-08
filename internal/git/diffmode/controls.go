@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,19 +17,23 @@ const (
 	ignoreMode      = git.WhitespaceIgnore
 )
 
-func Controls(c *ui.Context, e *Engine) {
-	ignore := Session.Whitespace != git.WhitespaceNone
-	if action.ToggleIconButton(c, icons.Whitespace, whitespaceLabel, &ignore, action.IconOptions{ID: "diff-whitespace"}).Changed() {
-		Session.Whitespace = git.WhitespaceNone
-		if ignore {
-			Session.Whitespace = ignoreMode
+func Controls(e *Engine) {
+	p := token.Of()
+	ignore := ui.NewSignal(false)
+	ui.Watch(func() bool { return Session.Whitespace.Get() != git.WhitespaceNone }, func(on, _ bool) { ignore.Set(on) })
+	action.ToggleIconButton(icons.Whitespace, whitespaceLabel, ignore, action.IconOptions{ID: "diff-whitespace"}).OnChange(func() {
+		mode := git.WhitespaceNone
+		if ignore.Peek() {
+			mode = ignoreMode
 		}
+		Session.Whitespace.Set(mode)
+	})
+	action.ToggleIconButton(icons.MovedCode, movesToggle, Session.ShowMoves, action.IconOptions{ID: "diff-show-moves"})
+	if e == nil {
+		return
 	}
-	action.ToggleIconButton(c, icons.MovedCode, movesToggle, &Session.ShowMoves, action.IconOptions{ID: "diff-show-moves"})
-	if e != nil && e.Busy() {
-		feedback.Spinner(c, busyLabel)
-	}
-	if e != nil && e.Notice() != "" {
-		token.TextLabel.Apply(ui.Text(c, e.Notice())).TextColor(token.Of(c).Tone(token.ToneWarning)).SingleLine().Shrink(1).MinWidth(0)
-	}
+	ui.Show(e.Busy, func() { feedback.Spinner(busyLabel) })
+	ui.Show(func() bool { return e.Notice() != "" }, func() {
+		token.TextLabel.Apply(ui.Text(e.Notice)).Style(s.TextColor(p.Tone(token.ToneWarning)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	})
 }

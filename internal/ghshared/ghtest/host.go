@@ -7,7 +7,6 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -30,7 +29,7 @@ type FakeHost struct {
 	Path     string
 	State    *editor.State
 	Updates  chan func()
-	Views    map[string]func(*ui.Context)
+	Views    map[string]func()
 	Titles   map[string]string
 	Opened   []string
 	Closed   []string
@@ -40,7 +39,7 @@ type FakeHost struct {
 }
 
 func NewFakeHost(root, userData string) *FakeHost {
-	return &FakeHost{Root: root, UserData: userData, Updates: make(chan func(), updateBuffer), Views: map[string]func(*ui.Context){}, Titles: map[string]string{}}
+	return &FakeHost{Root: root, UserData: userData, Updates: make(chan func(), updateBuffer), Views: map[string]func(){}, Titles: map[string]string{}}
 }
 
 func (h *FakeHost) RootDir() string                          { return h.Root }
@@ -58,7 +57,7 @@ func (h *FakeHost) Language(string, string) *editor.Language { return nil }
 func (h *FakeHost) ConfigureEditor(*editor.State, string)    {}
 func (h *FakeHost) ConfigureDiff(*editor.DiffState, string)  {}
 
-func (h *FakeHost) OpenView(id, title string, view func(*ui.Context)) {
+func (h *FakeHost) OpenView(id, title string, view func()) {
 	h.Opened = append(h.Opened, id)
 	h.Views[id] = view
 	h.Titles[id] = title
@@ -128,5 +127,5 @@ func (h *FakeHost) LastNotice() string {
 func Start[C any](t *testing.T, h *FakeHost, s *ghshared.Session[C]) {
 	t.Helper()
 	t.Cleanup(s.Close)
-	h.Pump(t, func() bool { return s.Phase != ghshared.PhaseLoading })
+	h.Pump(t, func() bool { return s.Phase() != ghshared.PhaseLoading })
 }

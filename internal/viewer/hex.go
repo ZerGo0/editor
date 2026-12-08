@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"unicode/utf8"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design"
@@ -14,6 +15,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/viewer/hexdump"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,29 +30,49 @@ const (
 	hexNoSelection   = "No selection"
 )
 
+var (
+	bannerShape = style.Of(style.Gap(token.GapControl.Px()), style.Align(style.Center), style.Height(token.ToolbarHeight.Px()),
+		style.Padding(0, token.PadRow.Px(), 0, token.PadBarText.Px()), style.NoShrink(true), style.Width(style.Fill), style.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
+	gotoShape = style.Of(style.Width(token.FieldWidthSmall.Px()), style.NoShrink(true))
+	dumpShape = style.Of(style.Grow(1), style.Width(style.Fill), style.Overflow(style.Clip), style.Cursor(style.CursorText))
+)
+
 type shapedText struct {
-	layout *ui.TextLayout
-	w, h   float32
+	draw func(pnt *ui.Painter, x, y float32, color style.Color)
+	w, h float32
 }
 
 type hexRowPos struct{ hexX, asciiX, y float32 }
+
+type hexCursor struct {
+	top           int64
+	anchor, caret int64
+	hasSel        bool
+}
+
+type hexPhase int
+
+const (
+	hexShown hexPhase = iota
+	hexFailed
+	hexLoading
+)
 
 type hexPane struct {
 	s        *State
 	file     *os.File
 	src      *hexdump.Source
-	size     int64
 	layout   hexdump.Layout
-	loading  bool
-	err      error
+	size     *ui.Signal[int64]
+	loaded   *ui.Signal[bool]
+	err      *ui.Signal[error]
+	cur      *ui.Signal[hexCursor]
+	pages    *ui.Signal[uint64]
+	goTo     *ui.Signal[string]
+	goErr    *ui.Signal[string]
 	gen      uint64
-	top      int64
-	anchor   int64
-	caret    int64
-	hasSel   bool
-	goTo     string
-	goErr    string
-	goField  ui.Handle
+	goField  *ui.TextInputElement
+	dumpEl   ui.Element
 	viewW    float32
 	viewH    float32
 	lineH    float32
@@ -63,7 +85,11 @@ type hexPane struct {
 }
 
 func newHexPane(s *State) *hexPane {
-	p := &hexPane{s: s, shapes: map[string]*shapedText{}}
+	p := &hexPane{
+		s: s, shapes: map[string]*shapedText{},
+		size: ui.NewSignal[int64](0), loaded: ui.NewSignal(false), err: ui.NewSignal[error](nil), cur: ui.NewSignal(hexCursor{}),
+		pages: ui.NewSignal[uint64](0), goTo: ui.NewSignal(""), goErr: ui.NewSignal(""),
+	}
 	p.load()
 	return p
 }
@@ -77,7 +103,7 @@ func (p *hexPane) load() {
 	p.gen++
 	gen := p.gen
 	path := p.s.path
-	p.loading, p.err = true, nil
+	p.err.Set(nil)
 	applog.Go(func() {
 		f, err := os.Open(path)
 		var info os.FileInfo
@@ -100,23 +126,30 @@ func (p *hexPane) load() {
 			p.finish(opened, err)
 		})
 	})
-	p.s.redraw()
 }
 
 func (p *hexPane) finish(opened openedFile, err error) {
-	p.loading = false
 	if err != nil {
-		p.err = fmt.Errorf("open file: %w", err)
+		p.err.Set(fmt.Errorf("open file: %w", err))
 		return
 	}
 	p.releaseFile()
-	p.file, p.size = opened.file, opened.size
-	p.src = hexdump.NewSource(opened.file, opened.size, p.s.redraw)
+	p.file = opened.file
+	p.src = hexdump.NewSource(opened.file, opened.size, p.pageLoaded)
 	p.layout = hexdump.Layout{Digits: hexdump.OffsetDigits(opened.size)}
-	p.top = min(p.top, max(hexdump.Rows(opened.size)-1, 0))
-	if p.hasSel && (p.anchor >= opened.size || p.caret >= opened.size) {
-		p.hasSel = false
+	c := p.cur.Peek()
+	c.top = min(c.top, max(hexdump.Rows(opened.size)-1, 0))
+	if c.hasSel && (c.anchor >= opened.size || c.caret >= opened.size) {
+		c.hasSel = false
 	}
+	p.cur.Set(c)
+	p.size.Set(opened.size)
+	p.pages.Set(p.pages.Peek() + 1)
+	p.loaded.Set(true)
+}
+
+func (p *hexPane) pageLoaded() {
+	p.s.publish(func() { p.pages.Set(p.pages.Peek() + 1) })
 }
 
 func (p *hexPane) releaseFile() {
@@ -144,91 +177,106 @@ func (p *hexPane) info() string {
 }
 
 func (p *hexPane) selected() (start, end int64, ok bool) {
-	if !p.hasSel {
+	return selectedRange(p.cur.Get(), p.size.Get())
+}
+
+func selectedRange(c hexCursor, size int64) (start, end int64, ok bool) {
+	if !c.hasSel {
 		return 0, 0, false
 	}
-	return hexdump.Range(p.anchor, p.caret, p.size)
+	return hexdump.Range(c.anchor, c.caret, size)
 }
 
-func (p *hexPane) controls(c *ui.Context) {
-	if p.src == nil {
-		return
-	}
+func (p *hexPane) noSelection() bool {
 	_, _, ok := p.selected()
-	if action.Button(c, "Copy Hex", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Copy the Selected Bytes as Hex", Keys: "⌘C", Disabled: !ok, ID: "copy-hex"}).Clicked() {
-		p.copySelection(true)
-	}
-	if action.Button(c, "Copy Text", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Copy the Selected Bytes as Text", Keys: "⇧⌘C", Disabled: !ok, ID: "copy-text"}).Clicked() {
-		p.copySelection(false)
-	}
+	return !ok
 }
 
-func (p *hexPane) body(c *ui.Context) {
+func (p *hexPane) controls() {
+	ui.Show(p.loaded, func() {
+		action.Button("Copy Hex", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Copy the Selected Bytes as Hex", Keys: "⌘C", Disabled: p.noSelection, ID: "copy-hex"}).
+			OnClick(func() { p.copySelection(true) })
+		action.Button("Copy Text", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Copy the Selected Bytes as Text", Keys: "⇧⌘C", Disabled: p.noSelection, ID: "copy-text"}).
+			OnClick(func() { p.copySelection(false) })
+	})
+}
+
+func (p *hexPane) phase() hexPhase {
 	switch {
-	case p.err != nil:
-		detail.Failed(c, "Cannot read this file", p.err, p.load)
-	case p.src == nil:
-		detail.Loading(c, "Reading file")
-	default:
-		p.banner(c)
-		if p.size == 0 {
-			message(c, "This file is empty", "There are no bytes to show.", "", nil)
-			return
-		}
-		p.dump(c)
+	case p.err.Get() != nil:
+		return hexFailed
+	case !p.loaded.Get():
+		return hexLoading
 	}
+	return hexShown
 }
 
-func (p *hexPane) banner(c *ui.Context) {
-	pal := token.Of(c)
-	ui.Row(c.Key("banner")).Gap(token.GapControl.Px()).AlignItems(ui.Center).Height(token.ToolbarHeight.Px()).Padding(0, token.PadRow.Px(), 0, token.PadBarText.Px()).Shrink(0).FillWidth().
-		Background(pal.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(pal.Border.Default).Children(func() {
-		design.Text(c, fmt.Sprintf("Binary file, %s bytes.", formatCount(p.size)), token.TextLabel)
+func (p *hexPane) body() {
+	ui.DynamicOn(p.phase, func(phase hexPhase) {
+		switch phase {
+		case hexFailed:
+			detail.Failed("Cannot read this file", p.err.Peek(), p.load)
+		case hexLoading:
+			detail.Loading("Reading file")
+		default:
+			p.banner()
+			ui.Show(func() bool { return p.size.Get() == 0 }, func() {
+				message("This file is empty", "There are no bytes to show.", "", nil)
+			}, p.dump)
+		}
+	})
+}
+
+func (p *hexPane) banner() {
+	pal := token.Of()
+	ui.Row().Key("banner").Style(bannerShape, style.Background(pal.Layer.Panel), style.BorderColor(pal.Border.Default)).Children(func() {
+		design.Text(func() string { return fmt.Sprintf("Binary file, %s bytes.", formatCount(p.size.Get())) }, token.TextLabel)
 		if p.s.opts.OpenAsText != nil {
-			if action.Button(c, "Open as Text Anyway", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "open-as-text"}).Clicked() {
-				p.s.opts.OpenAsText()
-			}
+			action.Button("Open as Text Anyway", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "open-as-text"}).OnClick(p.s.opts.OpenAsText)
 		}
-		design.Spacer(c)
-		if p.goErr != "" {
-			design.Text(c, p.goErr, token.TextLabel).TextColor(pal.Severity.Error).SingleLine()
-		}
-		ui.Column(c.Key("goto-field")).Width(token.FieldWidthSmall.Px()).Shrink(0).Children(func() {
-			goTo := field.TextInput(c, "Go to offset", &p.goTo, field.InputOptions{Placeholder: "Go to offset", Disabled: p.size == 0, ID: "goto"}).Bind(&p.goField)
-			if goTo.Changed() {
-				p.goErr = ""
-			}
-			if goTo.Submitted() {
-				p.jump()
-			}
+		design.Spacer()
+		ui.Show(func() bool { return p.goErr.Get() != "" }, func() {
+			design.Text(p.goErr.Get, token.TextLabel).Style(style.TextColor(pal.Severity.Error), style.SingleLine(true))
+		})
+		ui.Column().Key("goto-field").Style(gotoShape).Children(func() {
+			p.goField = field.TextInput("Go to offset", p.goTo, field.InputOptions{Placeholder: "Go to offset", Disabled: func() bool { return p.size.Get() == 0 }, ID: "goto"}).
+				OnSubmit(p.jump)
+			p.goField.OnChange(func() { p.goErr.Set("") })
 		})
 	})
 }
 
 func (p *hexPane) jump() {
-	off, err := hexdump.ParseOffset(p.goTo, p.size)
+	off, err := hexdump.ParseOffset(p.goTo.Peek(), p.size.Peek())
 	if err != nil {
-		p.goErr = err.Error()
+		p.goErr.Set(err.Error())
 		return
 	}
-	p.goErr = ""
-	p.anchor, p.caret, p.hasSel = off, off, true
-	p.top = max(hexdump.RowOf(off)-int64(p.fullRows()/2), 0)
-	p.clampTop()
+	p.goErr.Set("")
+	c := p.cur.Peek()
+	c.anchor, c.caret, c.hasSel = off, off, true
+	c.top = max(hexdump.RowOf(off)-int64(p.fullRows()/2), 0)
+	p.cur.Set(p.clamp(c))
 	p.s.focus.Focus()
 }
 
-func (p *hexPane) dump(c *ui.Context) {
-	pal := token.Of(c)
+func (p *hexPane) dump() {
+	pal := token.Of()
 	p.barStyle = token.ScrollbarStyle(pal)
 	p.measure()
-	e := ui.Box(c.Key("dump")).Grow(1).FillWidth().Focusable().FocusRing(false).Clip().Cursor(ui.CursorText).
-		Role(ui.RoleGroup).Label(hexDumpLabel).Bind(&p.s.focus)
-	e.HandleInput(p.input).Draw(func(pnt *ui.Painter, r ui.Rect) { p.paint(pnt, r, pal) })
+	e := ui.Box().Key("dump").Style(dumpShape).Focusable().FocusRing(false).Role(ui.RoleGroup).Label(hexDumpLabel).Ref(&p.dumpEl)
+	p.s.focusable(e)
+	e.OnKey(p.key).OnPointer(p.pointer).OnScroll(p.scroll).Draw(func(pnt *ui.Painter, r ui.Rect) { p.paint(pnt, r, pal) })
+	ui.Effect(func() {
+		p.cur.Get()
+		p.size.Get()
+		p.pages.Get()
+		e.Repaint()
+	})
 }
 
-func (p *hexPane) font() ui.Font {
-	return ui.Font{Family: p.s.opts.FontFamily, Size: p.s.opts.FontSize}
+func (p *hexPane) font() style.Attr {
+	return style.Of(style.Font(p.s.opts.FontFamily), style.FontSize(p.s.opts.FontSize))
 }
 
 func (p *hexPane) measure() {
@@ -247,8 +295,7 @@ func (p *hexPane) shape(text string) *shapedText {
 		clear(p.shapes)
 	}
 	l := ui.ShapeText(text, p.font(), 0)
-	w, h := l.Size()
-	sh := &shapedText{layout: l, w: w, h: h}
+	sh := &shapedText{w: l.Width, h: l.Height, draw: func(pnt *ui.Painter, x, y float32, color style.Color) { pnt.Text(l, x, y, color) }}
 	p.shapes[text] = sh
 	return sh
 }
@@ -258,24 +305,25 @@ func (p *hexPane) fullRows() int { return max(1, int(p.viewH/p.lineH)) }
 func (p *hexPane) visibleRows() int { return int(math.Ceil(float64(p.viewH/p.lineH))) + 1 }
 
 func (p *hexPane) paint(pnt *ui.Painter, r ui.Rect, t *token.Palette) {
-	if r.W != p.viewW || r.H != p.viewH {
-		p.viewW, p.viewH = r.W, r.H
-		p.s.svc.Invalidate()
-	}
+	p.viewW, p.viewH = r.W, r.H
 	pnt.Fill(r, t.Layer.Editor, 0)
-	rows := hexdump.Rows(p.size)
+	if p.src == nil {
+		return
+	}
+	size, c := p.size.Peek(), p.cur.Peek()
+	rows := hexdump.Rows(size)
 	x0 := r.X + hexPadX
 	hexX := x0 + float32(p.layout.HexStart())*p.charW
 	asciiX := x0 + float32(p.layout.ASCIIStart())*p.charW
-	selA, selB, hasSel := p.selected()
+	selA, selB, hasSel := selectedRange(c, size)
 	pageIdx, page, pageErr := int64(-1), []byte(nil), error(nil)
 	for i := range p.visibleRows() {
-		row := p.top + int64(i)
+		row := c.top + int64(i)
 		if row >= rows {
 			break
 		}
 		y := r.Y + float32(i)*p.lineH
-		start, end := hexdump.RowBounds(row, p.size)
+		start, end := hexdump.RowBounds(row, size)
 		if idx := hexdump.PageOf(start); idx != pageIdx {
 			page, pageErr = p.src.Page(idx)
 			pageIdx = idx
@@ -286,7 +334,7 @@ func (p *hexPane) paint(pnt *ui.Painter, r ui.Rect, t *token.Palette) {
 		p.drawText(pnt, hexdump.FormatOffset(start, p.layout.Digits), x0, y, t.Text.Muted)
 		switch {
 		case pageErr == nil:
-			base, _ := hexdump.PageBounds(pageIdx, p.size)
+			base, _ := hexdump.PageBounds(pageIdx, size)
 			data := page[start-base : end-base]
 			p.drawText(pnt, hexdump.FormatHex(data), hexX, y, t.Text.Primary)
 			p.drawText(pnt, hexdump.FormatASCII(data), asciiX, y, t.Text.Primary)
@@ -301,9 +349,9 @@ func (p *hexPane) paint(pnt *ui.Painter, r ui.Rect, t *token.Palette) {
 	}
 }
 
-func (p *hexPane) drawText(pnt *ui.Painter, text string, x, y float32, color ui.Color) {
+func (p *hexPane) drawText(pnt *ui.Painter, text string, x, y float32, color style.Color) {
 	sh := p.shape(text)
-	pnt.TextLayout(sh.layout, x, y+(p.lineH-sh.h)/2, color)
+	sh.draw(pnt, x, y+(p.lineH-sh.h)/2, color)
 }
 
 func rowSelection(start, end, selA, selB int64) (first, last int, ok bool) {
@@ -311,7 +359,7 @@ func rowSelection(start, end, selA, selB int64) (first, last int, ok bool) {
 	return int(from - start), int(to - start - 1), from < to
 }
 
-func (p *hexPane) paintSelection(pnt *ui.Painter, color ui.Color, first, last int, pos hexRowPos) {
+func (p *hexPane) paintSelection(pnt *ui.Painter, color style.Color, first, last int, pos hexRowPos) {
 	hexStart := pos.hexX + float32(hexdump.HexColumn(first))*p.charW
 	hexEnd := pos.hexX + float32(hexdump.HexColumn(last)+2)*p.charW
 	pnt.Fill(ui.Rect{X: hexStart, Y: pos.y, W: hexEnd - hexStart, H: p.lineH}, color, 0)
@@ -321,77 +369,72 @@ func (p *hexPane) paintSelection(pnt *ui.Painter, color ui.Color, first, last in
 func (p *hexPane) scrollbar() ui.Scrollbar {
 	return ui.Scrollbar{
 		Box: ui.Rect{W: p.viewW, H: p.viewH}, Style: p.barStyle,
-		View: float32(p.fullRows()), Content: float32(hexdump.Rows(p.size)), Offset: float32(p.top),
+		View: float32(p.fullRows()), Content: float32(hexdump.Rows(p.size.Peek())), Offset: float32(p.cur.Peek().top),
 	}
 }
 
-func (p *hexPane) maxTop() int64 { return max(hexdump.Rows(p.size)-int64(p.fullRows()), 0) }
+func (p *hexPane) maxTop() int64 { return max(hexdump.Rows(p.size.Peek())-int64(p.fullRows()), 0) }
 
-func (p *hexPane) clampTop() { p.top = min(max(p.top, 0), p.maxTop()) }
-
-func (p *hexPane) scrollRows(n int64) {
-	p.top += n
-	p.clampTop()
+func (p *hexPane) clamp(c hexCursor) hexCursor {
+	c.top = min(max(c.top, 0), p.maxTop())
+	return c
 }
 
-func (p *hexPane) input(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputKeyDown:
-		return p.key(ev.Mods, ev.Key)
-	case ui.InputCommand:
-		return p.command(ev.Text)
-	case ui.InputPointerDown:
-		return p.pointerDown(ev)
-	case ui.InputPointerMove:
-		return p.pointerMove(ev)
-	case ui.InputPointerUp:
-		held := p.dragging || p.bar.Active
-		p.dragging, p.bar.Active = false, false
-		return held
-	case ui.InputScroll:
-		p.wheelY += ev.DY
-		if n := int64(p.wheelY / p.lineH); n != 0 {
-			p.scrollRows(n)
-			p.wheelY -= float32(n) * p.lineH
-		}
-		return true
-	}
-	return false
+func (p *hexPane) setTop(top int64) {
+	c := p.cur.Peek()
+	c.top = top
+	p.cur.Set(p.clamp(c))
 }
 
-func (p *hexPane) command(name string) bool {
-	switch name {
-	case "copy":
-		p.copySelection(true)
-	case "selectAll":
-		p.selectAll()
-	default:
-		return false
+func (p *hexPane) scrollRows(n int64) { p.setTop(p.cur.Peek().top + n) }
+
+func (p *hexPane) scroll(ev ui.ScrollEvent) bool {
+	p.wheelY += ev.DY
+	if n := int64(p.wheelY / p.lineH); n != 0 {
+		p.scrollRows(n)
+		p.wheelY -= float32(n) * p.lineH
 	}
 	return true
 }
 
-func (p *hexPane) selectAll() {
-	p.anchor, p.caret, p.hasSel = 0, p.size-1, p.size > 0
+func (p *hexPane) pointer(ev ui.PointerEvent) {
+	switch ev.Kind {
+	case ui.PointerPress:
+		p.pointerDown(ev)
+	case ui.PointerMove:
+		p.pointerMove(ev)
+	default:
+		if p.bar.Active {
+			p.dumpEl.Repaint()
+		}
+		p.dragging, p.bar.Active = false, false
+	}
 }
 
-func (p *hexPane) key(mods ui.Modifiers, key ui.Key) bool {
-	extend := mods&ui.Shift != 0
-	switch mods &^ ui.Shift {
+func (p *hexPane) selectAll() {
+	size := p.size.Peek()
+	c := p.cur.Peek()
+	c.anchor, c.caret, c.hasSel = 0, size-1, size > 0
+	p.cur.Set(c)
+}
+
+func (p *hexPane) key(ev ui.KeyEvent) bool {
+	extend := ev.Mods&ui.Shift != 0
+	switch ev.Mods &^ ui.Shift {
 	case 0:
-		return p.plainKey(key, extend)
+		return p.plainKey(ev.Key, extend)
 	case ui.Cmd:
-		switch key {
+		switch ev.Key {
 		case ui.KeyA:
 			p.selectAll()
 		case ui.KeyC:
 			p.copySelection(!extend)
 		case ui.KeyG:
-			p.goField.SelectAll()
+			p.focusGoTo()
 		case ui.KeyUp, ui.KeyHome:
 			p.moveTo(0, extend)
 		case ui.KeyDown, ui.KeyEnd:
-			p.moveTo(p.size-1, extend)
+			p.moveTo(p.size.Peek()-1, extend)
 		default:
 			return false
 		}
@@ -400,8 +443,17 @@ func (p *hexPane) key(mods ui.Modifiers, key ui.Key) bool {
 	return false
 }
 
+func (p *hexPane) focusGoTo() {
+	if p.goField == nil {
+		return
+	}
+	p.goField.Focus()
+	p.goField.SetTextSelection(0, utf8.RuneCountInString(p.goTo.Peek()))
+}
+
 func (p *hexPane) plainKey(key ui.Key, extend bool) bool {
 	page := int64(max(p.fullRows()-1, 1)) * hexdump.BytesPerRow
+	caret := p.cur.Peek().caret
 	switch key {
 	case ui.KeyLeft:
 		p.moveBy(-1, extend)
@@ -416,12 +468,14 @@ func (p *hexPane) plainKey(key ui.Key, extend bool) bool {
 	case ui.KeyPageDown:
 		p.moveBy(page, extend)
 	case ui.KeyHome:
-		p.moveTo(p.caret/hexdump.BytesPerRow*hexdump.BytesPerRow, extend)
+		p.moveTo(caret/hexdump.BytesPerRow*hexdump.BytesPerRow, extend)
 	case ui.KeyEnd:
-		p.moveTo(p.caret/hexdump.BytesPerRow*hexdump.BytesPerRow+hexdump.BytesPerRow-1, extend)
+		p.moveTo(caret/hexdump.BytesPerRow*hexdump.BytesPerRow+hexdump.BytesPerRow-1, extend)
 	case ui.KeyEscape:
-		held := p.hasSel
-		p.hasSel = false
+		c := p.cur.Peek()
+		held := c.hasSel
+		c.hasSel = false
+		p.cur.Set(c)
 		return held
 	default:
 		return false
@@ -430,40 +484,43 @@ func (p *hexPane) plainKey(key ui.Key, extend bool) bool {
 }
 
 func (p *hexPane) moveBy(delta int64, extend bool) {
-	if !p.hasSel {
-		p.moveTo(p.top*hexdump.BytesPerRow, false)
+	c := p.cur.Peek()
+	if !c.hasSel {
+		p.moveTo(c.top*hexdump.BytesPerRow, false)
 		return
 	}
-	p.moveTo(p.caret+delta, extend)
+	p.moveTo(c.caret+delta, extend)
 }
 
 func (p *hexPane) moveTo(off int64, extend bool) {
-	if p.size == 0 {
+	size := p.size.Peek()
+	if size == 0 {
 		return
 	}
-	off = min(max(off, 0), p.size-1)
-	p.caret = off
-	if !extend || !p.hasSel {
-		p.anchor = off
+	off = min(max(off, 0), size-1)
+	c := p.cur.Peek()
+	c.caret = off
+	if !extend || !c.hasSel {
+		c.anchor = off
 	}
-	p.hasSel = true
-	p.reveal(off)
+	c.hasSel = true
+	p.cur.Set(p.reveal(c, off))
 }
 
-func (p *hexPane) reveal(off int64) {
+func (p *hexPane) reveal(c hexCursor, off int64) hexCursor {
 	row := hexdump.RowOf(off)
 	switch {
-	case row < p.top:
-		p.top = row
-	case row >= p.top+int64(p.fullRows()):
-		p.top = row - int64(p.fullRows()) + 1
+	case row < c.top:
+		c.top = row
+	case row >= c.top+int64(p.fullRows()):
+		c.top = row - int64(p.fullRows()) + 1
 	}
-	p.clampTop()
+	return p.clamp(c)
 }
 
-func (p *hexPane) pointerDown(ev ui.InputEvent) bool {
+func (p *hexPane) pointerDown(ev ui.PointerEvent) {
 	if ev.Button != pointerPrimary {
-		return false
+		return
 	}
 	p.s.focus.Focus()
 	if ev.X >= p.viewW-p.barStyle.TrackWidth {
@@ -471,55 +528,55 @@ func (p *hexPane) pointerDown(ev ui.InputEvent) bool {
 			if offset, jumped := p.bar.Press(bar, ev.Y); jumped {
 				p.scrollToBar(offset)
 			}
-			return true
+			p.dumpEl.Repaint()
+			return
 		}
 	}
 	off, ok := p.byteAt(ev.X, ev.Y)
 	if !ok {
-		return true
+		return
 	}
-	p.caret = off
-	if ev.Mods&ui.Shift == 0 || !p.hasSel {
-		p.anchor = off
+	c := p.cur.Peek()
+	c.caret = off
+	if ev.Mods&ui.Shift == 0 || !c.hasSel {
+		c.anchor = off
 	}
-	p.hasSel, p.dragging = true, true
-	return true
+	c.hasSel = true
+	p.cur.Set(c)
+	p.dragging = true
 }
 
-func (p *hexPane) pointerMove(ev ui.InputEvent) bool {
+func (p *hexPane) pointerMove(ev ui.PointerEvent) {
 	switch {
 	case p.bar.Active:
 		p.scrollToBar(p.bar.Offset(p.scrollbar(), ev.Y))
 	case p.dragging && ev.Button == pointerPrimary:
 		if off, ok := p.byteAt(ev.X, ev.Y); ok {
-			p.caret = off
+			c := p.cur.Peek()
+			c.caret = off
+			p.cur.Set(c)
 		}
-	default:
-		return false
 	}
-	return true
 }
 
-func (p *hexPane) scrollToBar(offset float32) {
-	p.top = int64(offset)
-	p.clampTop()
-}
+func (p *hexPane) scrollToBar(offset float32) { p.setTop(int64(offset)) }
 
 func (p *hexPane) byteAt(x, y float32) (int64, bool) {
-	if p.charW == 0 || p.size == 0 {
+	size := p.size.Peek()
+	if p.charW == 0 || size == 0 {
 		return 0, false
 	}
-	row := min(max(p.top+int64(math.Floor(float64(y/p.lineH))), 0), hexdump.Rows(p.size)-1)
+	row := min(max(p.cur.Peek().top+int64(math.Floor(float64(y/p.lineH))), 0), hexdump.Rows(size)-1)
 	col := int(math.Floor(float64((x - hexPadX) / p.charW)))
 	hit, ok := p.layout.Hit(col)
 	if !ok {
 		return 0, false
 	}
-	return min(row*hexdump.BytesPerRow+int64(hit.Index), p.size-1), true
+	return min(row*hexdump.BytesPerRow+int64(hit.Index), size-1), true
 }
 
 func (p *hexPane) copySelection(asHex bool) {
-	start, end, ok := p.selected()
+	start, end, ok := selectedRange(p.cur.Peek(), p.size.Peek())
 	if !ok || p.file == nil {
 		return
 	}
@@ -527,6 +584,7 @@ func (p *hexPane) copySelection(asHex bool) {
 		p.s.h.Notify(fmt.Sprintf("Selection is larger than %d MB and was not copied", hexCopyLimit>>20))
 		return
 	}
+	c := ui.Current()
 	file, gen := p.file, p.gen
 	applog.Go(func() {
 		data, err := hexdump.ReadRange(file, start, end)
@@ -542,7 +600,7 @@ func (p *hexPane) copySelection(asHex bool) {
 			if !asHex {
 				text, kind = hexdump.FormatASCII(data), "text"
 			}
-			p.s.svc.WriteClipboard(text)
+			c.WriteClipboard(text)
 			p.s.h.Notify(fmt.Sprintf("Copied %s bytes as %s", formatCount(end-start), kind))
 		})
 	})

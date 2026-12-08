@@ -227,7 +227,7 @@ func TestCompletionsIncludeLoadedIssues(t *testing.T) {
 	hs.seedSide()
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.sections[0].loaded })
+	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
 	tt.Frame()
 	got := issueCompletions(hs.i.allKnownIssues(), "")
 	if len(got) < 3 {

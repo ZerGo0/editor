@@ -30,7 +30,7 @@ func (f *fixture) watch() *[]shot {
 	var shots []shot
 	f.onFrame = func() {
 		d := f.dialog
-		shots = append(shots, shot{rows: len(d.rows), selected: d.results.Selected, labels: f.labels(), preview: d.preview.st})
+		shots = append(shots, shot{rows: len(d.rows), selected: d.results.Selected.Peek(), labels: f.labels(), preview: d.preview.st.Peek()})
 	}
 	return &shots
 }
@@ -175,9 +175,9 @@ func TestPreviewKeepsItsEditorWhileTheQueryChanges(t *testing.T) {
 		typed string
 	}{{TabFiles, "item", "1."}, {TabText, "needle", " al"}} {
 		f := newFixture(t, itemProject())
-		f.dialog.st.Preview = true
+		f.dialog.st.preview.Set(true)
 		f.open(tc.tab, tc.seed)
-		if f.dialog.preview.st == nil {
+		if f.dialog.preview.st.Peek() == nil {
 			t.Fatalf("%v: no preview of the first result", tc.tab)
 		}
 		shots := f.watch()
@@ -192,9 +192,9 @@ func TestPreviewKeepsItsEditorWhileTheQueryChanges(t *testing.T) {
 
 func TestPreviewKeepsItsStateForTheSameFileWhileTyping(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "needle alpha\nneedle alpine\n"})
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.open(TabText, "needle")
-	st := f.dialog.preview.st
+	st := f.dialog.preview.st.Peek()
 	shots := f.watch()
 	f.typeEach(" al")
 	for i, s := range *shots {
@@ -207,7 +207,7 @@ func TestPreviewKeepsItsStateForTheSameFileWhileTyping(t *testing.T) {
 func TestClickAcceptsOnlyWithoutAPreviewAndDoubleClickAcceptsWithOne(t *testing.T) {
 	setup := func(tab Tab, preview bool) *fixture {
 		f := newFixture(t, demoProject)
-		f.dialog.st.Preview = preview
+		f.dialog.st.preview.Set(preview)
 		f.recents = []string{f.path("main.go"), f.path("docs/readme.md")}
 		f.open(tab, "")
 		return f
@@ -220,18 +220,18 @@ func TestClickAcceptsOnlyWithoutAPreviewAndDoubleClickAcceptsWithOne(t *testing.
 	if e, ok := f.dialog.current(); !ok || e.label != "readme.md" || !f.dialog.moved {
 		t.Fatalf("a single click did not select the row: %+v", e)
 	}
-	if st := f.dialog.preview.st; st == nil || !strings.Contains(st.Buffer.String(), "# Title") {
+	if st := f.dialog.preview.st.Peek(); st == nil || !strings.Contains(st.Buffer.String(), "# Title") {
 		t.Fatal("the preview does not follow the clicked row")
 	}
-	f.click("readme.md")
+	f.clickAgain(0, "readme.md")
 	if len(f.opened) != 1 || f.opened[0].Path != f.path("docs/readme.md") || f.dialog.IsOpen() {
 		t.Fatalf("a double click did not accept the row: %+v", f.opened)
 	}
 
 	f = setup(TabFiles, true)
-	f.tt.ClickWith(ui.Shift, "readme.md")
-	f.tt.ClickWith(ui.Shift, "readme.md")
-	f.settle()
+	f.tt.HoldModifiers(ui.Shift)
+	f.click("readme.md")
+	f.clickAgain(ui.Shift, "readme.md")
 	if len(f.opened) != 0 || !f.dialog.IsOpen() {
 		t.Fatalf("a modified double click accepted a row: %+v", f.opened)
 	}
@@ -243,7 +243,7 @@ func TestClickAcceptsOnlyWithoutAPreviewAndDoubleClickAcceptsWithOne(t *testing.
 	}
 
 	f = setup(TabFiles, true)
-	f.dialog.st.Query = prefixHelp
+	f.dialog.st.query.Set(prefixHelp)
 	f.dialog.queryChanged()
 	f.settle()
 	f.click("Go to Symbol in Editor")
@@ -256,6 +256,19 @@ func TestClickAcceptsOnlyWithoutAPreviewAndDoubleClickAcceptsWithOne(t *testing.
 	if !slices.Equal(f.ran, []string{"save"}) {
 		t.Fatalf("a single click on a tab without a preview did not accept: %v", f.ran)
 	}
+}
+
+func (f *fixture) clickAgain(mods ui.Modifiers, name string) {
+	f.t.Helper()
+	r, ok := f.tt.Find(name)
+	if !ok {
+		f.t.Fatalf("no %q to click", name)
+	}
+	f.tt.HoldModifiers(mods)
+	f.tt.PressButton(r.Center(), 0, 2)
+	f.tt.ReleaseButton(r.Center(), 0)
+	f.tt.HoldModifiers(0)
+	f.settle()
 }
 
 func textFile(name string, lines ...int) textsearch.FileResult {
@@ -312,9 +325,9 @@ func TestStreamedBatchesKeepTheFirstRowSelectedUntilTheUserMoves(t *testing.T) {
 	f := newFixture(t, map[string]string{"zzz.txt": "nothing\n"})
 	f.open(TabText, "needle")
 	f.stream(textFile(f.path("m.txt"), 1))
-	first := f.dialog.results.Selected
+	first := f.dialog.results.Selected.Peek()
 	f.stream(textFile(f.path("a.txt"), 7))
-	if got := f.dialog.results.Selected; got != first {
+	if got := f.dialog.results.Selected.Peek(); got != first {
 		t.Fatalf("selection moved from row %d to %d", first, got)
 	}
 }

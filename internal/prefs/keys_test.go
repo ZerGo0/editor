@@ -17,28 +17,28 @@ const (
 	testViewHeight   = 500
 )
 
-func newKeysBed(t *testing.T) (*KeysView, *ui.Tester, *bool) {
+func newKeysView(t *testing.T) *KeysView {
 	t.Helper()
 	reg := command.NewRegistry()
 	reg.Add(&command.Command{ID: testCommandID, Title: testCommandTitle, Run: func(*mygo.Window) {}})
-	v := &KeysView{Keys: keymap.Load(filepath.Join(t.TempDir(), "keybindings.json")), Commands: reg, OpenJSON: func() {}}
-	focusList := new(bool)
-	tt := ui.NewTester(func(c *ui.Context) {
-		v.View(c)
-		if *focusList {
-			v.list.Focus(c)
-			*focusList = false
-		}
-	}, testViewWidth, testViewHeight)
+	return NewKeysView(keymap.Load(filepath.Join(t.TempDir(), "keybindings.json")), reg, func() {})
+}
+
+func newKeysBed(t *testing.T) (*KeysView, *ui.Tester) {
+	t.Helper()
+	v := newKeysView(t)
+	tt := ui.NewTester(v.View, testViewWidth, testViewHeight)
 	tt.Frame()
-	return v, tt, focusList
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+	return v, tt
 }
 
 func TestKeybindingsKeepTheCommandColumnWhenNarrow(t *testing.T) {
 	t.Parallel()
-	reg := command.NewRegistry()
-	reg.Add(&command.Command{ID: testCommandID, Title: testCommandTitle, Run: func(*mygo.Window) {}})
-	v := &KeysView{Keys: keymap.Load(filepath.Join(t.TempDir(), "keybindings.json")), Commands: reg, OpenJSON: func() {}}
+	ui.TakeTurn(t)
+	v := newKeysView(t)
 	tt := ui.NewTester(v.View, narrowViewWidth, testViewHeight)
 	tt.Frame()
 	tt.Frame()
@@ -56,7 +56,7 @@ func TestKeybindingsKeepTheCommandColumnWhenNarrow(t *testing.T) {
 	}
 }
 
-func focusedRole(tt *ui.Tester) (ui.Role, bool) {
+func focusedRole(tt *ui.Tester) (ui.AccessRole, bool) {
 	for _, a := range tt.AccessAll() {
 		if a.Focused {
 			return a.Role, true
@@ -66,8 +66,8 @@ func focusedRole(tt *ui.Tester) (ui.Role, bool) {
 }
 
 func TestKeybindingRecorderTakesTheFocusAndReturnsItOnEscape(t *testing.T) {
-	v, tt, focusList := newKeysBed(t)
-	*focusList = true
+	v, tt := newKeysBed(t)
+	v.list.Focus()
 	tt.Frame()
 	before, ok := focusedRole(tt)
 	if !ok {
@@ -84,7 +84,7 @@ func TestKeybindingRecorderTakesTheFocusAndReturnsItOnEscape(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if v.rec.open {
+	if v.rec.open.Peek() {
 		t.Fatal("Escape left the recorder open")
 	}
 	if got, _ := focusedRole(tt); got != before {
@@ -93,12 +93,49 @@ func TestKeybindingRecorderTakesTheFocusAndReturnsItOnEscape(t *testing.T) {
 }
 
 func TestKeybindingRecorderStaysOpenWhenTheWindowDeactivates(t *testing.T) {
-	v, tt, _ := newKeysBed(t)
+	v, tt := newKeysBed(t)
 	v.record(keyRow{cmd: v.Commands.Get(testCommandID)})
 	tt.Frame()
 	tt.SetWindowActive(false)
 	tt.Frame()
-	if !v.rec.open {
+	if !v.rec.open.Peek() {
 		t.Fatal("the modal recorder closed on blur")
+	}
+}
+
+func TestKeybindingRecorderSavesTheChordOnEnter(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newKeysBed(t)
+	v.record(keyRow{cmd: v.Commands.Get(testCommandID)})
+	tt.Frame()
+	tt.Key(ui.Ctrl, ui.KeyJ)
+	tt.Key(0, ui.KeyEnter)
+	if v.rec.open.Peek() {
+		t.Fatal("Enter left the recorder open")
+	}
+	want := keymap.Chord{{Mods: ui.Ctrl, Key: ui.KeyJ}}
+	if len(v.Keys.User) != 1 || v.Keys.User[0].Command != testCommandID || v.Keys.User[0].Key != want.String() {
+		t.Fatalf("user keybindings = %+v, want %s for %s", v.Keys.User, want, testCommandID)
+	}
+	if !tt.HasText(sourceUser) {
+		t.Fatalf("the table does not show the new user keybinding: %v", tt.Texts())
+	}
+}
+
+func TestRecordKeysTypesTheChordIntoTheSearch(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newKeysBed(t)
+	v.ToggleRecordKeys()
+	tt.Frame()
+	tt.Key(ui.Ctrl, ui.KeyJ)
+	want := keymap.Chord{{Mods: ui.Ctrl, Key: ui.KeyJ}}.String()
+	if got := v.query.Peek(); got != want {
+		t.Fatalf("query = %q, want %q", got, want)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if v.recordKeys.Peek() || v.query.Peek() != want {
+		t.Fatalf("Escape: recording %v, query %q", v.recordKeys.Peek(), v.query.Peek())
 	}
 }

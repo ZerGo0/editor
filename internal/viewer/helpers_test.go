@@ -38,7 +38,7 @@ type fakeHost struct {
 }
 
 func hasControl(tt *ui.Tester, label string) bool {
-	_, ok := tt.Access(label)
+	_, ok := tt.AccessNamed(label)
 	return ok
 }
 
@@ -103,7 +103,7 @@ func settle(t *testing.T, h *fakeHost, tt *ui.Tester, done func() bool) {
 }
 
 func viewTester(s *State) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { s.View(c) }, testWidth, testHeight)
+	return ui.NewTester(func() { s.View() }, testWidth, testHeight)
 }
 
 func recordCommands(s *State) chan []string {

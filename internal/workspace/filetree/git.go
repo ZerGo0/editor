@@ -65,7 +65,7 @@ func (t *Tree) SetGit(files []git.FileStatus) {
 			}
 		}
 	}
-	t.git = st
+	t.git.Set(st)
 }
 
 func rank(s token.GitStatus) int {
@@ -84,7 +84,7 @@ func (t *Tree) gitStatus(p string) token.GitStatus {
 	}
 	rel = filepath.ToSlash(rel)
 	if t.isDir[p] {
-		return t.git.dirs[rel]
+		return t.git.Get().dirs[rel]
 	}
-	return t.git.files[rel]
+	return t.git.Get().files[rel]
 }

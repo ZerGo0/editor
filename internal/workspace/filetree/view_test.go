@@ -75,7 +75,7 @@ func newTestTree(t *testing.T, files ...string) (*Tree, *ui.Tester, *calls, stri
 			return nil
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) { tree.View(c, h) }, testViewW, testViewH)
+	tt := ui.NewTester(func() { tree.View(h) }, testViewW, testViewH)
 	return tree, tt, got, root
 }
 
@@ -83,6 +83,9 @@ func TestTreeShowsIgnoredFiles(t *testing.T) {
 	tree, tt, _, root := newTestTree(t, "a.txt", "dist/out.js", "debug.log")
 	tree.SetIgnored(ParseIgnored([]byte("dist/\x00debug.log\x00")))
 	tt.Frame()
+	if reads := tt.Untracked(); len(reads) != 0 {
+		t.Fatalf("untracked reads: %v", reads)
+	}
 	for _, name := range []string{"a.txt", "dist", "debug.log"} {
 		if _, ok := tt.AccessByRole(ui.RoleTreeItem, name); !ok {
 			t.Fatalf("row %q is not shown", name)
@@ -118,9 +121,10 @@ func TestTreeDoubleClickOpensPermanently(t *testing.T) {
 	if !ok {
 		t.Fatal("no row for a.txt")
 	}
-	x, y := row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	at := ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2}
+	tt.ClickAt(at)
+	tt.PressButton(at, 0, 2)
+	tt.ReleaseButton(at, 0)
 	if len(got.preview) == 0 || got.preview[len(got.preview)-1] {
 		t.Fatalf("double click opened with preview %v", got.preview)
 	}
@@ -185,8 +189,7 @@ func TestTreeCopyPaste(t *testing.T) {
 
 func TestTreeCompactsSingleChildFolders(t *testing.T) {
 	tree, tt, _, root := newTestTree(t, "src/app/main/x.go", "src/b.go")
-	tree.state.Open.Add(filepath.Join(root, "src"))
-	tree.state.Generation++
+	tree.open.Add(filepath.Join(root, "src"))
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleTreeItem, "app/main"); !ok {
 		t.Fatal("the single-child folder chain is not one row")

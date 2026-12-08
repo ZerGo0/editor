@@ -4,6 +4,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +33,7 @@ type StateWording struct {
 
 func (s *Session[C]) StateMessage(host string) StateMessage {
 	w := s.Wording
-	switch s.Phase {
+	switch s.Phase() {
 	case PhaseNoRepo:
 		return StateMessage{Title: "No Git repository", Detail: w.NoRepoDetail, Retry: checkAgainLabel}
 	case PhaseNoRemote:
@@ -47,8 +48,8 @@ func (s *Session[C]) StateMessage(host string) StateMessage {
 		return StateMessage{Title: "Sign in to GitHub", Detail: "Run this command in a terminal, then check again:", Command: command, Retry: checkAgainLabel}
 	case PhaseError:
 		detail := "Something went wrong."
-		if s.PhaseErr != nil {
-			detail = ErrorText(s.PhaseErr)
+		if err := s.PhaseErr(); err != nil {
+			detail = ErrorText(err)
 		}
 		return StateMessage{Title: w.ErrorTitle, Detail: detail, Retry: RetryLabel}
 	}
@@ -61,19 +62,29 @@ func TrackState[C, T any](s *Session[C], key string, saved *T, current func() T)
 	state.Track(key, func() any { return current() })
 }
 
-func StateView(c *ui.Context, m StateMessage, connect func()) ui.Element {
-	return ui.Column(c).FillWidth().Children(func() {
-		if m.Spin {
-			feedback.LoadingPane(c, m.Title)
-			return
+func StateView[M StateMessage | func() StateMessage](m M, connect func()) ui.Element {
+	c := ui.Current()
+	return ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		switch m := any(m).(type) {
+		case StateMessage:
+			stateBody(c, m, connect)
+		case func() StateMessage:
+			ui.DynamicOn(m, func(m StateMessage) { stateBody(c, m, connect) })
 		}
-		o := feedback.EmptyOptions{Icon: icons.Github, Title: m.Title, Message: m.Detail, Code: m.Command, Action: m.Retry, OnAction: connect}
-		switch {
-		case m.Link != "":
-			o.Link, o.OnLink = installLink, func() { c.OpenURL(m.Link) }
-		case m.Command != "":
-			o.Link, o.OnLink = copyCommand, func() { c.WriteClipboard(m.Command) }
-		}
-		feedback.Empty(c, o)
 	})
+}
+
+func stateBody(c *ui.Context, m StateMessage, connect func()) {
+	if m.Spin {
+		feedback.LoadingPane(m.Title)
+		return
+	}
+	o := feedback.EmptyOptions{Icon: icons.Github, Title: m.Title, Message: m.Detail, Code: m.Command, Action: m.Retry, OnAction: connect}
+	switch {
+	case m.Link != "":
+		o.Link, o.OnLink = installLink, func() { c.OpenURL(m.Link) }
+	case m.Command != "":
+		o.Link, o.OnLink = copyCommand, func() { c.WriteClipboard(m.Command) }
+	}
+	feedback.Empty(o)
 }

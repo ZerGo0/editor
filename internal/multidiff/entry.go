@@ -8,7 +8,6 @@ import (
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/ZerGo0/editor/internal/viewer"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -35,11 +34,11 @@ type Entry struct {
 	Live             func() *editor.Buffer
 	Load             func(ctx context.Context, live bool) (oldText, newText string, err error)
 	Setup            func(d *editor.DiffState, e *diffmode.Engine)
-	Frame            func(d *editor.DiffState, e *diffmode.Engine)
+	Mount            func(d *editor.DiffState, e *diffmode.Engine)
 	Annotations      func(d *editor.DiffState) []editor.DiffAnnotation
-	SelectionActions func(c *ui.Context, d *editor.DiffState, s TextSelection) bool
-	Actions          func(c *ui.Context)
-	Section          func(c *ui.Context)
+	SelectionActions func(d *editor.DiffState, s TextSelection, done func())
+	Actions          func()
+	Section          func()
 }
 
 type Note string
@@ -135,6 +134,6 @@ type Options struct {
 	Language  func(path, text string) *editor.Language
 	Viewed    Viewed
 	OpenFile  func(path string)
-	Toolbar   func(c *ui.Context)
-	Busy      bool
+	Toolbar   func()
+	Busy      func() bool
 }

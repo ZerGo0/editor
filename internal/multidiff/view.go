@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -37,39 +38,55 @@ type View struct {
 	open       map[string]bool
 	rows       []row
 	headerRow  map[string]int
-	dirty      bool
-	stack      stack
-	frame      uint64
+	laid       uint64
+	rev        *ui.Signal[uint64]
+	gen        uint64
 	reveal     string
 	revealPath string
-	top        int
-	layout     int
+	requests   *ui.Signal[uint64]
+	mounts     *ui.Signal[uint64]
+	queued     bool
+	top        *ui.Signal[int]
+	layout     *ui.Signal[int]
 	tree       treeState
-	nav        navTarget
+	nav        *ui.Signal[navTarget]
 	opts       Options
 	builds     int
-	width      float32
+	tick       *ui.Signal[uint64]
+	uses       uint64
 	focus      focusState
+	scroll     *ui.ScrollState
+	list       *ui.ListElement[item, string]
+	root       ui.Element
+	post       func(func())
+	width      func() float32
 	Stats      Stats
 }
 
 func New() *View {
-	return &View{files: map[string]*File{}, open: map[string]bool{}, dirty: true, tree: newTree()}
+	return &View{
+		files: map[string]*File{}, open: map[string]bool{}, rev: ui.NewSignal[uint64](1), requests: ui.NewSignal[uint64](0),
+		mounts: ui.NewSignal[uint64](0), top: ui.NewSignal(0), layout: ui.NewSignal(0), tree: newTree(), nav: ui.NewSignal(navTarget{}),
+		tick: ui.NewSignal[uint64](0), focus: focusState{wanted: ui.NewSignal(false)}, scroll: ui.NewScrollState(),
+	}
 }
+
+func bump(sig *ui.Signal[uint64]) { sig.Set(sig.Peek() + 1) }
 
 func (v *View) Entries() []Entry { return v.entries }
 
-func (v *View) Layout() int { return v.layout }
+func (v *View) Layout() int { return v.layout.Get() }
 
-func (v *View) SetLayout(layout int) { v.layout = layout }
+func (v *View) SetLayout(layout int) { v.layout.Set(layout) }
 
-func (v *View) Tree() (width float32, shown bool) { return v.tree.width, v.tree.shown }
+func (v *View) Tree() (width float32, shown bool) { return v.tree.width.Get(), v.tree.shown.Get() }
 
 func (v *View) SetTree(width float32, shown bool) {
 	if width > 0 {
-		v.tree.width = width
+		v.tree.width.Set(width)
 	}
-	v.tree.shown, v.tree.forced = shown, false
+	v.tree.shown.Set(shown)
+	v.tree.forced.Set(false)
 }
 
 func (v *View) SetEntries(entries []Entry) {
@@ -84,25 +101,29 @@ func (v *View) SetEntries(entries []Entry) {
 		}
 		f := old[e.Key]
 		delete(old, e.Key)
-		if f != nil && f.entry.Fingerprint != "" && f.entry.Fingerprint != e.Fingerprint {
+		if f == nil {
+			f = newFile()
+		}
+		prev := f.entry
+		f.entry = e
+		if prev != nil && prev.Fingerprint != "" && prev.Fingerprint != e.Fingerprint {
 			delete(v.open, e.Key)
 			if f.state != nil && f.engine != nil && e.Patch == nil {
 				f.reload()
 			} else {
 				f.drop()
-				f = nil
+				f = newFile()
+				f.entry = e
 			}
 		}
-		if f == nil {
-			f = &File{}
-		}
-		f.entry = e
 		v.files[e.Key] = f
+		f.changed()
 	}
 	for _, f := range old {
 		f.drop()
 	}
-	v.dirty, v.tree.dirty = true, true
+	v.gen++
+	bump(v.rev)
 }
 
 func (v *View) Close() {
@@ -111,9 +132,15 @@ func (v *View) Close() {
 	}
 }
 
-func (v *View) Reveal(key string) { v.reveal = key }
+func (v *View) Reveal(key string) {
+	v.reveal = key
+	bump(v.requests)
+}
 
-func (v *View) RevealPath(path string) { v.revealPath = path }
+func (v *View) RevealPath(path string) {
+	v.revealPath = path
+	bump(v.requests)
+}
 
 func (v *View) keyOfPath(path string) (string, bool) {
 	for i := range v.entries {
@@ -135,19 +162,21 @@ func (v *View) Held() int {
 }
 
 func (v *View) Top() string {
-	if v.top < 0 || v.top >= len(v.entries) {
+	top := v.top.Get()
+	if top < 0 || top >= len(v.entries) {
 		return ""
 	}
-	return v.entries[v.top].Key
+	return v.entries[top].Key
 }
 
 func (v *View) File(key string) *File { return v.files[key] }
 
 func (v *View) CurrentPath() (string, bool) {
-	if v.top < 0 || v.top >= len(v.entries) || !v.entries[v.top].isFile() {
+	top := v.top.Get()
+	if top < 0 || top >= len(v.entries) || !v.entries[top].isFile() {
 		return "", false
 	}
-	return v.entries[v.top].Path, true
+	return v.entries[top].Path, true
 }
 
 func (v *View) isOpen(e *Entry) bool {
@@ -166,7 +195,7 @@ func (v *View) viewed(e *Entry) bool {
 
 func (v *View) setOpen(e *Entry, open bool) {
 	v.open[e.Key] = open
-	v.dirty = true
+	bump(v.rev)
 }
 
 func (v *View) setAll(open bool) {
@@ -175,7 +204,15 @@ func (v *View) setAll(open bool) {
 			v.open[v.entries[i].Key] = open
 		}
 	}
-	v.dirty = true
+	bump(v.rev)
+}
+
+func (v *View) currentRows() []row {
+	if rev := v.rev.Get(); rev != v.laid {
+		v.layoutRows()
+		v.laid = rev
+	}
+	return v.rows
 }
 
 func (v *View) layoutRows() {
@@ -193,7 +230,11 @@ func (v *View) layoutRows() {
 			v.rows = append(v.rows, row{i, rowBody})
 		}
 	}
-	v.dirty = false
+}
+
+func (v *View) nextUse() uint64 {
+	v.uses++
+	return v.uses
 }
 
 func (v *View) evict() {
@@ -207,22 +248,29 @@ func (v *View) evict() {
 		return
 	}
 	sort.Slice(held, func(i, j int) bool { return held[i].used < held[j].used })
-	for _, f := range held[:len(held)-MaxHeld] {
-		if f.used != v.frame {
+	extra := len(held) - MaxHeld
+	for _, f := range held {
+		if extra == 0 {
+			return
+		}
+		if f.mounted == 0 {
 			f.drop()
+			extra--
 		}
 	}
 }
 
 func (v *View) current() *File {
-	if v.top < 0 || v.top >= len(v.entries) {
+	top := v.top.Get()
+	if top < 0 || top >= len(v.entries) {
 		return nil
 	}
-	return v.files[v.entries[v.top].Key]
+	return v.files[v.entries[top].Key]
 }
 
 func (v *View) engine() *diffmode.Engine {
 	if f := v.current(); f != nil {
+		f.rev.Get()
 		return f.engine
 	}
 	return nil
@@ -238,17 +286,17 @@ func (v *View) fileIndexes() []int {
 	return out
 }
 
-func (v *View) updateTop() {
-	first := v.stack.first
-	if first < 0 || first >= len(v.rows) {
+func (v *View) updateTop(first int) {
+	rows := v.currentRows()
+	if first < 0 || first >= len(rows) {
 		return
 	}
 	i := first
-	for i < len(v.rows) && v.rows[i].kind == rowSection {
+	for i < len(rows) && rows[i].kind == rowSection {
 		i++
 	}
-	if i < len(v.rows) {
-		v.top = v.rows[i].entry
+	if i < len(rows) {
+		v.top.Set(rows[i].entry)
 	}
 }
 
@@ -256,7 +304,7 @@ func (v *View) placeholderHeight(f *File) float32 {
 	if f.height > 0 {
 		return f.height
 	}
-	return float32(max(f.entry.weight(), minPlaceholder)) * v.stack.linePx
+	return float32(max(f.entry.weight(), minPlaceholder)) * v.lineHeight()
 }
 
 func (v *View) lineHeight() float32 {
@@ -275,7 +323,14 @@ func (v *View) lineHeight() float32 {
 }
 
 func (v *View) treeShown() bool {
-	return v.tree.shown && (v.tree.forced || v.width == 0 || v.width >= treeMinTabWidth())
+	if !v.tree.shown.Get() {
+		return false
+	}
+	if v.tree.forced.Get() || v.width == nil {
+		return true
+	}
+	w := v.width()
+	return w == 0 || w >= treeMinTabWidth()
 }
 
 func treeMinTabWidth() float32 { return token.DialogWidth.Px() + token.SidebarMinWidth.Px() }

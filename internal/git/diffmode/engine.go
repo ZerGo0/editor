@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,10 @@ type moveKey struct {
 	side  editor.DiffSide
 }
 
+type Texts struct {
+	Old, New *editor.Buffer
+}
+
 type stamp struct {
 	old, new       *editor.Buffer
 	oldVer, newVer uint64
@@ -58,19 +63,19 @@ type Engine struct {
 	src    *Source
 	oldBuf *editor.Buffer
 	ownBuf *editor.Buffer
-	ready  bool
-	base   func(c *ui.Context, a editor.DiffAnnotation)
+	texts  *ui.Signal[Texts]
+	base   func(a editor.DiffAnnotation)
 
 	mode     git.WhitespaceMode
-	filtered bool
-	busy     bool
-	notice   string
+	filtered *ui.Signal[bool]
+	busy     *ui.Signal[bool]
+	notice   *ui.Signal[string]
 	wsGen    int
 	wsCancel context.CancelFunc
 	wsTimer  *time.Timer
 	liveVer  uint64
 
-	moves      []Move
+	moves      *ui.Signal[[]Move]
 	annots     []editor.DiffAnnotation
 	stamp      stamp
 	moveGen    int
@@ -79,18 +84,24 @@ type Engine struct {
 }
 
 func NewEngine(ctx context.Context, d *editor.DiffState, post func(func())) *Engine {
-	return &Engine{State: d, Post: post, Differ: git.DiffTexts, Delay: DefaultDelay, ctx: ctx, mode: unsetMode}
+	return &Engine{
+		State: d, Post: post, Differ: git.DiffTexts, Delay: DefaultDelay, ctx: ctx, mode: unsetMode,
+		texts: ui.NewSignal(Texts{}), filtered: ui.NewSignal(false), busy: ui.NewSignal(false), notice: ui.NewSignal(""),
+		moves: ui.NewSignalFunc[[]Move](nil, slices.Equal),
+	}
 }
 
-func (e *Engine) Filtered() bool { return e.filtered }
+func (e *Engine) Filtered() bool { return e.filtered.Get() }
 
-func (e *Engine) Busy() bool { return e.busy }
+func (e *Engine) Busy() bool { return e.busy.Get() }
 
-func (e *Engine) Ready() bool { return e.ready }
+func (e *Engine) Ready() bool { return e.texts.Get() != Texts{} }
 
-func (e *Engine) Notice() string { return e.notice }
+func (e *Engine) Texts() Texts { return e.texts.Get() }
 
-func (e *Engine) Moves() []Move { return e.moves }
+func (e *Engine) Notice() string { return e.notice.Get() }
+
+func (e *Engine) Moves() []Move { return e.moves.Get() }
 
 func (e *Engine) Close() {
 	e.cancelWhitespace()
@@ -108,22 +119,48 @@ func (e *Engine) Refresh() {
 	e.syncMoves()
 }
 
-func (e *Engine) Install(base func(c *ui.Context, a editor.DiffAnnotation)) {
+type inputs struct {
+	mode      git.WhitespaceMode
+	showMoves bool
+	busy      bool
+	texts     Texts
+	shown     stamp
+	comparing bool
+	live      uint64
+}
+
+func (e *Engine) Follow() {
+	ui.Watch(e.inputs, func(inputs, inputs) { e.Refresh() })
+}
+
+func (e *Engine) inputs() inputs {
+	in := inputs{mode: Session.Whitespace.Get(), showMoves: Session.ShowMoves.Get(), busy: e.busy.Get(), texts: e.texts.Get()}
+	if d := e.State; d.Old != nil && d.New != nil {
+		in.comparing = d.Comparing()
+		in.shown = stampOf(d)
+	}
+	if e.src != nil && e.src.Live != nil {
+		in.live = e.src.Live.Version()
+	}
+	return in
+}
+
+func (e *Engine) Install(base func(a editor.DiffAnnotation)) {
 	e.base = base
-	e.State.RenderAnnotation = func(c *ui.Context, a editor.DiffAnnotation) {
+	e.State.RenderAnnotation = func(a editor.DiffAnnotation) {
 		if k, ok := a.Key.(moveKey); ok {
-			e.moveRow(c, k)
+			e.moveRow(k)
 			return
 		}
 		if e.base != nil {
-			e.base(c, a)
+			e.base(a)
 		}
 	}
 }
 
 func (e *Engine) Annotations(base []editor.DiffAnnotation) []editor.DiffAnnotation {
 	switch {
-	case len(e.annots) == 0:
+	case len(e.moves.Get()) == 0:
 		return base
 	case len(base) == 0:
 		return e.annots
@@ -145,7 +182,7 @@ func (e *Engine) cancelWhitespace() {
 		e.wsTimer.Stop()
 		e.wsTimer = nil
 	}
-	e.busy = false
+	e.busy.Set(false)
 }
 
 func (e *Engine) syncWhitespace() {
@@ -153,7 +190,7 @@ func (e *Engine) syncWhitespace() {
 	if s == nil {
 		return
 	}
-	want := Session.Whitespace
+	want := Session.Whitespace.Peek()
 	if want == e.mode {
 		if want == git.WhitespaceNone || s.Live == nil || s.Live.Version() == e.liveVer {
 			return
@@ -164,7 +201,8 @@ func (e *Engine) syncWhitespace() {
 	}
 	e.mode = want
 	e.cancelWhitespace()
-	e.notice, e.filtered = "", false
+	e.notice.Set("")
+	e.filtered.Set(false)
 	if want == git.WhitespaceNone {
 		e.showPlain()
 		return
@@ -174,7 +212,7 @@ func (e *Engine) syncWhitespace() {
 
 func (e *Engine) debounceWhitespace() {
 	e.cancelWhitespace()
-	e.busy = true
+	e.busy.Set(true)
 	gen := e.wsGen
 	e.wsTimer = e.after(e.Delay, func() {
 		if gen == e.wsGen {
@@ -203,7 +241,8 @@ func (e *Engine) showPlain() {
 	}
 	d.Editable = s.Live != nil
 	d.Old, d.New = e.oldBuf, newBuf
-	e.ready = true
+	d.Refresh()
+	e.texts.Set(Texts{Old: d.Old, New: d.New})
 }
 
 func (e *Engine) startPatch() {
@@ -219,7 +258,8 @@ func (e *Engine) startPatch() {
 		return
 	}
 	ctx, cancel := context.WithCancel(e.ctx)
-	e.wsCancel, e.busy = cancel, true
+	e.wsCancel = cancel
+	e.busy.Set(true)
 	gen := e.wsGen
 	mode, oldText, differ := e.mode, s.Old, e.Differ
 	applog.Go(func() {
@@ -228,7 +268,7 @@ func (e *Engine) startPatch() {
 			if gen != e.wsGen || ctx.Err() != nil {
 				return
 			}
-			e.busy = false
+			e.busy.Set(false)
 			e.finishPatch(res, newText, err)
 		})
 	})
@@ -267,11 +307,13 @@ func (e *Engine) finishPatch(res patchResult, newText string, err error) {
 		e.fallback(err)
 		return
 	}
-	e.notice, e.filtered, e.ready = "", true, true
 	if l := e.src.Language; l != nil {
 		d.Old.SetLanguage(l)
 		d.New.SetLanguage(l)
 	}
+	e.notice.Set("")
+	e.filtered.Set(true)
+	e.texts.Set(Texts{Old: d.Old, New: d.New})
 }
 
 func (e *Engine) fallback(err error) {
@@ -279,6 +321,7 @@ func (e *Engine) fallback(err error) {
 	if len(msg) > noticeLimit {
 		msg = msg[:noticeLimit] + "..."
 	}
-	e.notice, e.filtered = noticePrefix+msg, false
+	e.notice.Set(noticePrefix + msg)
+	e.filtered.Set(false)
 	e.showPlain()
 }

@@ -79,24 +79,28 @@ func fetchMeta(ctx context.Context, be Backend, repo github.Remote) metaResult {
 }
 
 func (i *Issues) ensureMeta() {
-	if !i.meta.loaded && !i.meta.loading {
+	if m := i.meta.Peek(); !m.loaded && !m.loading {
 		i.loadMeta()
 	}
 }
 
 func (i *Issues) loadMeta() {
-	i.meta.gen++
-	gen := i.meta.gen
-	i.meta.loading, i.meta.err = true, nil
+	m := i.meta.Peek()
+	m.gen++
+	gen := m.gen
+	m.loading, m.err = true, nil
+	i.meta.Set(m)
 	be, repo := i.be, i.repo
 	applog.Go(func() {
 		res := fetchMeta(i.Ctx, be, repo)
 		i.Post(func() {
-			if gen != i.meta.gen {
+			m := i.meta.Peek()
+			if gen != m.gen {
 				return
 			}
-			i.meta.loading, i.meta.loaded, i.meta.err = false, true, res.err
-			i.meta.labels, i.meta.milestones, i.meta.users = res.labels, res.milestones, res.users
+			m.loading, m.loaded, m.err = false, true, res.err
+			m.labels, m.milestones, m.users = res.labels, res.milestones, res.users
+			i.meta.Set(m)
 			i.AuthFailure(res.err)
 		})
 	})

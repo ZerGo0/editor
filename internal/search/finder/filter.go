@@ -63,12 +63,13 @@ func (d *Dialog) fileTypes() []fileType {
 }
 
 func (d *Dialog) activeGlobs() []string {
-	if len(d.st.FileTypes) == 0 {
+	chosen := d.st.fileTypes.Peek()
+	if len(chosen) == 0 {
 		return nil
 	}
 	var globs []string
 	for _, t := range d.fileTypes() {
-		if slices.Contains(d.st.FileTypes, t.name) {
+		if slices.Contains(chosen, t.name) {
 			globs = append(globs, t.globs...)
 		}
 	}
@@ -76,9 +77,10 @@ func (d *Dialog) activeGlobs() []string {
 }
 
 func (d *Dialog) toggleFileType(name string) {
-	if i := slices.Index(d.st.FileTypes, name); i >= 0 {
-		d.st.FileTypes = slices.Delete(d.st.FileTypes, i, i+1)
+	chosen := slices.Clone(d.st.fileTypes.Peek())
+	if i := slices.Index(chosen, name); i >= 0 {
+		d.st.fileTypes.Set(slices.Delete(chosen, i, i+1))
 		return
 	}
-	d.st.FileTypes = append(d.st.FileTypes, name)
+	d.st.fileTypes.Set(append(chosen, name))
 }

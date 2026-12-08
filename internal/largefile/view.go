@@ -3,18 +3,19 @@ package largefile
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/findwidget"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
 	fontFamily       = "monospace"
-	fontSize         = 13
 	lineHeightFactor = 1.5
 	gutterPad        = 12
 	minGutterDigits  = 3
@@ -38,33 +39,39 @@ type State struct {
 	Anchor int64
 	Top    int64
 
-	scrollX  float32
-	goalX    float32
-	hasGoal  bool
-	viewW    float32
-	viewH    float32
-	wheelY   float32
-	compose  string
-	notice   string
-	dragging bool
-	focused  bool
-	bar      scrollbar.Drag
-	barStyle ui.ScrollbarStyle
-	lineH    float32
-	charW    float32
-	focus    ui.Handle
-	services ui.Services
-	watching *Doc
-	shapes   map[string]*shaped
-	frame    frame
-	find     finder
-	Find     *findwidget.Shared
+	scrollX   float32
+	goalX     float32
+	hasGoal   bool
+	viewW     float32
+	viewH     float32
+	wheelY    float32
+	compose   string
+	notice    string
+	dragging  bool
+	bar       scrollbar.Drag
+	barStyle  ui.ScrollbarStyle
+	lineH     float32
+	charW     float32
+	area      ui.Element
+	wantFocus bool
+	win       *ui.Context
+	rev       *ui.Signal[uint64]
+	shapes    map[string]*shaped
+	frame     frame
+	find      finder
+	Find      *findwidget.Shared
 }
 
 type shaped struct {
-	disp   display
-	layout *ui.TextLayout
-	w, h   float32
+	disp  display
+	w, h  float32
+	caret func(unit int) float32
+	index func(x float32) int
+	paint func(p *ui.Painter, x, y float32, c style.Color)
+}
+
+type status struct {
+	index, find, notice string
 }
 
 type viewLine struct {
@@ -82,48 +89,60 @@ type frame struct {
 	maxW     float32
 }
 
-func (s *State) Handle() *ui.Handle {
-	return &s.focus
+func (s *State) Focus() {
+	if s.area.Valid() {
+		s.area.Focus()
+		return
+	}
+	s.wantFocus = true
 }
 
-func View(c *ui.Context, s *State) ui.Element {
+func View(s *State) ui.Element {
 	if s.Doc == nil {
-		return ui.Box(c).Grow(1)
+		return ui.Box().Style(style.Grow(1))
 	}
-	pal := token.Of(c)
-	s.services = c.Services()
+	c := ui.Current()
+	pal := token.Of()
+	s.win = c
 	s.barStyle = token.ScrollbarStyle(pal)
 	s.init()
-	s.applyFound()
-	col := ui.Column(c).Grow(1)
+	s.Doc.OnIndexProgress(func() { c.Post(s.changed) })
+	ui.OnCleanup(func() { s.Doc.OnIndexProgress(nil) })
+	col := ui.Column().Style(style.Grow(1)).OnKey(s.findStep)
 	col.Children(func() {
-		if s.find.open {
-			s.findBar(c)
-		}
-		s.textArea(c, pal)
-		s.statusLine(c)
+		ui.Show(s.find.open, s.findBar)
+		s.textArea(pal)
+		s.statusLine(pal)
 	})
 	return col
 }
 
 func (s *State) init() {
-	if s.watching != s.Doc {
-		s.watching = s.Doc
-		s.Doc.OnIndexProgress(s.services.Invalidate)
+	if s.rev == nil {
+		s.rev = ui.NewSignal[uint64](0)
+		s.find.open = ui.NewSignal(false)
+		s.find.query = ui.NewSignal("")
+		s.find.matchCase = ui.NewSignal(false)
 	}
 	if s.shapes == nil {
 		s.shapes = map[string]*shaped{}
 	}
 	if s.lineH == 0 {
-		s.lineH = float32(math.Round(fontSize * lineHeightFactor))
+		s.lineH = float32(math.Round(float64(token.CodeFontSize.Px()) * lineHeightFactor))
 		s.charW = s.shape(measureSample).w
 	}
 	if s.viewW == 0 {
 		s.viewW, s.viewH = defaultViewW, defaultViewH
 	}
+	s.layout()
 }
 
-func font() ui.Font { return ui.Font{Family: fontFamily, Size: fontSize} }
+func (s *State) changed() {
+	s.layout()
+	s.rev.Set(s.rev.Peek() + 1)
+}
+
+var textFont = style.Of(style.Font(fontFamily), style.FontSize(token.CodeFontSize.Px()))
 
 func (s *State) shape(raw string) *shaped {
 	if sh, ok := s.shapes[raw]; ok {
@@ -133,9 +152,18 @@ func (s *State) shape(raw string) *shaped {
 		clear(s.shapes)
 	}
 	disp := newDisplay(raw, false)
-	l := ui.ShapeText(disp.text, font(), 0)
-	w, h := l.Size()
-	sh := &shaped{disp: disp, layout: l, w: w, h: h}
+	l := ui.ShapeText(disp.text, textFont, 0)
+	sh := &shaped{
+		disp: disp,
+		w:    l.Width,
+		h:    l.Height,
+		caret: func(unit int) float32 {
+			x, _, _ := l.Caret(unit)
+			return x
+		},
+		index: func(x float32) int { return l.IndexAt(x, l.Height/2) },
+		paint: func(p *ui.Painter, x, y float32, c style.Color) { p.Text(l, x, y, c) },
+	}
 	s.shapes[raw] = sh
 	return sh
 }
@@ -145,11 +173,11 @@ func (sh *shaped) x(off int) float32 {
 	if off >= sh.disp.shown() {
 		return sh.w
 	}
-	return sh.layout.Caret(sh.disp.unitOf(off)).X
+	return sh.caret(sh.disp.unitOf(off))
 }
 
 func (sh *shaped) at(x float32) int {
-	return sh.disp.byteOf(sh.layout.IndexAt(ui.Point{X: x, Y: sh.h / 2}))
+	return sh.disp.byteOf(sh.index(x))
 }
 
 func (s *State) rows() int {
@@ -214,19 +242,31 @@ func (s *State) selection() (int64, int64) {
 	return min(s.Caret, s.Anchor), max(s.Caret, s.Anchor)
 }
 
-func (s *State) textArea(c *ui.Context, t *token.Palette) {
-	s.layout()
-	e := ui.Box(c).Grow(1).FillWidth().Focusable().FocusRing(false).Clip().Cursor(ui.CursorText).
-		Role(ui.RoleTextField).Label(editorLabel).Bind(&s.focus)
-	s.focused = e.Focused()
-	e.HandleInput(s.input).TextCaret(s.caretRect()).Draw(func(p *ui.Painter, r ui.Rect) { s.paint(p, r, t) })
+func (s *State) textArea(t *token.Palette) {
+	e := ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.Overflow(style.Clip), style.Cursor(style.CursorText)).Focusable().FocusRing(false).
+		Role(ui.RoleTextField).Label(editorLabel).Ref(&s.area)
+	e.TextClient(textClient{s}).OnKey(s.onKey).OnPointer(s.onPointer).OnScroll(s.onScroll).
+		Draw(func(p *ui.Painter, r ui.Rect) { s.paint(p, r, t) })
+	if s.wantFocus {
+		s.wantFocus = false
+		e.AutoFocus()
+	}
+	size := e.Size()
+	ui.Watch(size.Get, func(sz, _ ui.Size) {
+		if sz == (ui.Size{}) {
+			return
+		}
+		s.viewW, s.viewH = sz.Width, sz.Height
+		s.changed()
+	})
+	ui.Effect(func() {
+		s.rev.Get()
+		e.Focused()
+		e.Repaint()
+	})
 }
 
 func (s *State) paint(p *ui.Painter, r ui.Rect, t *token.Palette) {
-	if r.W != s.viewW || r.H != s.viewH {
-		s.viewW, s.viewH = r.W, r.H
-		s.services.Invalidate()
-	}
 	fr := &s.frame
 	p.Fill(r, t.Layer.Editor, 0)
 	x0 := r.X + s.textX()
@@ -238,13 +278,13 @@ func (s *State) paint(p *ui.Painter, r ui.Rect, t *token.Palette) {
 				p.Fill(r, t.Text.Selection, 0)
 			}
 			ty := y + (s.lineH-ln.shape.h)/2
-			p.TextLayout(ln.shape.layout, x0, ty, t.Text.Primary)
+			ln.shape.paint(p, x0, ty, t.Text.Primary)
 			if ln.cut {
 				m := s.shape(cutMarker)
-				p.TextLayout(m.layout, x0+ln.shape.w, ty, t.Text.Muted)
+				m.paint(p, x0+ln.shape.w, ty, t.Text.Muted)
 			}
 		}
-		if row, x, ok := s.caretRow(); ok && s.focused {
+		if row, x, ok := s.caretRow(); ok && s.area.Focused() {
 			y := r.Y + float32(row)*s.lineH
 			if s.compose != "" {
 				s.paintCompose(p, x0+x, y, t)
@@ -266,7 +306,7 @@ func (s *State) paint(p *ui.Painter, r ui.Rect, t *token.Palette) {
 		}
 		sh := s.shape(label)
 		y := r.Y + float32(i)*s.lineH + (s.lineH-sh.h)/2
-		p.TextLayout(sh.layout, r.X+fr.gutterW-gutterPad-sh.w, y, color)
+		sh.paint(p, r.X+fr.gutterW-gutterPad-sh.w, y, color)
 	}
 	bar, _ := s.scrollbar()
 	bar.Box.X, bar.Box.Y = r.X, r.Y
@@ -294,7 +334,7 @@ func (s *State) selectionRect(ln viewLine, x0, y float32, a, b int64) (ui.Rect, 
 func (s *State) paintCompose(p *ui.Painter, x, y float32, t *token.Palette) {
 	sh := s.shape(s.compose)
 	p.Fill(ui.Rect{X: x, Y: y, W: sh.w, H: s.lineH}, t.Layer.Input, 0)
-	p.TextLayout(sh.layout, x, y+(s.lineH-sh.h)/2, t.Text.Primary)
+	sh.paint(p, x, y+(s.lineH-sh.h)/2, t.Text.Primary)
 	p.Line(x, y+s.lineH-1, x+sh.w, y+s.lineH-1, token.BorderWidth.Px(), t.Accent.Base)
 }
 
@@ -314,27 +354,28 @@ func (s *State) scrollbar() (ui.Scrollbar, bool) {
 	return bar, false
 }
 
-func (s *State) statusLine(c *ui.Context) {
-	var parts []string
+func (s *State) status() status {
+	s.rev.Get()
+	var st status
 	if done, total, err := s.Doc.Indexing(); err != nil {
-		parts = append(parts, err.Error())
+		st.index = err.Error()
 	} else if done < total {
-		parts = append(parts, fmt.Sprintf("Indexing lines %d%%", done*percent/total))
+		st.index = fmt.Sprintf("Indexing lines %d%%", done*percent/total)
 	}
-	if s.find.status != "" {
-		parts = append(parts, s.find.status)
-	}
-	if s.notice != "" {
-		parts = append(parts, s.notice)
-	}
-	if len(parts) == 0 {
-		return
-	}
-	p := token.Of(c)
-	ui.Row(c).Gap(token.GapSection.Px()).Height(token.StatusBarHeight.Px()).Padding(0, token.PadBarText.Px()).AlignItems(ui.Center).Shrink(0).FillWidth().
-		Background(p.Layer.Panel).BorderWidth(token.BorderWidth.Px(), 0, 0, 0).BorderColor(p.Border.Default).Role(ui.RoleStatus).Children(func() {
-		for _, part := range parts {
-			design.Text(c, part, token.TextLabel).SingleLine()
+	st.find, st.notice = s.find.status, s.notice
+	return st
+}
+
+func (s *State) statusLine(p *token.Palette) {
+	ui.DynamicOn(s.status, func(st status) {
+		parts := slices.DeleteFunc([]string{st.index, st.find, st.notice}, func(part string) bool { return part == "" })
+		if len(parts) == 0 {
+			return
 		}
+		ui.Row().Style(style.Gap(token.GapSection.Px()), style.Height(token.StatusBarHeight.Px()), style.Padding(0, token.PadBarText.Px()), style.Align(style.Center), style.NoShrink(true), style.Width(style.Fill), style.Background(p.Layer.Panel), style.BorderColor(p.Border.Default), style.BorderWidth(token.BorderWidth.Px(), 0, 0, 0)).Role(ui.RoleStatus).Children(func() {
+			for _, part := range parts {
+				design.Text(part, token.TextLabel).Style(style.SingleLine(true))
+			}
+		})
 	})
 }

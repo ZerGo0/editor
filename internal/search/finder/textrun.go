@@ -12,6 +12,7 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/search/textsearch"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -34,6 +35,7 @@ type textRequest struct {
 
 type textRun struct {
 	env       Env
+	rev       *ui.Signal[int]
 	mu        sync.Mutex
 	cancel    context.CancelFunc
 	gen       int
@@ -64,6 +66,15 @@ func (r *textRun) stop() {
 	r.searching = false
 }
 
+func (r *textRun) changed() {
+	r.rev.Set(r.rev.Peek() + 1)
+}
+
+func (r *textRun) live() *textRun {
+	r.rev.Get()
+	return r
+}
+
 func (r *textRun) clear() {
 	r.files, r.total, r.truncated, r.err, r.matcher, r.pattern = nil, 0, false, "", nil, ""
 	r.renewed = true
@@ -75,6 +86,7 @@ func (r *textRun) reset() {
 	if r.files != nil || r.err != "" || r.matcher != nil {
 		r.clear()
 	}
+	r.changed()
 }
 
 func (r *textRun) takeRenewed() bool {
@@ -132,12 +144,14 @@ func (r *textRun) start(req textRequest) {
 	r.stop()
 	if strings.TrimSpace(req.Pattern) == "" {
 		r.clear()
+		r.changed()
 		return
 	}
 	m, err := r.compile(req)
 	if err != nil {
 		r.matcher = nil
 		r.err, r.pattern = patternMessage(err), req.Pattern
+		r.changed()
 		return
 	}
 	limit := req.Limit
@@ -149,6 +163,7 @@ func (r *textRun) start(req textRequest) {
 	gen := r.currentGen()
 	r.matcher, r.pattern = m, req.Pattern
 	r.searching, r.fresh, r.err = true, true, ""
+	r.changed()
 	opts := textsearch.Options{Root: r.root(), Overlay: textsearch.SnapshotOverlay(r.overlay()), Limit: limit}
 	source := r.fileSource(m, req)
 	applog.Go(func() {
@@ -236,6 +251,7 @@ func (r *textRun) flush(gen int) {
 		r.total += len(fr.Matches)
 	}
 	r.version++
+	r.changed()
 }
 
 func (r *textRun) replaceIfFresh() {
@@ -252,4 +268,5 @@ func (r *textRun) finish(gen int, stats textsearch.Stats) {
 	r.replaceIfFresh()
 	r.searching, r.truncated = false, stats.Truncated
 	r.version++
+	r.changed()
 }

@@ -1,26 +1,22 @@
 package multidiff
 
-import "github.com/egoist/mygo/ui/editor"
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
 
 type focusState struct {
-	wanted bool
+	wanted *ui.Signal[bool]
 	key    string
-	within bool
 	caret  string
 }
 
-func (s *focusState) claim(key string, d *editor.DiffState) bool {
-	if !s.wanted || s.key != "" && s.key != key {
-		return false
-	}
-	d.Focus()
-	s.wanted, s.key = false, ""
-	return true
+func (v *View) Focus() {
+	v.focus.key, v.focus.caret = "", ""
+	v.focus.wanted.Set(true)
 }
 
-func (v *View) Focus() { v.focus = focusState{wanted: true} }
-
-func (v *View) Focused() bool { return v.focus.within }
+func (v *View) Focused() bool { return v.root.Valid() && v.root.FocusWithin() }
 
 func (v *View) Step(delta int) { v.step(delta) }
 
@@ -28,9 +24,10 @@ func (v *View) Caret() (path string, line int, ok bool) {
 	if f := v.files[v.focus.caret]; f != nil && f.state != nil {
 		return f.entry.Path, NewSideLine(f.state), true
 	}
-	if f := v.files[v.nav.key]; f != nil && f.state != nil {
-		if hunks := f.state.Hunks(); v.nav.hunk >= 0 && v.nav.hunk < len(hunks) {
-			return f.entry.Path, hunks[v.nav.hunk].NewStart, true
+	nav := v.nav.Peek()
+	if f := v.files[nav.key]; f != nil && f.state != nil {
+		if hunks := f.state.Hunks(); nav.hunk >= 0 && nav.hunk < len(hunks) {
+			return f.entry.Path, hunks[nav.hunk].NewStart, true
 		}
 	}
 	if p, found := v.CurrentPath(); found {

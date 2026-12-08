@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/keymap"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/settings"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -19,13 +20,17 @@ const (
 
 func TestSettingsStateRoundTripsThroughMemento(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	dir := t.TempDir()
 	newView := func() *SettingsView {
 		user := settings.Load(filepath.Join(dir, "settings.json"))
-		return &SettingsView{Store: user, Folder: settings.LoadFolder(filepath.Join(dir, "folder.json"), user)}
+		return NewSettingsView(user, settings.LoadFolder(filepath.Join(dir, "folder.json"), user), nil, nil)
 	}
 	v := newView()
-	v.scope, v.category, v.query, v.modified = scopeFolder, savedCategory, savedSettingsQuery, true
+	v.scope.Set(scopeFolder)
+	v.category.Set(savedCategory)
+	v.query.Set(savedSettingsQuery)
+	v.modified.Set(true)
 	m := session.NewMemento(nil)
 	m.Track(stateTestKey, func() any { return v.State() })
 	var got SettingsState
@@ -41,20 +46,22 @@ func TestSettingsStateRoundTripsThroughMemento(t *testing.T) {
 
 func TestSettingsRestoreClampsBadValues(t *testing.T) {
 	t.Parallel()
-	v := &SettingsView{Store: settings.Load(filepath.Join(t.TempDir(), "settings.json"))}
+	ui.TakeTurn(t)
+	v := NewSettingsView(settings.Load(filepath.Join(t.TempDir(), "settings.json")), nil, nil, nil)
 	v.Restore(SettingsState{Scope: scopeFolder, Category: len(settings.Categories) + 1})
-	if v.scope != scopeUser || v.category != len(settings.Categories)-1 {
-		t.Fatalf("scope %d, category %d", v.scope, v.category)
+	if v.scope.Peek() != scopeUser || v.category.Peek() != len(settings.Categories)-1 {
+		t.Fatalf("scope %d, category %d", v.scope.Peek(), v.category.Peek())
 	}
 }
 
 func TestKeysStateRoundTripsThroughMemento(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	newView := func() *KeysView {
-		return &KeysView{Keys: keymap.Load(filepath.Join(t.TempDir(), "keybindings.json")), Commands: command.NewRegistry()}
+		return NewKeysView(keymap.Load(filepath.Join(t.TempDir(), "keybindings.json")), command.NewRegistry(), nil)
 	}
 	v := newView()
-	v.query = savedKeysQuery
+	v.query.Set(savedKeysQuery)
 	m := session.NewMemento(nil)
 	m.Track(stateTestKey, func() any { return v.State() })
 	var got KeysState
@@ -63,7 +70,7 @@ func TestKeysStateRoundTripsThroughMemento(t *testing.T) {
 	}
 	restored := newView()
 	restored.Restore(got)
-	if restored.query != savedKeysQuery {
-		t.Fatalf("query %q, want %q", restored.query, savedKeysQuery)
+	if restored.query.Peek() != savedKeysQuery {
+		t.Fatalf("query %q, want %q", restored.query.Peek(), savedKeysQuery)
 	}
 }

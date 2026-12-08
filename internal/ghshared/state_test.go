@@ -11,8 +11,15 @@ import (
 
 var testWording = ghshared.StateWording{NoRepoDetail: "Open a folder that is a Git repository to see its things.", ErrorTitle: "Cannot load things"}
 
-func stateTester(s ghshared.Session[int], host string, connect func()) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { ghshared.StateView(c, s.StateMessage(host), connect) }, ghtest.SideWidth, ghtest.SideHeight)
+func newSession(t *testing.T, h *ghtest.FakeHost, phase ghshared.Phase, err error) *ghshared.Session[int] {
+	s := ghshared.NewSession[int](h, testWording, nil, nil)
+	t.Cleanup(s.Close)
+	s.SetPhase(phase, err)
+	return &s
+}
+
+func stateTester(s *ghshared.Session[int], host string, connect func()) *ui.Tester {
+	return ui.NewTester(func() { ghshared.StateView(s.StateMessage(host), connect) }, ghtest.SideWidth, ghtest.SideHeight)
 }
 
 func TestStateMessages(t *testing.T) {
@@ -34,14 +41,14 @@ func TestStateMessages(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := ghshared.Session[int]{Phase: tc.phase, PhaseErr: tc.err, Wording: testWording}
+			s := newSession(t, nil, tc.phase, tc.err)
 			ghtest.MustHaveText(t, stateTester(s, tc.host, func() {}), tc.texts...)
 		})
 	}
 }
 
 func TestConnectingSpinnerHasAccessibleName(t *testing.T) {
-	tt := stateTester(ghshared.Session[int]{Wording: testWording}, "", func() {})
+	tt := stateTester(newSession(t, nil, ghshared.PhaseLoading, nil), "", func() {})
 	if _, ok := tt.AccessByRole(ui.RoleProgress, "Connecting to GitHub..."); !ok {
 		t.Error("the spinner has no accessible name")
 	}
@@ -49,9 +56,29 @@ func TestConnectingSpinnerHasAccessibleName(t *testing.T) {
 
 func TestStateViewRetryRunsConnect(t *testing.T) {
 	connects := 0
-	tt := stateTester(ghshared.Session[int]{Phase: ghshared.PhaseNoRepo, Wording: testWording}, "", func() { connects++ })
+	tt := stateTester(newSession(t, nil, ghshared.PhaseNoRepo, nil), "", func() { connects++ })
 	ghtest.MustClick(t, tt, "Check Again")
 	if connects != 1 {
 		t.Errorf("connect ran %d times, want 1", connects)
+	}
+}
+
+func TestStateViewFollowsThePhase(t *testing.T) {
+	s := newSession(t, nil, ghshared.PhaseLoading, nil)
+	tt := ui.NewTester(func() {
+		ghshared.StateView(func() ghshared.StateMessage { return s.StateMessage("") }, func() {})
+	}, ghtest.SideWidth, ghtest.SideHeight)
+	ghtest.MustHaveText(t, tt, "Connecting to GitHub...")
+	s.SetPhase(ghshared.PhaseError, errors.New("boom"))
+	tt.Frame()
+	ghtest.MustHaveText(t, tt, "Cannot load things", "Boom.")
+	s.SetPhase(ghshared.PhaseNoRepo, nil)
+	tt.Frame()
+	ghtest.MustHaveText(t, tt, "No Git repository")
+	if tt.HasText("Boom.") {
+		t.Error("the old error still shows")
+	}
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Errorf("untracked reads: %q", got)
 	}
 }

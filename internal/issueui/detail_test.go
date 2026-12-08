@@ -36,7 +36,7 @@ func (hs *harness) openDetail(t *testing.T) (*issueData, *ui.Tester) {
 	hs.ready(t)
 	hs.i.openIssue(issueNumber, nil)
 	d := hs.i.details[issueNumber]
-	hs.h.Pump(t, func() bool { return d.loaded })
+	hs.h.Pump(t, func() bool { return d.st.Peek().loaded })
 	return d, viewTester(hs, issueViewID)
 }
 
@@ -51,7 +51,7 @@ func TestOpenIssueUsesDocumentedViewID(t *testing.T) {
 	if title := hs.h.Titles[issueViewID]; title != "Issue #5" {
 		t.Errorf("title %q", title)
 	}
-	hs.h.Pump(t, func() bool { return hs.i.details[issueNumber].loaded })
+	hs.h.Pump(t, func() bool { return hs.i.details[issueNumber].st.Peek().loaded })
 	if title := hs.h.Titles[issueViewID]; title != "#5 Crash on start" {
 		t.Errorf("title after load %q", title)
 	}
@@ -83,7 +83,7 @@ func TestDetailLoadingAndErrorStates(t *testing.T) {
 	}
 	hs.be.with(func() { delete(hs.be.gate, "GetIssue") })
 	close(gate)
-	hs.h.Pump(t, func() bool { return hs.i.details[issueNumber].loaded })
+	hs.h.Pump(t, func() bool { return hs.i.details[issueNumber].st.Peek().loaded })
 
 	hs2 := newHarness(t)
 	hs2.seedIssue()
@@ -91,12 +91,12 @@ func TestDetailLoadingAndErrorStates(t *testing.T) {
 	hs2.ready(t)
 	hs2.i.openIssue(issueNumber, nil)
 	d := hs2.i.details[issueNumber]
-	hs2.h.Pump(t, func() bool { return d.err != nil })
+	hs2.h.Pump(t, func() bool { return d.st.Peek().err != nil })
 	tt2 := viewTester(hs2, issueViewID)
 	ghtest.MustHaveText(t, tt2, "Cannot load #5", "boom", "Retry")
 	delete(hs2.be.errs, "GetIssue")
 	ghtest.MustClick(t, tt2, "Retry")
-	hs2.h.Pump(t, func() bool { return d.loaded })
+	hs2.h.Pump(t, func() bool { return d.st.Peek().loaded })
 	tt2.Frame()
 	ghtest.MustHaveText(t, tt2, "Crash on start")
 }
@@ -124,17 +124,17 @@ func TestCloseAndReopen(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Close Issue")
-	hs.h.Pump(t, func() bool { return !isOpen(d.issue) && d.busy == "" })
+	hs.h.Pump(t, func() bool { return !isOpen(d.st.Peek().issue) && d.busy.Peek() == "" })
 	tt.Frame()
 	if len(hs.be.edits) != 1 || hs.be.edits[0].State == nil || *hs.be.edits[0].State != github.StateClosed {
 		t.Fatalf("edits %+v", hs.be.edits)
 	}
 	ghtest.MustHaveText(t, tt, "Closed", "Reopen Issue")
-	if len(d.issue.LinkedPRs) != 1 {
+	if len(d.st.Peek().issue.LinkedPRs) != 1 {
 		t.Error("linked pull requests were lost after the edit")
 	}
 	ghtest.MustClick(t, tt, "Reopen Issue")
-	hs.h.Pump(t, func() bool { return isOpen(d.issue) && d.busy == "" })
+	hs.h.Pump(t, func() bool { return isOpen(d.st.Peek().issue) && d.busy.Peek() == "" })
 	if got := hs.h.LastNotice(); got != "Reopened #5" {
 		t.Errorf("notice %q", got)
 	}
@@ -145,8 +145,8 @@ func TestCloseFailureShowsError(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	hs.be.with(func() { hs.be.errs["EditIssue"] = errBoom })
 	ghtest.MustClick(t, tt, "Close Issue")
-	hs.h.Pump(t, func() bool { return d.busy == "" && hs.h.LastError() != "" })
-	if !isOpen(d.issue) {
+	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
+	if !isOpen(d.st.Peek().issue) {
 		t.Error("the issue changed although the edit failed")
 	}
 }
@@ -157,13 +157,14 @@ func TestEditTitleAndBody(t *testing.T) {
 	ghtest.MustClick(t, tt, "Edit")
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Save", "Cancel")
-	if d.editTitle != "Crash on start" || d.editBody != "Body of Crash on start" {
+	if d.editTitle.Peek() != "Crash on start" || d.editBody.Peek() != "Body of Crash on start" {
 		t.Fatalf("edit fields %q %q", d.editTitle, d.editBody)
 	}
-	d.editTitle, d.editBody = "  New title ", "New body"
+	d.editTitle.Set("  New title ")
+	d.editBody.Set("New body")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Save")
-	hs.h.Pump(t, func() bool { return !d.editing })
+	hs.h.Pump(t, func() bool { return !d.editing.Peek() })
 	if len(hs.be.edits) != 1 || *hs.be.edits[0].Title != "New title" || *hs.be.edits[0].Body != "New body" {
 		t.Fatalf("edits %+v", hs.be.edits)
 	}
@@ -178,7 +179,7 @@ func TestEditValidationAndCancel(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Edit")
-	d.editTitle = " "
+	d.editTitle.Set(" ")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Save")
 	tt.Frame()
@@ -186,16 +187,16 @@ func TestEditValidationAndCancel(t *testing.T) {
 	if len(hs.be.edits) != 0 {
 		t.Error("an invalid edit was sent")
 	}
-	d.editTitle = d.issue.Title
-	d.editBody = d.issue.Body
+	d.editTitle.Set(d.st.Peek().issue.Title)
+	d.editBody.Set(d.st.Peek().issue.Body)
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Save")
-	if d.editing || len(hs.be.edits) != 0 {
-		t.Errorf("an unchanged edit must close without a request: editing %v edits %v", d.editing, hs.be.edits)
+	if d.editing.Peek() || len(hs.be.edits) != 0 {
+		t.Errorf("an unchanged edit must close without a request: editing %v edits %v", d.editing.Peek(), hs.be.edits)
 	}
 	ghtest.MustClick(t, tt, "Edit")
 	ghtest.MustClick(t, tt, "Cancel")
-	if d.editing {
+	if d.editing.Peek() {
 		t.Error("cancel kept the edit form")
 	}
 }
@@ -206,12 +207,12 @@ func TestPostComment(t *testing.T) {
 	if a, ok := tt.AccessByRole(ui.RoleButton, "Add Comment"); !ok || !a.Disabled {
 		t.Errorf("empty comment must disable the button: %+v %v", a, ok)
 	}
-	d.draft = "  Thanks!  "
+	d.draft.Set("  Thanks!  ")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return len(d.comments) == 2 })
-	if hs.be.commented != "Thanks!" || d.draft != "" || d.issue.Comments != 2 {
-		t.Errorf("commented %q draft %q count %d", hs.be.commented, d.draft, d.issue.Comments)
+	hs.h.Pump(t, func() bool { return len(d.st.Peek().comments) == 2 })
+	if hs.be.commented != "Thanks!" || d.draft.Peek() != "" || d.st.Peek().issue.Comments != 2 {
+		t.Errorf("commented %q draft %q count %d", hs.be.commented, d.draft, d.st.Peek().issue.Comments)
 	}
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Thanks!")
@@ -221,12 +222,12 @@ func TestPostCommentFailureKeepsDraft(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	hs.be.with(func() { hs.be.errs["AddIssueComment"] = errBoom })
-	d.draft = "Hello"
+	d.draft.Set("Hello")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return d.busy == "" && hs.h.LastError() != "" })
-	if d.draft != "Hello" || len(d.comments) != 1 {
-		t.Errorf("draft %q comments %d", d.draft, len(d.comments))
+	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
+	if d.draft.Peek() != "Hello" || len(d.st.Peek().comments) != 1 {
+		t.Errorf("draft %q comments %d", d.draft, len(d.st.Peek().comments))
 	}
 }
 
@@ -250,9 +251,12 @@ func TestDetailAccessibility(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"Comment", "Refresh"} {
-		if _, ok := tt.Access(name); !ok {
+		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("no accessible element %q", name)
 		}
+	}
+	if reads := tt.Untracked(); len(reads) != 0 {
+		t.Errorf("untracked reads %v", reads)
 	}
 }
 
@@ -308,10 +312,10 @@ func TestStaleDetailResultIsIgnored(t *testing.T) {
 		hs.be.issues[issueNumber] = newer
 	})
 	hs.i.loadDetail(d)
-	hs.h.Pump(t, func() bool { return d.loaded })
+	hs.h.Pump(t, func() bool { return d.st.Peek().loaded })
 	close(gate)
 	hs.h.Drain()
-	if d.issue.Title != "Newer title" {
-		t.Errorf("title %q", d.issue.Title)
+	if d.st.Peek().issue.Title != "Newer title" {
+		t.Errorf("title %q", d.st.Peek().issue.Title)
 	}
 }

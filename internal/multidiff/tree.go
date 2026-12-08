@@ -3,6 +3,7 @@ package multidiff
 import (
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/feedback"
@@ -10,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,33 +20,50 @@ const (
 	filterLabel = "Filter Files"
 )
 
+var (
+	filterRowShape = s.Of(s.Width(s.Fill), s.Padding(token.GapInline.Px(), token.PadRow.Px()), s.NoShrink(true))
+	filterShape    = s.Of(s.Grow(1), s.MinWidth(0))
+)
+
 type treeRow struct {
+	key     string
 	name    string
 	path    string
 	depth   int
 	dir     bool
 	section bool
+	open    bool
+	muted   bool
 	entry   int
+	gen     uint64
 }
 
 const sectionPathPrefix = "\x00"
 
+type treeKey struct {
+	rev, toggles uint64
+	filter       string
+}
+
 type treeState struct {
-	shown   bool
-	forced  bool
-	width   float32
-	filter  string
-	built   string
+	shown   *ui.Signal[bool]
+	forced  *ui.Signal[bool]
+	width   *ui.Signal[float32]
+	filter  *ui.Signal[string]
 	closed  map[string]bool
-	list    ui.ListState
-	sel     int
+	toggles *ui.Signal[uint64]
+	sel     *ui.Signal[string]
+	list    *ui.ListElement[treeRow, string]
+	built   treeKey
 	rows    []treeRow
-	fileRow map[string]int
-	dirty   bool
+	fileRow map[string]string
 }
 
 func newTree() treeState {
-	return treeState{shown: true, width: token.SidebarMinWidth.Px(), closed: map[string]bool{}, sel: -1, dirty: true}
+	return treeState{
+		shown: ui.NewSignal(true), forced: ui.NewSignal(false), width: ui.NewSignal(token.SidebarMinWidth.Px()),
+		filter: ui.NewSignal(""), closed: map[string]bool{}, toggles: ui.NewSignal[uint64](0), sel: ui.NewSignal(""),
+	}
 }
 
 type treeNode struct {
@@ -65,28 +84,35 @@ func (n *treeNode) dir(name string) *treeNode {
 	return d
 }
 
-func (v *View) buildTree() {
+func (v *View) treeRows() []treeRow {
 	t := &v.tree
-	if t.built != t.filter {
-		t.list.ScrollTo(0, ui.Start)
+	key := treeKey{rev: v.rev.Get(), toggles: t.toggles.Get(), filter: t.filter.Get()}
+	if t.fileRow == nil || key != t.built {
+		v.buildTree(key.filter)
+		t.built = key
 	}
-	t.rows = t.rows[:0]
-	t.fileRow = map[string]int{}
-	groups := v.treeGroups(strings.ToLower(t.filter))
-	for _, g := range groups {
+	return t.rows
+}
+
+func (v *View) buildTree(filter string) {
+	t := &v.tree
+	t.rows = nil
+	t.fileRow = map[string]string{}
+	groups := v.treeGroups(strings.ToLower(filter))
+	for gi, g := range groups {
 		depth := 0
 		if len(groups) > 1 && g.section >= 0 {
-			s := &v.entries[g.section]
-			p := sectionPathPrefix + s.Key
-			t.rows = append(t.rows, treeRow{name: s.Title, path: p, dir: true, section: true, entry: g.section})
-			if t.closed[p] {
+			sec := &v.entries[g.section]
+			p := sectionPathPrefix + sec.Key
+			open := !t.closed[p]
+			t.rows = append(t.rows, treeRow{key: p, name: sec.Title, path: p, dir: true, section: true, open: open, entry: g.section, gen: v.gen})
+			if !open {
 				continue
 			}
 			depth = 1
 		}
-		v.flattenTree(g.root, depth)
+		v.flattenTree(g.root, depth, strconv.Itoa(gi))
 	}
-	t.dirty, t.built = false, t.filter
 }
 
 type treeGroup struct {
@@ -124,7 +150,7 @@ func (v *View) treeGroups(needle string) []treeGroup {
 	return groups
 }
 
-func (v *View) flattenTree(n *treeNode, depth int) {
+func (v *View) flattenTree(n *treeNode, depth int, group string) {
 	t := &v.tree
 	for _, d := range n.dirs {
 		name := d.name
@@ -132,65 +158,73 @@ func (v *View) flattenTree(n *treeNode, depth int) {
 			d = d.dirs[0]
 			name += "/" + d.name
 		}
-		t.rows = append(t.rows, treeRow{name: name, path: d.path, depth: depth, dir: true, entry: -1})
-		if !t.closed[d.path] {
-			v.flattenTree(d, depth+1)
+		open := !t.closed[d.path]
+		t.rows = append(t.rows, treeRow{key: "d:" + group + ":" + d.path, name: name, path: d.path, depth: depth, dir: true, open: open, entry: -1})
+		if open {
+			v.flattenTree(d, depth+1, group)
 		}
 	}
 	for _, i := range n.files {
 		e := &v.entries[i]
-		t.fileRow[e.Key] = len(t.rows)
-		t.rows = append(t.rows, treeRow{name: path.Base(e.Path), path: e.Path, depth: depth, entry: i})
+		key := "f:" + e.Key
+		t.fileRow[e.Key] = key
+		t.rows = append(t.rows, treeRow{key: key, name: path.Base(e.Path), path: e.Path, depth: depth, muted: v.viewed(e), entry: i, gen: v.gen})
 	}
 }
 
-func (v *View) syncTree() {
-	t := &v.tree
-	if t.dirty || t.built != t.filter {
-		v.buildTree()
+func (v *View) topRow() string {
+	v.treeRows()
+	top := v.top.Get()
+	if top < 0 || top >= len(v.entries) {
+		return ""
 	}
-	t.sel = -1
-	if v.top >= 0 && v.top < len(v.entries) {
-		if r, ok := t.fileRow[v.entries[v.top].Key]; ok {
-			t.sel = r
-		}
-	}
-	t.list.Selected = &t.sel
+	return v.tree.fileRow[v.entries[top].Key]
 }
 
-func (v *View) sidebar(c *ui.Context) {
+func (v *View) sidebar() {
 	t := &v.tree
-	p := token.Of(c)
-	ui.Column(c.Key("multidiff-tree")).Fill().Background(p.Layer.SideBar).Children(func() {
-		ui.Row(c).FillWidth().Padding(token.GapInline.Px(), token.PadRow.Px()).Shrink(0).Children(func() {
-			field.SearchInput(c, filterLabel, &t.filter, field.SearchOptions{Placeholder: "Filter files", ID: "tree-filter"}).Grow(1).MinWidth(0)
+	p := token.Of()
+	ui.Column().Key("multidiff-tree").Style(fillShape, s.Background(p.Layer.SideBar)).Children(func() {
+		ui.Row().Style(filterRowShape).Children(func() {
+			field.SearchInput(filterLabel, t.filter, field.SearchOptions{Placeholder: "Filter files", ID: "tree-filter"}).Style(filterShape)
 		})
-		v.syncTree()
-		list.View(c, &t.list, len(t.rows), list.ViewOptions{Label: treeLabel, Tree: true, Guides: true, Empty: func(c *ui.Context) {
-			feedback.Empty(c, feedback.EmptyOptions{Icon: icons.Filter, Title: "No matching files"})
-		}}, func(i int) list.Item { return v.treeItem(t.rows[i]) })
+		l := list.View(v.treeRows, func(r treeRow) string { return r.key }, list.ViewOptions[treeRow, string]{
+			Label: treeLabel, Tree: true, Guides: true, Select: t.sel,
+			Empty: func() { feedback.Empty(feedback.EmptyOptions{Icon: icons.Filter, Title: "No matching files"}) },
+		}, v.treeItem)
+		t.list = l
+		ui.OnCleanup(func() {
+			if t.list == l {
+				t.list = nil
+			}
+		})
+		ui.Watch(t.filter.Get, func(_, _ string) { l.ScrollTo(0, s.Start) })
+		ui.WatchFunc(func() string {
+			t.sel.Get()
+			return v.topRow()
+		}, func(key, _ string) { t.sel.Set(key) }, nil)
 	})
 }
 
 func (v *View) toggleTreeRow(p string) {
 	v.tree.closed[p] = !v.tree.closed[p]
-	v.tree.dirty = true
+	bump(v.tree.toggles)
 }
 
 func (v *View) treeItem(r treeRow) list.Item {
 	if r.dir {
-		open := !v.tree.closed[r.path]
+		toggle := func() { v.toggleTreeRow(r.path) }
 		if r.section {
-			return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: open, Strong: true, Tooltip: r.name, OnClick: func() { v.toggleTreeRow(r.path) }}
+			return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: r.open, Strong: true, Tooltip: r.name, OnClick: toggle}
 		}
-		return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: open, Tooltip: r.path,
-			Leading: func(c *ui.Context) { icons.FileIcon(c, path.Base(r.path), true, open, token.IconSize.Px()) },
-			OnClick: func() { v.toggleTreeRow(r.path) }}
+		return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: r.open, Tooltip: r.path,
+			Leading: func() { icons.FileIcon(path.Base(r.path), true, r.open, token.IconSize.Px()) },
+			OnClick: toggle}
 	}
 	e := &v.entries[r.entry]
 	it := list.Item{
-		Label: r.name, Depth: r.depth, Git: e.Status, Tooltip: e.Path, Muted: v.viewed(e),
-		Leading: func(c *ui.Context) { icons.FileIcon(c, r.name, false, false, token.IconSize.Px()) }, LeadingWidth: token.IconSize.Px(),
+		Label: r.name, Depth: r.depth, Git: e.Status, Tooltip: e.Path, Muted: r.muted,
+		Leading: func() { icons.FileIcon(r.name, false, false, token.IconSize.Px()) }, LeadingWidth: token.IconSize.Px(),
 		OnClick: func() { v.Reveal(e.Key) },
 	}
 	if e.Adds != CountUnknown {

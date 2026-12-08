@@ -37,17 +37,24 @@ type replacementCache struct {
 }
 
 func (d *Dialog) replaceVisible() bool {
-	return d.tab == TabText && d.st.ShowReplace
+	return d.Tab() == TabText && d.st.showReplace.Get()
 }
 
 func (d *Dialog) canReplace() bool {
-	return d.replaceVisible() && d.text.matcher != nil && d.text.err == "" && d.text.total > 0 && !d.replacing && !d.text.searching
+	if !d.replaceVisible() {
+		return false
+	}
+	r := d.text.live()
+	return r.matcher != nil && r.err == "" && r.total > 0 && !d.replacing.Get() && !r.searching
 }
+
+func (d *Dialog) cannotReplace() bool { return !d.canReplace() }
 
 func (d *Dialog) replacement() textsearch.Replacement {
 	c := &d.replCache
-	if c.matcher != d.text.matcher || c.with != d.st.With || c.preserve != d.st.PreserveCase || c.matcher == nil {
-		*c = replacementCache{matcher: d.text.matcher, with: d.st.With, preserve: d.st.PreserveCase, repl: d.text.matcher.Replacement(d.st.With, d.st.PreserveCase)}
+	with, preserve := d.st.with.Get(), d.st.preserveCase.Get()
+	if c.matcher != d.text.matcher || c.with != with || c.preserve != preserve || c.matcher == nil {
+		*c = replacementCache{matcher: d.text.matcher, with: with, preserve: preserve, repl: d.text.matcher.Replacement(with, preserve)}
 	}
 	return c.repl
 }
@@ -70,7 +77,7 @@ func (d *Dialog) replaceIn(f *FileNode, matches []textsearch.Match) {
 }
 
 func (d *Dialog) askReplaceAll() {
-	d.confirm = d.canReplace()
+	d.confirm.Set(d.canReplace())
 }
 
 func (d *Dialog) replaceAll() {
@@ -87,7 +94,7 @@ func (d *Dialog) replaceAll() {
 func (d *Dialog) apply(targets []replaceTarget) {
 	m, repl := d.text.matcher, d.replacement()
 	h := d.env.Host
-	d.replacing = true
+	d.replacing.Set(true)
 	var disk []replaceTarget
 	replaced, changed := 0, 0
 	for _, t := range targets {
@@ -150,7 +157,7 @@ func (d *Dialog) beforeWrite(path string) {
 }
 
 func (d *Dialog) replaceDone(replaced, files int, err error, stopped bool) {
-	d.replacing = false
+	d.replacing.Set(false)
 	if err != nil {
 		d.env.Host.ShowError("Cannot replace in every file", err)
 	}
@@ -160,7 +167,7 @@ func (d *Dialog) replaceDone(replaced, files int, err error, stopped bool) {
 	case replaced > 0:
 		d.env.Host.Notify(fmt.Sprintf("Replaced %s in %s", plural(replaced, "occurrence"), plural(files, "file")))
 	}
-	if d.open {
+	if d.open.Peek() {
 		d.refresh()
 	}
 }

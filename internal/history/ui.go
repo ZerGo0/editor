@@ -49,7 +49,7 @@ type UI struct {
 	now      func() time.Time
 	confirm  func(parent *mygo.Window, name string, at time.Time) bool
 	copyText func(text string)
-	split    float32
+	split    *ui.Signal[float32]
 
 	lowDiskNotified bool
 }
@@ -62,13 +62,14 @@ func NewUI(h host.Host, s *Store) *UI {
 		now:      time.Now,
 		confirm:  confirmRevert,
 		copyText: mygo.Clipboard.WriteText,
-		split:    listWidth,
 	}
 	state := h.ProjectState()
-	if !state.Load(splitStateKey, &u.split) || u.split <= 0 {
-		u.split = listWidth
+	split := float32(listWidth)
+	if !state.Load(splitStateKey, &split) || split <= 0 {
+		split = listWidth
 	}
-	state.Track(splitStateKey, func() any { return u.split })
+	u.split = ui.NewSignal(split)
+	state.Track(splitStateKey, func() any { return u.split.Peek() })
 	return u
 }
 
@@ -117,7 +118,7 @@ func (u *UI) reportAuto(err error) {
 
 func (u *UI) markStale(path string) {
 	if p := u.pages[path]; p != nil {
-		p.stale = true
+		p.stale.Set(true)
 	}
 }
 
@@ -126,7 +127,7 @@ func (u *UI) Renamed(from, to string) {
 	for path, p := range u.pages {
 		if moved, ok := remapPath(path, from, to); ok {
 			delete(u.pages, path)
-			p.path = moved
+			p.path.Set(moved)
 			u.pages[moved] = p
 		}
 	}
@@ -165,7 +166,7 @@ func (u *UI) ShowHistory(path string) {
 		u.pages[path] = p
 	}
 	u.reload(p)
-	u.h.OpenView(ViewPrefix+path, ViewTitlePrefix+filepath.Base(path), func(c *ui.Context) { u.pageView(c, p) })
+	u.h.OpenView(ViewPrefix+path, ViewTitlePrefix+filepath.Base(path), func() { u.pageView(p) })
 }
 
 func (u *UI) PutLabel(path string) {
@@ -198,10 +199,10 @@ func (u *UI) PutLabel(path string) {
 
 func (u *UI) revert(p *page) {
 	v, ok := p.selectedVersion()
-	if !ok || !p.loaded {
+	if !ok || !p.loaded.Peek() {
 		return
 	}
-	path, text, parent := p.path, p.oldText, u.h.Window()
+	path, text, parent := p.path.Peek(), p.oldText, u.h.Window()
 	applog.Go(func() {
 		if !u.confirm(parent, filepath.Base(path), v.Time) {
 			return

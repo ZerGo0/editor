@@ -9,29 +9,36 @@ import (
 )
 
 type fakePlayer struct {
-	playing bool
-	pos     time.Duration
-	dur     time.Duration
-	ready   bool
-	err     error
+	playing *ui.Signal[bool]
+	pos     *ui.Signal[time.Duration]
+	dur     *ui.Signal[time.Duration]
+	ready   *ui.Signal[bool]
+	err     *ui.Signal[error]
 	volume  float64
 	loop    bool
 	closed  bool
 	seeks   []time.Duration
 }
 
-func (f *fakePlayer) Play()                         { f.playing = true }
-func (f *fakePlayer) Pause()                        { f.playing = false }
-func (f *fakePlayer) Playing() bool                 { return f.playing }
-func (f *fakePlayer) Position() time.Duration       { return f.pos }
-func (f *fakePlayer) Duration() time.Duration       { return f.dur }
-func (f *fakePlayer) Seek(d time.Duration)          { f.pos = d; f.seeks = append(f.seeks, d) }
-func (f *fakePlayer) Ready() bool                   { return f.ready }
-func (f *fakePlayer) Err() error                    { return f.err }
-func (f *fakePlayer) SetVolume(v float64)           { f.volume = v }
-func (f *fakePlayer) SetLoop(loop bool)             { f.loop = loop }
-func (f *fakePlayer) Close()                        { f.closed = true }
-func (f *fakePlayer) show(c *ui.Context) ui.Element { return ui.Box(c) }
+func newFakePlayer() *fakePlayer {
+	return &fakePlayer{
+		playing: ui.NewSignal(false), pos: ui.NewSignal[time.Duration](0), dur: ui.NewSignal(90 * time.Second),
+		ready: ui.NewSignal(true), err: ui.NewSignal[error](nil), volume: 1,
+	}
+}
+
+func (f *fakePlayer) Play()                   { f.playing.Set(true) }
+func (f *fakePlayer) Pause()                  { f.playing.Set(false) }
+func (f *fakePlayer) Playing() bool           { return f.playing.Get() }
+func (f *fakePlayer) Position() time.Duration { return f.pos.Get() }
+func (f *fakePlayer) Duration() time.Duration { return f.dur.Get() }
+func (f *fakePlayer) Seek(d time.Duration)    { f.pos.Set(d); f.seeks = append(f.seeks, d) }
+func (f *fakePlayer) Ready() bool             { return f.ready.Get() }
+func (f *fakePlayer) Err() error              { return f.err.Get() }
+func (f *fakePlayer) SetVolume(v float64)     { f.volume = v }
+func (f *fakePlayer) SetLoop(loop bool)       { f.loop = loop }
+func (f *fakePlayer) Close()                  { f.closed = true }
+func (f *fakePlayer) show() ui.Element        { return ui.Box() }
 
 type mediaFixture struct {
 	s     *State
@@ -44,20 +51,22 @@ type mediaFixture struct {
 
 func openMedia(t *testing.T, name string, kind Kind) *mediaFixture {
 	t.Helper()
-	fx := &mediaFixture{h: newFakeHost(), fake: &fakePlayer{dur: 90 * time.Second, ready: true, volume: 1}}
+	fx := newMediaFixture(t, name, kind)
+	fx.tt = viewTester(fx.s)
+	return fx
+}
+
+func newMediaFixture(t *testing.T, name string, kind Kind) *mediaFixture {
+	t.Helper()
+	fx := &mediaFixture{h: newFakeHost(), fake: newFakePlayer()}
 	path := writeFile(t, t.TempDir(), name, []byte("media bytes"))
 	fx.s = newState(fx.h, path, kind, Options{})
-	fx.p = &mediaPane{
-		s: fx.s, audio: kind == Audio, volume: 1, checkEvery: time.Hour,
-		open: func(string) (mediaPlayer, error) {
-			fx.opens++
-			return fx.fake, nil
-		},
-	}
-	fx.p.start()
+	fx.p = newMediaPane(fx.s, func(string) (mediaPlayer, error) {
+		fx.opens++
+		return fx.fake, nil
+	})
 	fx.s.pane = fx.p
 	t.Cleanup(fx.s.Close)
-	fx.tt = viewTester(fx.s)
 	return fx
 }
 
@@ -69,28 +78,27 @@ func TestMediaPlayPauseAndTime(t *testing.T) {
 	if err := fx.tt.Click("Play"); err != nil {
 		t.Fatal(err)
 	}
-	if !fx.fake.playing || !hasControl(fx.tt, "Pause") {
-		t.Fatalf("after Play: playing %v texts %q", fx.fake.playing, fx.tt.Texts())
+	if !fx.fake.playing.Peek() || !hasControl(fx.tt, "Pause") {
+		t.Fatalf("after Play: playing %v texts %q", fx.fake.playing.Peek(), fx.tt.Texts())
 	}
-	fx.p.stopWatch()
 	if err := fx.tt.Click("Pause"); err != nil {
 		t.Fatal(err)
 	}
-	if fx.fake.playing {
+	if fx.fake.playing.Peek() {
 		t.Error("Pause did not pause")
 	}
 }
 
 func TestMediaSpaceTogglesPlayback(t *testing.T) {
 	fx := openMedia(t, "clip.mp4", Video)
-	fx.s.Handle().Focus()
+	fx.s.Focus()
 	fx.tt.Frame()
 	fx.tt.Key(0, ui.KeySpace)
-	if !fx.fake.playing {
+	if !fx.fake.playing.Peek() {
 		t.Fatal("Space did not play")
 	}
 	fx.tt.Key(0, ui.KeySpace)
-	if fx.fake.playing {
+	if fx.fake.playing.Peek() {
 		t.Fatal("Space did not pause")
 	}
 }
@@ -98,7 +106,7 @@ func TestMediaSpaceTogglesPlayback(t *testing.T) {
 func TestMediaVolumeLoopAndSeekControlsExist(t *testing.T) {
 	fx := openMedia(t, "clip.mp4", Video)
 	for _, label := range []string{"Seek", "Volume", "Loop"} {
-		if _, ok := fx.tt.Access(label); !ok {
+		if _, ok := fx.tt.AccessNamed(label); !ok {
 			t.Errorf("no %q control", label)
 		}
 	}
@@ -112,30 +120,33 @@ func TestMediaVolumeLoopAndSeekControlsExist(t *testing.T) {
 
 func TestMediaShowsLoadingUntilDurationIsKnown(t *testing.T) {
 	fx := openMedia(t, "song.mp3", Audio)
-	fx.fake.ready, fx.fake.dur = false, 0
+	fx.fake.ready.Set(false)
+	fx.fake.dur.Set(0)
 	fx.tt.Frame()
-	if a, ok := fx.tt.Access("Play"); !ok || !a.Disabled {
+	if a, ok := fx.tt.AccessNamed("Play"); !ok || !a.Disabled {
 		t.Errorf("Play while loading: %+v %v", a, ok)
 	}
-	if _, ok := fx.tt.Access(spinnerOverlayLabel); !ok {
+	if _, ok := fx.tt.AccessNamed(spinnerOverlayLabel); !ok {
 		t.Error("no spinner while loading")
 	}
 }
 
 func TestAudioLoopsAndStopsAtTheEnd(t *testing.T) {
 	fx := openMedia(t, "song.mp3", Audio)
-	fx.fake.playing, fx.fake.pos = true, fx.fake.dur
+	fx.fake.pos.Set(fx.fake.dur.Peek())
+	fx.fake.playing.Set(true)
 	fx.tt.Frame()
-	if fx.fake.playing || fx.fake.pos != 0 {
-		t.Errorf("audio at the end: playing %v pos %v", fx.fake.playing, fx.fake.pos)
+	if fx.fake.playing.Peek() || fx.fake.pos.Peek() != 0 {
+		t.Errorf("audio at the end: playing %v pos %v", fx.fake.playing.Peek(), fx.fake.pos.Peek())
 	}
-	fx.p.loop = true
-	fx.fake.playing, fx.fake.pos = true, fx.fake.dur
+	fx.p.loop.Set(true)
+	fx.fake.pos.Set(fx.fake.dur.Peek())
+	fx.fake.playing.Set(true)
 	fx.tt.Frame()
-	if !fx.fake.playing || fx.fake.pos != 0 {
-		t.Errorf("looping audio at the end: playing %v pos %v", fx.fake.playing, fx.fake.pos)
+	if !fx.fake.playing.Peek() || fx.fake.pos.Peek() != 0 {
+		t.Errorf("looping audio at the end: playing %v pos %v", fx.fake.playing.Peek(), fx.fake.pos.Peek())
 	}
-	fx.fake.pos = 5 * time.Second
+	fx.fake.pos.Set(5 * time.Second)
 	fx.tt.Advance(audioTick)
 	if !fx.tt.HasText("0:05 / 1:30") {
 		t.Errorf("the clock did not move without input: %q", fx.tt.Texts())
@@ -144,21 +155,21 @@ func TestAudioLoopsAndStopsAtTheEnd(t *testing.T) {
 
 func TestMediaIdleAsksForNoFrames(t *testing.T) {
 	fx := openMedia(t, "song.mp3", Audio)
-	if fx.tt.FramePending() {
+	if fx.tt.FrameRequested() {
 		t.Error("paused audio keeps asking for frames")
 	}
 }
 
 func TestMediaErrorOffersRetry(t *testing.T) {
 	fx := openMedia(t, "clip.mkv", Video)
-	fx.fake.err = errors.New("unsupported codec")
+	fx.fake.err.Set(errors.New("unsupported codec"))
 	fx.tt.Frame()
 	if !fx.tt.HasText("Cannot play this file") || !fx.tt.HasText("unsupported codec") {
 		t.Fatalf("texts: %q", fx.tt.Texts())
 	}
 	fx.p.open = func(string) (mediaPlayer, error) {
 		fx.opens++
-		fx.fake.err = nil
+		fx.fake.err.Set(nil)
 		return fx.fake, nil
 	}
 	if err := fx.tt.Click("Retry"); err != nil {
@@ -179,48 +190,39 @@ func TestMediaOpenFailureIsShown(t *testing.T) {
 	}
 }
 
-func TestMediaPausesWhenTheViewIsNoLongerBuilt(t *testing.T) {
-	fx := openMedia(t, "song.mp3", Audio)
-	fx.p.checkEvery = 5 * time.Millisecond
+func TestMediaPausesWhenTheViewIsNoLongerShown(t *testing.T) {
+	fx := newMediaFixture(t, "song.mp3", Audio)
+	shown := ui.NewSignal(true)
+	tt := ui.NewTester(func() { ui.Show(shown, func() { fx.s.View() }) }, testWidth, testHeight)
 	fx.p.toggle()
-	if !fx.fake.playing {
+	tt.Frame()
+	if !fx.fake.playing.Peek() {
 		t.Fatal("toggle did not play")
 	}
-	deadline := time.After(settleTimeout)
-	for fx.fake.playing {
-		select {
-		case fn := <-fx.h.updates:
-			fn()
-		case <-deadline:
-			t.Fatal("the watchdog never paused the player")
-		}
-	}
-	if fx.fake.playing || fx.p.stop != nil {
-		t.Errorf("playing %v watchdog %v", fx.fake.playing, fx.p.stop != nil)
+	shown.Set(false)
+	tt.Frame()
+	if fx.fake.playing.Peek() || fx.p.stopTick != nil {
+		t.Errorf("playing %v ticking %v", fx.fake.playing.Peek(), fx.p.stopTick != nil)
 	}
 }
 
-func TestMediaKeepsPlayingWhileViewsBuild(t *testing.T) {
+func TestMediaKeepsPlayingWhileShown(t *testing.T) {
 	fx := openMedia(t, "song.mp3", Audio)
-	fx.p.checkEvery = 20 * time.Millisecond
 	fx.p.toggle()
-	deadline := time.Now().Add(150 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		fx.tt.Frame()
-		fx.h.drain()
-		time.Sleep(5 * time.Millisecond)
+	for range 4 {
+		fx.tt.Advance(audioTick)
 	}
-	if !fx.fake.playing {
-		t.Error("the watchdog paused a player whose view is built")
+	if !fx.fake.playing.Peek() {
+		t.Error("the player paused while its view is shown")
 	}
-	fx.p.stopWatch()
 }
 
 func TestMediaPauseAndClose(t *testing.T) {
 	fx := openMedia(t, "song.mp3", Audio)
 	fx.p.toggle()
+	fx.tt.Frame()
 	fx.s.Pause()
-	if fx.fake.playing || fx.p.stop != nil {
+	if fx.fake.playing.Peek() || fx.p.stopTick != nil {
 		t.Error("Pause left the player running")
 	}
 	fx.s.Close()

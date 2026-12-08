@@ -40,7 +40,7 @@ func (h *fakeHost) RootDir() string                                { return h.ro
 func (h *fakeHost) Window() *mygo.Window                           { return nil }
 func (h *fakeHost) Update(fn func())                               { h.queue <- fn }
 func (h *fakeHost) OpenAt(string, int, int)                        {}
-func (h *fakeHost) OpenView(string, string, func(*ui.Context))     {}
+func (h *fakeHost) OpenView(string, string, func())                {}
 func (h *fakeHost) CloseView(string)                               {}
 func (h *fakeHost) Notify(text string)                             { h.notes = append(h.notes, text) }
 func (h *fakeHost) ShowError(_ string, err error)                  { h.errs = append(h.errs, err) }
@@ -138,14 +138,24 @@ func newFixture(t *testing.T, project map[string]string) *fixture {
 		BeforeWrite: func(path string) { f.written = append(f.written, path) },
 	}
 	f.dialog, f.recent, f.find = NewDialog(f.env), NewRecentFiles(f.env), NewFindWindow(f.env)
-	f.tt = ui.NewTester(func(c *ui.Context) {
-		f.dialog.View(c)
-		f.recent.View(c)
-		f.find.View(c)
-		if f.onFrame != nil {
-			f.onFrame()
-		}
+	f.tt = ui.NewTester(func() {
+		f.dialog.View()
+		f.recent.View()
+		f.find.View()
+		ui.OnFrame(func(ui.Frame) bool {
+			if f.onFrame != nil {
+				f.onFrame()
+			}
+			return true
+		})
 	}, testWidth, testHeight)
+	t.Cleanup(func() {
+		for _, list := range [][]string{f.tt.Untracked(), f.tt.OwnedWrites(), f.tt.StaticEffects()} {
+			for _, at := range list {
+				t.Errorf("reactive misuse: %s", at)
+			}
+		}
+	})
 	return f
 }
 
@@ -158,7 +168,7 @@ func (f *fixture) settle() {
 	for range settleTries {
 		ran := f.host.drain()
 		f.tt.Frame()
-		if !ran && len(f.host.queue) == 0 && !f.dialog.busy() && !f.dialog.preview.pending {
+		if !ran && len(f.host.queue) == 0 && !f.dialog.busy() && !f.dialog.preview.pending.Peek() {
 			return
 		}
 		time.Sleep(settleWait)
@@ -180,7 +190,9 @@ func (f *fixture) key(mods ui.Modifiers, key ui.Key) {
 
 func (f *fixture) click(name string) {
 	f.t.Helper()
-	f.tt.Click(name)
+	if err := f.tt.Click(name); err != nil {
+		f.t.Fatal(err)
+	}
 	f.settle()
 }
 
@@ -236,7 +248,8 @@ func newEngineWithSymbols(f *fixture, path string) *everywhere.Search {
 
 func (f *fixture) setQuery(q string) {
 	f.t.Helper()
-	f.dialog.field.Focus()
+	f.tt.Frame()
+	f.dialog.field.Peek().Focus()
 	f.tt.Frame()
 	f.tt.Key(ui.Cmd, ui.KeyA)
 	f.type_(q)

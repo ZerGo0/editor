@@ -3,7 +3,6 @@ package finder
 import (
 	"bytes"
 	"os"
-	"time"
 	"unicode/utf8"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -25,15 +24,15 @@ const (
 
 type preview struct {
 	env     Env
-	now     func() time.Time
-	st      *editor.State
+	st      *ui.Signal[*editor.State]
+	title   *ui.Signal[string]
+	message *ui.Signal[string]
+	pending *ui.Signal[bool]
+	busy    *ui.Signal[bool]
 	shown   string
-	title   string
 	want    previewKey
-	pending bool
-	since   time.Time
-	message string
 	gen     int
+	wait    func()
 }
 
 type previewKey struct {
@@ -42,40 +41,61 @@ type previewKey struct {
 	ranged     bool
 }
 
-func (p *preview) clock() time.Time {
-	if p.now != nil {
-		return p.now()
-	}
-	return time.Now()
+func newPreview(env Env) preview {
+	return preview{env: env, st: ui.NewSignal[*editor.State](nil), title: ui.NewSignal(""), message: ui.NewSignal(msgNoPreview),
+		pending: ui.NewSignal(false), busy: ui.NewSignal(false)}
 }
 
 func (p *preview) clear() {
 	p.gen++
-	p.st, p.shown, p.title, p.want, p.pending, p.message = nil, "", "", previewKey{}, false, msgNoPreview
+	p.loaded()
+	p.st.Set(nil)
+	p.title.Set("")
+	p.message.Set(msgNoPreview)
+	p.shown, p.want = "", previewKey{}
 }
 
-func (p *preview) busy() bool {
-	return p.pending && p.clock().Sub(p.since) >= token.SpinnerDelay
+func (p *preview) loading() {
+	p.stopWait()
+	p.busy.Set(false)
+	p.pending.Set(true)
+	p.wait = ui.Current().After(token.SpinnerDelay, func() {
+		p.wait = nil
+		p.busy.Set(true)
+	})
 }
 
-func (p *preview) pane(c *ui.Context, layout *picker.Layout, results *picker.ResultsState) {
-	busy := p.busy()
-	message := p.message
+func (p *preview) loaded() {
+	p.stopWait()
+	p.pending.Set(false)
+	p.busy.Set(false)
+}
+
+func (p *preview) stopWait() {
+	if p.wait != nil {
+		p.wait()
+		p.wait = nil
+	}
+}
+
+func (p *preview) shownMessage() string {
+	busy, pending, st, message := p.busy.Get(), p.pending.Get(), p.st.Get(), p.message.Get()
 	switch {
 	case busy:
-		message = msgLoading
-	case p.pending:
-		c.After(token.SpinnerDelay - p.clock().Sub(p.since))
-		if p.st == nil {
-			message = ""
-		}
+		return msgLoading
+	case pending && st == nil:
+		return ""
 	}
-	picker.Preview(c, p.st, picker.PreviewOptions{Label: previewLabel, Title: p.title, Message: message, Busy: busy, Layout: layout, Results: results})
+	return message
+}
+
+func (p *preview) pane(layout *ui.Signal[picker.Layout], results *picker.ResultsState) {
+	picker.Preview(p.st.Get, picker.PreviewOptions{Label: previewLabel, Title: p.title.Get, Message: p.shownMessage, Busy: p.busy.Get, Layout: layout, Results: results})
 }
 
 func (p *preview) show(loc Location) {
 	if loc.Path == "" {
-		if p.want != (previewKey{}) || p.message == "" {
+		if p.want != (previewKey{}) || p.message.Peek() == "" {
 			p.clear()
 		}
 		return
@@ -86,13 +106,13 @@ func (p *preview) show(loc Location) {
 	}
 	p.want = key
 	p.gen++
-	if p.st != nil && p.shown == loc.Path {
-		p.pending = false
-		p.reveal(loc)
+	if st := p.st.Peek(); st != nil && p.shown == loc.Path {
+		p.loaded()
+		reveal(st, loc)
 		return
 	}
 	gen := p.gen
-	p.pending, p.since = true, p.clock()
+	p.loading()
 	if buf := p.env.Host.Buffer(loc.Path); buf != nil {
 		p.build(gen, loc, buf.String(), "")
 		return
@@ -107,10 +127,12 @@ func (p *preview) build(gen int, loc Location, text, message string) {
 	if gen != p.gen {
 		return
 	}
-	p.pending = false
-	p.shown, p.title = loc.Path, p.relative(loc.Path)
+	p.loaded()
+	p.shown = loc.Path
+	p.title.Set(p.relative(loc.Path))
 	if message != "" {
-		p.st, p.message = nil, message
+		p.st.Set(nil)
+		p.message.Set(message)
 		return
 	}
 	buf := editor.NewBuffer(text)
@@ -118,28 +140,28 @@ func (p *preview) build(gen int, loc Location, text, message string) {
 	st := &editor.State{Buffer: buf, ReadOnly: true}
 	p.env.Host.ConfigureEditor(st, loc.Path)
 	st.NoFolding, st.NoActiveLine = true, true
-	p.st = st
-	p.reveal(loc)
+	reveal(st, loc)
+	p.st.Set(st)
 }
 
 func (p *preview) relative(path string) string {
 	return relTo(p.env.Host.RootDir(), path)
 }
 
-func (p *preview) reveal(loc Location) {
-	if p.st == nil || !loc.HasRange {
+func reveal(st *editor.State, loc Location) {
+	if !loc.HasRange {
 		return
 	}
-	buf := p.st.Buffer
+	buf := st.Buffer
 	if loc.Start.Line >= buf.LineCount() {
 		return
 	}
-	p.st.GoTo(loc.Start)
+	st.GoTo(loc.Start)
 	end := loc.End
 	if end.Line >= buf.LineCount() {
 		end = loc.Start
 	}
-	p.st.Select(buf.Offset(loc.Start), buf.Offset(end))
+	st.Select(buf.Offset(loc.Start), buf.Offset(end))
 }
 
 func ReadPreview(path string) (text, message string) {

@@ -1,74 +1,63 @@
 package multidiff
 
 import (
-	"slices"
-
+	"github.com/ZerGo0/editor/internal/design/filediff"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
-type findMark struct {
-	query   string
-	current int
-}
-
 type findTrack struct {
-	seen, last []findMark
-	barH       float32
-	side       editor.DiffSide
-	caret      int
+	side  editor.DiffSide
+	caret int
 }
 
-func (v *View) pinFindBar(d *editor.DiffState, e *Entry, f *File) {
+func (v *View) pinFindBar(f *File, d *editor.DiffState, diff *ui.Element) {
 	render := d.RenderFindBar
-	t := &f.find
-	t.seen = t.seen[:0]
-	d.RenderFindBar = func(c *ui.Context, bar ui.Element, fb *editor.FindBar) {
-		render(c, bar, fb)
-		_, current := fb.Matches()
-		t.seen = append(t.seen, findMark{*fb.Query(), current})
-		t.barH = bar.Bounds().H
-		bar.Top(v.findBarTop(e, t.barH))
+	d.RenderFindBar = func(bar ui.Element, fb *editor.FindBar) {
+		render(bar, fb)
+		bar.Style(s.Y(func() float32 {
+			v.scroll.Y()
+			return v.headerCover(*diff, bar)
+		}))
+		v.revealMatches(f, d, fb, *diff, bar)
 	}
 }
 
-func (v *View) revealMatch(c *ui.Context, e *Entry, f *File, d *editor.DiffState) {
-	t := &f.find
-	side, caret := d.ActiveSide(), d.Cursor()
-	moved := side != t.side || caret != t.caret
-	found := !slices.Equal(t.seen, t.last)
-	t.side, t.caret = side, caret
-	t.last = append(t.last[:0], t.seen...)
-	view, ok := v.bodyView(e)
-	if !moved || !found || len(t.seen) == 0 || !ok {
+func (v *View) headerCover(diff, bar ui.Element) float32 {
+	if v.list == nil || !v.list.Valid() || !diff.Valid() {
+		return 0
+	}
+	h := filediff.Height()
+	top := v.list.LayoutBounds().Y
+	_, at := diff.LocalToWindow(0, 0)
+	room := diff.Shown().H - bar.LayoutBounds().H - 2*token.GapInline.Px()
+	return max(0, min(h, top+h-max(at, top), room))
+}
+
+func (v *View) revealMatches(f *File, d *editor.DiffState, fb *editor.FindBar, diff, bar ui.Element) {
+	ui.Watch(fb.Status().Get, func(string, string) {
+		side, caret := d.ActiveSide(), d.Cursor()
+		moved := side != f.find.side || caret != f.find.caret
+		f.find = findTrack{side: side, caret: caret}
+		if moved {
+			v.later(func() { v.centerMatch(f, d, diff, bar) })
+		}
+	})
+}
+
+func (v *View) centerMatch(f *File, d *editor.DiffState, diff, bar ui.Element) {
+	if f.mark == nil || v.list == nil || !v.list.Valid() || !diff.Valid() || !bar.Valid() {
 		return
 	}
-	s := &v.stack
-	top := float32(d.LineTop(side, d.CursorPos().Line))
-	if top >= v.findBarTop(e, t.barH)+t.barH && top+s.linePx <= view+s.viewH {
+	top := float32(d.LineTop(d.ActiveSide(), d.CursorPos().Line))
+	line := v.lineHeight()
+	view := v.list.LayoutBounds()
+	_, barTop := bar.LocalToWindow(0, 0)
+	_, y := diff.LocalToWindow(0, top)
+	if y >= barTop+bar.LayoutBounds().H && y+line <= view.Y+view.H {
 		return
 	}
-	ui.Box(c.Key("find-match")).Absolute().Top(top).Left(0).Width(token.BorderWidth.Px()).Height(s.linePx).AccessHidden(true).
-		ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
-}
-
-func (v *View) findBarTop(e *Entry, barH float32) float32 {
-	gap := token.GapInline.Px()
-	view, ok := v.bodyView(e)
-	if !ok {
-		return gap
-	}
-	covered := view + v.height(v.headerRow[e.Key])
-	room := v.files[e.Key].height - barH - 2*gap
-	return gap + max(0, min(covered, room))
-}
-
-func (v *View) bodyView(e *Entry) (float32, bool) {
-	s := &v.stack
-	header, ok := v.headerRow[e.Key]
-	if body := header + 1; ok && body < len(s.tops) {
-		return s.y - s.tops[body], true
-	}
-	return 0, false
+	f.mark(top, line, s.Center)
 }

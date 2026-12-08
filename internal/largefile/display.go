@@ -3,7 +3,6 @@ package largefile
 import (
 	"sort"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -46,7 +45,7 @@ func newDisplay(raw string, cut bool) display {
 		default:
 			b.WriteString(raw[i : i+size])
 			col++
-			units += utf16.RuneLen(r)
+			units++
 		}
 		i += size
 		runes++

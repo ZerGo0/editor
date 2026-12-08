@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/fuzzy"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,70 +21,68 @@ const (
 	noMatchesTitle  = "No matching files"
 )
 
+var (
+	findBarShape   = s.Of(s.Width(s.Fill), s.Padding(token.GapInline.Px(), token.PadRow.Px()), s.NoShrink(true))
+	findInputShape = s.Of(s.Grow(1), s.MinWidth(0))
+)
+
 type finder struct {
-	query   string
-	applied string
-	focus   bool
+	open  *ui.Signal[bool]
+	query *ui.Signal[string]
+	focus *ui.Signal[int]
+}
+
+func newFinder() finder {
+	return finder{open: ui.NewSignal(false), query: ui.NewSignal(""), focus: ui.NewSignal(0)}
 }
 
 func (t *Tree) StartFind() {
-	if t.find == nil {
-		t.find = &finder{}
-	}
-	t.find.focus = true
+	t.find.open.Set(true)
+	t.find.focus.Set(t.find.focus.Peek() + 1)
 }
 
 func (t *Tree) Finding() bool {
-	return t.find != nil
+	return t.find.open.Get()
 }
 
 func (t *Tree) closeFind() {
-	t.find = nil
-	t.state.Generation++
-	t.focus = true
+	t.find.open.Set(false)
+	t.find.query.Set("")
+	t.wantFocus.Set(true)
 }
 
 func (t *Tree) filter() string {
-	if t.find == nil {
+	if !t.find.open.Get() {
 		return ""
 	}
-	return strings.TrimSpace(t.find.query)
+	return strings.TrimSpace(t.find.query.Get())
 }
 
-func (t *Tree) findBar(c *ui.Context) {
-	f := t.find
-	closing := false
-	ui.Row(c).FillWidth().Padding(token.GapInline.Px(), token.PadRow.Px()).Shrink(0).Children(func() {
-		in := field.TextInput(c, findLabel, &f.query, field.InputOptions{Placeholder: findPlaceholder, Icon: icons.Search, ID: findID,
-			Actions: []field.Action{{Icon: icons.Close, Label: findCloseLabel, Keys: findCloseKeys, Run: func() { closing = true }}}}).Grow(1).MinWidth(0)
-		if f.focus {
-			f.focus = false
-			in.Focus()
-		}
-		switch {
-		case in.Shortcut(0, ui.KeyEscape):
-			closing = true
-		case in.Shortcut(0, ui.KeyDown) || in.Submitted():
-			t.focusFirstMatch()
-		}
+func (t *Tree) findBar() {
+	ui.Row().Style(findBarShape).Children(func() {
+		in := field.TextInput(findLabel, t.find.query, field.InputOptions{Placeholder: findPlaceholder, Icon: icons.Search, ID: findID, AutoFocus: true,
+			Actions: []field.Action{{Icon: icons.Close, Label: findCloseLabel, Keys: findCloseKeys, Run: t.closeFind}}})
+		in.OnSubmit(t.focusFirstMatch)
+		in.OnShortcut(0, ui.KeyEscape, t.closeFind)
+		in.OnShortcut(0, ui.KeyDown, t.focusFirstMatch)
+		in.Style(findInputShape)
+		ui.Watch(t.find.focus.Get, func(_, prev int) {
+			if prev != 0 {
+				in.Focus()
+			}
+		})
 	})
-	if closing {
-		t.closeFind()
-		return
-	}
-	if q := t.filter(); q != f.applied {
-		f.applied = q
-		t.state.Generation++
-	}
 }
 
 func (t *Tree) focusFirstMatch() {
-	t.focus = true
+	t.wantFocus.Set(true)
 	q := t.filter()
-	for i := range t.state.Rows() {
-		if _, ok := fuzzy.Find(q, t.name(t.state.Item(i))); ok || q == "" {
-			t.choose(i)
-			t.state.List.ScrollIntoView(i)
+	for _, n := range t.shown.Peek().order {
+		if _, ok := fuzzy.Find(q, n.name); ok || q == "" {
+			t.choose(n.path)
+			if t.list != nil {
+				t.list.ScrollTo(t.shown.Peek().index[n.path], scrollNearest)
+			}
 			return
 		}
 	}
@@ -97,18 +96,18 @@ func (t *Tree) hidden(p string) bool {
 	if _, ok := fuzzy.Find(q, t.name(p)); ok {
 		return false
 	}
-	return !t.isDir[p] || !t.state.Open.Has(p) || len(t.visibleRows(p)) == 0
+	return !t.isDir[p] || !t.open.Has(p) || len(t.visibleRows(p)) == 0
 }
 
-func (t *Tree) matches(p string) []int {
+func (t *Tree) matches(name string) []int {
 	q := t.filter()
 	if q == "" {
 		return nil
 	}
-	m, _ := fuzzy.Find(q, t.name(p))
+	m, _ := fuzzy.Find(q, name)
 	return m.Positions
 }
 
-func (t *Tree) noMatches(c *ui.Context) {
-	feedback.Empty(c, feedback.EmptyOptions{Icon: icons.Filter, Title: noMatchesTitle})
+func (t *Tree) noMatches() {
+	feedback.Empty(feedback.EmptyOptions{Icon: icons.Filter, Title: noMatchesTitle})
 }

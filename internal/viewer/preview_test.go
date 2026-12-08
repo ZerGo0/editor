@@ -11,18 +11,18 @@ type previewFixture struct {
 	pv   *Preview
 	h    *fakeHost
 	tt   *ui.Tester
-	text string
+	text *ui.Signal[string]
 }
 
 func newPreviewFixture(t *testing.T, path, text string) *previewFixture {
 	t.Helper()
-	fx := &previewFixture{h: newFakeHost(), text: text}
-	fx.pv = NewPreview(fx.h, path, func() string { return fx.text }, Options{})
+	fx := &previewFixture{h: newFakeHost(), text: ui.NewSignal(text)}
+	fx.pv = NewPreview(fx.h, path, fx.text.Get, Options{})
 	if fx.pv == nil {
 		t.Fatalf("NewPreview(%q) = nil", path)
 	}
 	t.Cleanup(fx.pv.Close)
-	fx.tt = ui.NewTester(func(c *ui.Context) { fx.pv.View(c) }, testWidth, testHeight)
+	fx.tt = ui.NewTester(func() { fx.pv.View() }, testWidth, testHeight)
 	return fx
 }
 
@@ -43,7 +43,7 @@ func TestMarkdownPreviewFollowsTheBufferAfterADebounce(t *testing.T) {
 	if !fx.tt.HasText("Hello") {
 		t.Fatalf("texts: %q", fx.tt.Texts())
 	}
-	fx.text = "# Changed"
+	fx.text.Set("# Changed")
 	fx.tt.Frame()
 	fx.tt.Advance(100 * time.Millisecond)
 	if !fx.tt.HasText("Hello") {
@@ -53,7 +53,7 @@ func TestMarkdownPreviewFollowsTheBufferAfterADebounce(t *testing.T) {
 	if !fx.tt.HasText("Changed") || fx.tt.HasText("Hello") {
 		t.Errorf("texts: %q", fx.tt.Texts())
 	}
-	if fx.tt.FramePending() {
+	if fx.tt.FrameRequested() {
 		t.Error("the preview keeps asking for frames while idle")
 	}
 }
@@ -61,7 +61,7 @@ func TestMarkdownPreviewFollowsTheBufferAfterADebounce(t *testing.T) {
 func TestMarkdownPreviewWaitsWhileTheTextKeepsChanging(t *testing.T) {
 	fx := newPreviewFixture(t, "/work/readme.md", "# Start")
 	for i := range 8 {
-		fx.text = "# Typing " + string(rune('a'+i))
+		fx.text.Set("# Typing " + string(rune('a'+i)))
 		fx.tt.Frame()
 		fx.tt.Advance(100 * time.Millisecond)
 	}
@@ -84,39 +84,41 @@ func TestMarkdownPreviewEmptyState(t *testing.T) {
 func TestSVGPreviewRendersAndReportsErrors(t *testing.T) {
 	fx := newPreviewFixture(t, "/work/a.svg", svgSample)
 	p := fx.pv.pane.(*imagePane)
-	settle(t, fx.h, fx.tt, func() bool { return p.pic != nil })
+	settle(t, fx.h, fx.tt, func() bool { return p.pic.Peek() != nil })
 	if !fx.tt.HasText("40 x 20 px") {
 		t.Fatalf("texts: %q", fx.tt.Texts())
 	}
 	if _, ok := fx.tt.Find(svgPreviewLabel); !ok {
 		t.Error("the preview has no accessible label")
 	}
-	fx.text = "<svg"
+	fx.text.Set("<svg")
 	fx.tt.Frame()
 	fx.tt.Advance(3 * previewDebounce)
-	settle(t, fx.h, fx.tt, func() bool { return p.err != nil })
+	settle(t, fx.h, fx.tt, func() bool { return p.err.Peek() != nil })
 	if !fx.tt.HasText("Cannot show this image") {
 		t.Errorf("texts: %q", fx.tt.Texts())
 	}
-	fx.text = svgSample
+	fx.text.Set(svgSample)
 	fx.tt.Frame()
 	fx.tt.Advance(3 * previewDebounce)
-	settle(t, fx.h, fx.tt, func() bool { return p.pic != nil && p.err == nil })
+	settle(t, fx.h, fx.tt, func() bool { return p.pic.Peek() != nil && p.err.Peek() == nil })
 }
 
 func TestSVGPreviewEmptyText(t *testing.T) {
 	fx := newPreviewFixture(t, "/work/a.svg", "")
 	p := fx.pv.pane.(*imagePane)
-	settle(t, fx.h, fx.tt, func() bool { return p.empty })
+	settle(t, fx.h, fx.tt, func() bool { return p.empty.Peek() })
 	if !fx.tt.HasText("Nothing to preview") {
 		t.Errorf("texts: %q", fx.tt.Texts())
 	}
 }
 
-func TestPreviewHandleAndClose(t *testing.T) {
+func TestPreviewFocusAndClose(t *testing.T) {
 	fx := newPreviewFixture(t, "/work/readme.md", "# Hi")
-	if fx.pv.Handle() == nil {
-		t.Fatal("no handle")
+	fx.pv.Focus()
+	fx.tt.Frame()
+	if fx.pv.FocusWithin() {
+		t.Error("a Markdown preview has nothing to focus but reports the focus")
 	}
 	fx.pv.Close()
 	fx.pv.Close()

@@ -20,7 +20,7 @@ func (hs *harness) readyWithIssue(t *testing.T) {
 func (hs *harness) startIssue(t *testing.T, number int) {
 	t.Helper()
 	hs.i.startWorking(number, nil)
-	hs.h.Pump(t, func() bool { return hs.i.working.busy == "" })
+	hs.h.Pump(t, func() bool { return hs.i.working.busy.Peek() == "" })
 }
 
 func TestStartWorkingActionAsksForNumber(t *testing.T) {
@@ -36,20 +36,22 @@ func TestStartWorkingActionAsksForNumber(t *testing.T) {
 	if err := hs.h.Asks[0].Submit("#5"); err != nil {
 		t.Fatal(err)
 	}
-	hs.h.Pump(t, func() bool { return hs.i.work.Active != nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active != nil })
 }
 
 func TestStartWorkingUsesSelectedIssue(t *testing.T) {
 	hs := newHarness(t)
 	hs.readyWithIssue(t)
 	issue := hs.be.issues[issueNumber]
-	hs.i.side.rows = []sideRow{{kind: rowHeader, sec: hs.i.side.sections[0]}, {kind: rowIssue, sec: hs.i.side.sections[0], issue: &issue}}
-	hs.i.side.row = 1
+	side := hs.i.side.Peek()
+	first := side.sections[0]
+	first.update(func(d *sectionData) { d.items, d.loaded = []github.Issue{issue}, true })
+	side.selected.Set(sideRow{kind: rowIssue, sec: first, issue: issue}.key())
 	hs.i.Run(ActionStartWorking)
 	if len(hs.h.Asks) != 0 {
 		t.Fatalf("asked although an issue is selected: %+v", hs.h.Asks)
 	}
-	hs.h.Pump(t, func() bool { return hs.i.work.Active != nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active != nil })
 	if hs.be.Count("GetIssue") != 0 {
 		t.Error("the selected issue was fetched again")
 	}
@@ -59,7 +61,7 @@ func TestStartWorkingAssignsCreatesBranchAndTracksIssue(t *testing.T) {
 	hs := newHarness(t)
 	hs.readyWithIssue(t)
 	hs.startIssue(t, issueNumber)
-	active := hs.i.work.Active
+	active := hs.i.work.Peek().Active
 	if active == nil || active.Number != 5 || active.Branch != "me/issue5" || active.Base != "main" || active.Title != "Crash on start" {
 		t.Fatalf("active %+v", active)
 	}
@@ -91,8 +93,8 @@ func TestStartWorkingWithoutAssigning(t *testing.T) {
 	settings.AssignWhenWorking = false
 	hs.i.SetSettings(settings)
 	hs.startIssue(t, issueNumber)
-	if hs.be.Count("EditIssue") != 0 || hs.i.work.Active == nil {
-		t.Errorf("edit calls %d active %v", hs.be.Count("EditIssue"), hs.i.work.Active)
+	if hs.be.Count("EditIssue") != 0 || hs.i.work.Peek().Active == nil {
+		t.Errorf("edit calls %d active %v", hs.be.Count("EditIssue"), hs.i.work.Peek().Active)
 	}
 }
 
@@ -115,7 +117,7 @@ func TestStartWorkingAssignFailureIsAWarning(t *testing.T) {
 	hs.readyWithIssue(t)
 	hs.be.errs["EditIssue"] = errBoom
 	hs.startIssue(t, issueNumber)
-	if hs.i.work.Active == nil {
+	if hs.i.work.Peek().Active == nil {
 		t.Fatal("work did not start")
 	}
 	if got := hs.h.LastNotice(); got != "Working on #5 in branch me/issue5. Could not assign you: Boom." {
@@ -131,8 +133,8 @@ func TestStartWorkingCustomTemplates(t *testing.T) {
 	settings.WorkingIssueFormatSCM = "${issueNumberLabel}: ${issueTitle} (${user})"
 	hs.i.SetSettings(settings)
 	hs.startIssue(t, issueNumber)
-	if hs.i.work.Active.Branch != "feature/5-crash-on-start" {
-		t.Errorf("branch %q", hs.i.work.Active.Branch)
+	if hs.i.work.Peek().Active.Branch != "feature/5-crash-on-start" {
+		t.Errorf("branch %q", hs.i.work.Peek().Active.Branch)
 	}
 	if got := hs.i.CommitTemplate(); got != "#5: Crash on start (me)" {
 		t.Errorf("commit template %q", got)
@@ -165,7 +167,7 @@ func TestStartWorkingChecksOutExistingBranches(t *testing.T) {
 			t.Errorf("unexpected git call %q while already on the branch", call)
 		}
 	}
-	if hs3.i.work.Active == nil {
+	if hs3.i.work.Peek().Active == nil {
 		t.Error("work did not start")
 	}
 }
@@ -207,8 +209,8 @@ func TestStartWorkingLinkedBranchFailureFallsBackToLocal(t *testing.T) {
 	settings.LinkBranchOnGitHub = true
 	hs.i.SetSettings(settings)
 	hs.startIssue(t, issueNumber)
-	if hs.i.work.Active == nil || !slices.Contains(hs.local.called(), "CreateBranch:me/issue5::true") {
-		t.Errorf("active %v calls %v", hs.i.work.Active, hs.local.called())
+	if hs.i.work.Peek().Active == nil || !slices.Contains(hs.local.called(), "CreateBranch:me/issue5::true") {
+		t.Errorf("active %v calls %v", hs.i.work.Peek().Active, hs.local.called())
 	}
 	if got := hs.h.LastNotice(); got != "Working on #5 in branch me/issue5. Could not create the linked branch: Boom." {
 		t.Errorf("notice %q", got)
@@ -220,8 +222,8 @@ func TestStartWorkingGitFailureShowsError(t *testing.T) {
 	hs.readyWithIssue(t)
 	hs.local.errs["CreateBranch"] = errBoom
 	hs.startIssue(t, issueNumber)
-	if hs.i.work.Active != nil || hs.h.LastError() == "" {
-		t.Errorf("active %v error %q", hs.i.work.Active, hs.h.LastError())
+	if hs.i.work.Peek().Active != nil || hs.h.LastError() == "" {
+		t.Errorf("active %v error %q", hs.i.work.Peek().Active, hs.h.LastError())
 	}
 	if hs.i.CommitTemplate() != "" {
 		t.Error("commit template without a working issue")
@@ -242,8 +244,8 @@ func TestStartWorkingUnknownIssueShowsError(t *testing.T) {
 	hs := newHarness(t)
 	hs.readyWithIssue(t)
 	hs.startIssue(t, 404)
-	if hs.i.work.Active != nil || hs.h.LastError() == "" {
-		t.Errorf("active %v error %q", hs.i.work.Active, hs.h.LastError())
+	if hs.i.work.Peek().Active != nil || hs.h.LastError() == "" {
+		t.Errorf("active %v error %q", hs.i.work.Peek().Active, hs.h.LastError())
 	}
 }
 
@@ -252,11 +254,11 @@ func TestStopWorkingSwitchesBack(t *testing.T) {
 	hs.readyWithIssue(t)
 	hs.startIssue(t, issueNumber)
 	hs.i.Run(ActionStopWorking)
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
 	if !slices.Contains(hs.local.called(), "Checkout:main") {
 		t.Errorf("git calls %v", hs.local.called())
 	}
-	if hs.i.CommitTemplate() != "" || len(hs.i.work.Recent) != 1 || hs.i.work.Recent[0].Number != 5 {
+	if hs.i.CommitTemplate() != "" || len(hs.i.work.Peek().Recent) != 1 || hs.i.work.Peek().Recent[0].Number != 5 {
 		t.Errorf("work %+v", hs.i.work)
 	}
 	if got := hs.h.LastNotice(); got != "Stopped working on #5" {
@@ -283,7 +285,7 @@ func TestStopWorkingSwitchBackFailureStillStops(t *testing.T) {
 	hs.startIssue(t, issueNumber)
 	hs.local.errs["Checkout"] = errBoom
 	hs.i.stopWorking()
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
 	if hs.h.LastError() == "" {
 		t.Error("the failed switch was not reported")
 	}
@@ -295,7 +297,7 @@ func TestStopWorkingStaysOnBranchWhenAlreadyElsewhere(t *testing.T) {
 	hs.startIssue(t, issueNumber)
 	hs.local.setBranch("other")
 	hs.i.stopWorking()
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
 	if slices.Contains(hs.local.called(), "Checkout:main") {
 		t.Error("switched although the user was on another branch")
 	}
@@ -310,7 +312,7 @@ func TestContinueWorking(t *testing.T) {
 	}
 	hs.startIssue(t, issueNumber)
 	hs.i.stopWorking()
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
 	hs.i.Run(ActionContinueWorking)
 	ask := hs.h.Asks[len(hs.h.Asks)-1]
 	if ask.Title != "Continue Working on Issue" || ask.Value != "5" {
@@ -322,9 +324,9 @@ func TestContinueWorking(t *testing.T) {
 	if err := ask.Submit("5"); err != nil {
 		t.Fatal(err)
 	}
-	hs.h.Pump(t, func() bool { return hs.i.work.Active != nil })
-	if hs.i.work.Active.Branch != "me/issue5" || hs.local.status.Branch != "me/issue5" {
-		t.Errorf("active %+v branch %s", hs.i.work.Active, hs.local.status.Branch)
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active != nil })
+	if hs.i.work.Peek().Active.Branch != "me/issue5" || hs.local.status.Branch != "me/issue5" {
+		t.Errorf("active %+v branch %s", hs.i.work.Peek().Active, hs.local.status.Branch)
 	}
 	hs.i.Run(ActionContinueWorking)
 	if got := hs.h.LastNotice(); got != "You are already working on #5." {
@@ -338,14 +340,14 @@ func TestBranchChangedStopsTracking(t *testing.T) {
 	hs.startIssue(t, issueNumber)
 	hs.i.BranchChanged()
 	hs.h.Drain()
-	if hs.i.work.Active == nil {
+	if hs.i.work.Peek().Active == nil {
 		t.Fatal("tracking stopped although the branch did not change")
 	}
 	hs.local.setBranch("elsewhere")
 	hs.i.BranchChanged()
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
-	if len(hs.i.work.Recent) != 1 {
-		t.Errorf("recent %+v", hs.i.work.Recent)
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
+	if len(hs.i.work.Peek().Recent) != 1 {
+		t.Errorf("recent %+v", hs.i.work.Peek().Recent)
 	}
 }
 
@@ -356,16 +358,16 @@ func TestWorkingStateSurvivesRestart(t *testing.T) {
 
 	again := NewWith(hs.h, hs.env)
 	t.Cleanup(again.Close)
-	hs.h.Pump(t, func() bool { return again.Phase == ghshared.PhaseReady })
-	if again.work.Active == nil || again.work.Active.Number != 5 || again.CommitTemplate() != "Crash on start\nFixes #5" {
+	hs.h.Pump(t, func() bool { return again.Phase() == ghshared.PhaseReady })
+	if again.work.Peek().Active == nil || again.work.Peek().Active.Number != 5 || again.CommitTemplate() != "Crash on start\nFixes #5" {
 		t.Errorf("restored %+v", again.work)
 	}
 
 	hs.local.setBranch("other")
 	third := NewWith(hs.h, hs.env)
 	t.Cleanup(third.Close)
-	hs.h.Pump(t, func() bool { return third.Phase == ghshared.PhaseReady })
-	if third.work.Active != nil || len(third.work.Recent) != 1 {
+	hs.h.Pump(t, func() bool { return third.Phase() == ghshared.PhaseReady })
+	if third.work.Peek().Active != nil || len(third.work.Peek().Recent) != 1 {
 		t.Errorf("a branch switch outside the editor must end the tracking: %+v", third.work)
 	}
 }
@@ -399,13 +401,13 @@ func TestDetailWorkingButtons(t *testing.T) {
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Stop Working")
 	ghtest.MustClick(t, tt, "Stop Working")
-	hs.h.Pump(t, func() bool { return hs.i.work.Active == nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active == nil })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Continue Working")
 	ghtest.MustClick(t, tt, "Continue Working")
 	hs.h.Pump(t, hs.workStarted)
-	if d.issue.Assignees[len(d.issue.Assignees)-1] != "me" {
-		t.Errorf("assignees %v", d.issue.Assignees)
+	if d.st.Peek().issue.Assignees[len(d.st.Peek().issue.Assignees)-1] != "me" {
+		t.Errorf("assignees %v", d.st.Peek().issue.Assignees)
 	}
 }
 
@@ -415,7 +417,7 @@ func TestIssueMenuStartsWorking(t *testing.T) {
 	hs.be.pages[queryAssigned] = []github.IssuePage{{Total: 1, Issues: []github.Issue{hs.be.issues[issueNumber]}}}
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.sections[0].loaded })
+	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
 	tt.Frame()
 	if err := tt.RightClick("Crash on start, #5 by alice"); err != nil {
 		t.Fatal(err)
@@ -423,9 +425,9 @@ func TestIssueMenuStartsWorking(t *testing.T) {
 	if err := tt.ChooseMenuItem("Start Working"); err != nil {
 		t.Fatal(err)
 	}
-	hs.h.Pump(t, func() bool { return hs.i.work.Active != nil })
+	hs.h.Pump(t, func() bool { return hs.i.work.Peek().Active != nil })
 }
 
 func (hs *harness) workStarted() bool {
-	return hs.i.work.Active != nil && hs.i.working.busy == ""
+	return hs.i.work.Peek().Active != nil && hs.i.working.busy.Peek() == ""
 }

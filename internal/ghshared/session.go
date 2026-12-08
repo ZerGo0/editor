@@ -7,34 +7,49 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/host"
+	"github.com/egoist/mygo/ui"
 )
 
 type Session[C any] struct {
-	Host     host.Host
-	Ctx      context.Context
-	Closed   bool
-	Phase    Phase
-	PhaseErr error
-	ConnGen  int
-	Wording  StateWording
-	resolve  func(ctx context.Context, root, dataDir string) C
-	apply    func(C)
-	cancel   context.CancelFunc
+	Host    host.Host
+	Ctx     context.Context
+	ConnGen int
+	Wording StateWording
+	phase   *ui.Signal[phaseState]
+	closed  *ui.Signal[bool]
+	resolve func(ctx context.Context, root, dataDir string) C
+	apply   func(C)
+	cancel  context.CancelFunc
+}
+
+type phaseState struct {
+	phase Phase
+	err   error
 }
 
 func NewSession[C any](h host.Host, w StateWording, resolve func(ctx context.Context, root, dataDir string) C, apply func(C)) Session[C] {
 	ctx, cancel := context.WithCancel(context.Background())
-	return Session[C]{Host: h, Ctx: ctx, Wording: w, resolve: resolve, apply: apply, cancel: cancel}
+	return Session[C]{Host: h, Ctx: ctx, Wording: w, phase: ui.NewSignalFunc[phaseState](phaseState{}, nil), closed: ui.NewSignal(false), resolve: resolve, apply: apply, cancel: cancel}
 }
 
+func (s *Session[C]) Phase() Phase { return s.phase.Get().phase }
+
+func (s *Session[C]) PhaseErr() error { return s.phase.Get().err }
+
+func (s *Session[C]) SetPhase(phase Phase, err error) {
+	s.phase.Set(phaseState{phase: phase, err: err})
+}
+
+func (s *Session[C]) Closed() bool { return s.closed.Get() }
+
 func (s *Session[C]) Close() {
-	s.Closed = true
+	s.closed.Set(true)
 	s.cancel()
 }
 
 func (s *Session[C]) Post(fn func()) {
 	s.Host.Update(func() {
-		if !s.Closed {
+		if !s.closed.Peek() {
 			fn()
 		}
 	})
@@ -42,7 +57,7 @@ func (s *Session[C]) Post(fn func()) {
 
 func (s *Session[C]) AuthFailure(err error) {
 	if IsUnauthorized(err) {
-		s.Phase, s.PhaseErr = PhaseNotLoggedIn, err
+		s.SetPhase(PhaseNotLoggedIn, err)
 	}
 }
 
@@ -51,15 +66,15 @@ func (s *Session[C]) Fail(failure string, err error) {
 	s.Host.ShowError(failure, err)
 }
 
-func (s *Session[C]) Act(busy *string, status, failure string, work func(ctx context.Context) (func(), error)) {
-	if *busy != "" {
+func (s *Session[C]) Act(busy *ui.Signal[string], status, failure string, work func(ctx context.Context) (func(), error)) {
+	if busy.Peek() != "" {
 		return
 	}
-	*busy = status
+	busy.Set(status)
 	applog.Go(func() {
 		apply, err := work(s.Ctx)
 		s.Post(func() {
-			*busy = ""
+			busy.Set("")
 			if err != nil {
 				s.Fail(failure, err)
 			}
@@ -70,7 +85,7 @@ func (s *Session[C]) Act(busy *string, status, failure string, work func(ctx con
 	})
 }
 
-func (s *Session[C]) PostComment(busy *string, draft string, add func(ctx context.Context, body string) (github.Comment, error), posted func(github.Comment)) {
+func (s *Session[C]) PostComment(busy *ui.Signal[string], draft string, add func(ctx context.Context, body string) (github.Comment, error), posted func(github.Comment)) {
 	body := strings.TrimSpace(draft)
 	if body == "" {
 		return
@@ -87,7 +102,7 @@ func (s *Session[C]) PostComment(busy *string, draft string, add func(ctx contex
 func (s *Session[C]) Connect() {
 	s.ConnGen++
 	gen := s.ConnGen
-	s.Phase, s.PhaseErr = PhaseLoading, nil
+	s.SetPhase(PhaseLoading, nil)
 	root, dataDir := s.Host.RootDir(), s.Host.UserDataDir()
 	applog.Go(func() {
 		conn := s.resolve(s.Ctx, root, dataDir)

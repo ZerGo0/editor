@@ -104,7 +104,7 @@ func TestTreeFindFiltersRows(t *testing.T) {
 	tt.Frame()
 	tt.Type("zzz")
 	tt.Frame()
-	if _, ok := tt.Access(noMatchesTitle); !ok {
+	if _, ok := tt.AccessNamed(noMatchesTitle); !ok {
 		t.Fatal("no empty state for a filter without matches")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -132,7 +132,8 @@ func TestTreePageDownMovesTheSelection(t *testing.T) {
 	tt.Key(0, ui.KeyPageDown)
 	tt.Frame()
 	paths := tree.SelectedPaths()
-	if tree.row <= 1 || len(paths) != 1 || paths[0] != tree.Selected() {
-		t.Fatalf("Page Down chose row %d, selection %v", tree.row, paths)
+	row := tree.shown.Peek().index[tree.Selected()]
+	if row <= 1 || len(paths) != 1 || paths[0] != tree.Selected() {
+		t.Fatalf("Page Down chose row %d, selection %v", row, paths)
 	}
 }

@@ -15,18 +15,18 @@ func stateTone(issue github.Issue) token.Tone {
 	return token.ToneInfo
 }
 
-func stateTag(c *ui.Context, issue github.Issue) ui.Element {
-	return badge.Tag(c, stateLabel(issue), badge.TagOptions{Tone: stateTone(issue)})
+func stateTag(issue github.Issue) ui.Element {
+	return badge.Tag(stateLabel(issue), badge.TagOptions{Tone: stateTone(issue)})
 }
 
-func mutedTag(c *ui.Context, text string) ui.Element {
-	return badge.Tag(c, text, badge.TagOptions{})
+func mutedTag(text string) ui.Element {
+	return badge.Tag(text, badge.TagOptions{})
 }
 
-func labelTag(c *ui.Context, label github.Label) ui.Element {
-	return badge.Tag(c, label.Name, badge.TagOptions{Hex: label.Color})
+func labelTag(label github.Label) ui.Element {
+	return badge.Tag(label.Name, badge.TagOptions{Hex: label.Color})
 }
 
-func primaryButton(c *ui.Context, label string, disabled bool) ui.Element {
-	return action.Button(c, label, action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: disabled})
+func primaryButton(label string, disabled func() bool) ui.Element {
+	return action.Button(label, action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: disabled})
 }

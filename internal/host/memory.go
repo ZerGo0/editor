@@ -2,13 +2,12 @@ package host
 
 import (
 	"github.com/ZerGo0/editor/internal/session"
-	"github.com/egoist/mygo/ui"
 )
 
 type MemoryState struct {
 	Project   *session.Memento
 	Global    *session.Memento
-	Restorers map[string]func(id, title string) (func(c *ui.Context), bool)
+	Restorers map[string]func(id, title string) (func(), bool)
 }
 
 func (m *MemoryState) ProjectState() *session.Memento {
@@ -25,9 +24,9 @@ func (m *MemoryState) GlobalState() *session.Memento {
 	return m.Global
 }
 
-func (m *MemoryState) RestoreViews(prefix string, restore func(id, title string) (func(c *ui.Context), bool)) {
+func (m *MemoryState) RestoreViews(prefix string, restore func(id, title string) (func(), bool)) {
 	if m.Restorers == nil {
-		m.Restorers = map[string]func(id, title string) (func(c *ui.Context), bool){}
+		m.Restorers = map[string]func(id, title string) (func(), bool){}
 	}
 	m.Restorers[prefix] = restore
 }

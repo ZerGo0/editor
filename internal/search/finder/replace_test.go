@@ -16,7 +16,7 @@ var replaceProject = map[string]string{
 	"notes.bin": "binary\x00needle",
 }
 
-func (f *fixture) clickLast(role ui.Role, name string) {
+func (f *fixture) clickLast(role ui.AccessRole, name string) {
 	f.t.Helper()
 	var last ui.AccessInfo
 	found := false
@@ -28,7 +28,7 @@ func (f *fixture) clickLast(role ui.Role, name string) {
 	if !found {
 		f.t.Fatalf("no %v named %q", role, name)
 	}
-	f.tt.ClickAt(last.Bounds.X+last.Bounds.W/2, last.Bounds.Y+last.Bounds.H/2)
+	f.tt.ClickAt(last.Bounds.Center())
 	f.settle()
 }
 
@@ -41,11 +41,11 @@ func (f *fixture) openReplace(seed string) {
 func (f *fixture) openReplaceWith(seed, with string) {
 	f.t.Helper()
 	f.openReplace(seed)
-	f.dialog.st.With = with
+	f.dialog.st.with.Set(with)
 	f.settle()
 }
 
-func (f *fixture) has(role ui.Role, name string) bool {
+func (f *fixture) has(role ui.AccessRole, name string) bool {
 	_, ok := f.tt.AccessByRole(role, name)
 	return ok
 }
@@ -61,7 +61,7 @@ func TestToggleReplaceShowsTheReplaceFieldOnTheTextTab(t *testing.T) {
 		t.Fatal("Toggle Replace did not show the replace field, Replace All and the Replace in Files title")
 	}
 	for _, name := range []string{"Preserve Case", maskLabel, scopeSelectLabel} {
-		if _, ok := f.tt.Access(name); !ok {
+		if _, ok := f.tt.AccessNamed(name); !ok {
 			t.Errorf("the Text tab has no %q", name)
 		}
 	}
@@ -74,15 +74,16 @@ func TestToggleReplaceShowsTheReplaceFieldOnTheTextTab(t *testing.T) {
 func TestReplaceFieldKeepsItsTextAcrossTabSwitches(t *testing.T) {
 	f := newFixture(t, replaceProject)
 	f.openReplace("needle")
-	f.dialog.st.With, f.dialog.st.PreserveCase = "pin", true
+	f.dialog.st.with.Set("pin")
+	f.dialog.st.preserveCase.Set(true)
 	f.settle()
 	f.click("Files")
-	if f.has(ui.RoleTextField, replaceLabel) || f.has(ui.RoleButton, toggleReplaceLabel) {
+	if f.has(ui.RoleTextField, replaceLabel) || f.has(ui.RoleDisclosure, toggleReplaceLabel) {
 		t.Fatal("the Files tab shows replace controls")
 	}
 	f.click("Text")
-	if !f.has(ui.RoleTextField, replaceLabel) || f.dialog.st.With != "pin" || !f.dialog.st.PreserveCase {
-		t.Fatalf("replace field lost its state: with %q, preserve case %v", f.dialog.st.With, f.dialog.st.PreserveCase)
+	if !f.has(ui.RoleTextField, replaceLabel) || f.dialog.st.with.Peek() != "pin" || !f.dialog.st.preserveCase.Peek() {
+		t.Fatalf("replace field lost its state: with %q, preserve case %v", f.dialog.st.with.Peek(), f.dialog.st.preserveCase.Peek())
 	}
 	if st := f.dialog.Snapshot(); st.With != "pin" || !st.ShowReplace {
 		t.Fatalf("snapshot %+v does not keep the replace field", st)
@@ -96,8 +97,8 @@ func TestReplaceInFilesOpensTheTextTabWithTheFocusedReplaceField(t *testing.T) {
 		t.Fatalf("tab %v replace %v query %q", f.dialog.Tab(), f.dialog.Snapshot().ShowReplace, f.dialog.Query())
 	}
 	f.type_("pin")
-	if f.dialog.st.With != "pin" || f.dialog.Query() != "needle" {
-		t.Fatalf("typing went to the wrong field: with %q query %q", f.dialog.st.With, f.dialog.Query())
+	if f.dialog.st.with.Peek() != "pin" || f.dialog.Query() != "needle" {
+		t.Fatalf("typing went to the wrong field: with %q query %q", f.dialog.st.with.Peek(), f.dialog.Query())
 	}
 }
 
@@ -124,18 +125,19 @@ func TestFileMaskAndDirectoryScope(t *testing.T) {
 	if f.dialog.text.total != 4 || len(f.dialog.text.files) != 3 {
 		t.Fatalf("matches %d in %d files; want 4 in 3 (the binary file is skipped)", f.dialog.text.total, len(f.dialog.text.files))
 	}
-	f.dialog.st.Mask = "*.go"
+	f.dialog.st.mask.Set("*.go")
 	f.settle()
 	if f.dialog.text.total != 1 || f.dialog.text.files[0].Rel != "c.go" {
 		t.Fatalf("mask *.go: %d matches", f.dialog.text.total)
 	}
-	f.dialog.st.Mask = ""
-	f.dialog.st.Scope, f.dialog.st.Directory = ScopeDirectory, "b"
+	f.dialog.st.mask.Set("")
+	f.dialog.st.scope.Set(ScopeDirectory)
+	f.dialog.st.directory.Set("b")
 	f.settle()
 	if f.dialog.text.total != 1 || f.dialog.text.files[0].Rel != "b/b.txt" {
 		t.Fatalf("directory b: %d matches", f.dialog.text.total)
 	}
-	f.dialog.st.Directory = ""
+	f.dialog.st.directory.Set("")
 	f.settle()
 	if f.dialog.text.total != 0 {
 		t.Fatal("an empty directory still searched the project")
@@ -148,14 +150,14 @@ func TestReplaceAllAsksForConfirmationThenEditsFilesAndBuffers(t *testing.T) {
 	f.host.buffers[open] = newBuffer(open, "needle one\nneedle two\n")
 	f.openReplaceWith("needle", "pin")
 	f.clickLast(ui.RoleButton, replaceAllLabel)
-	if !f.dialog.confirm {
+	if !f.dialog.confirm.Peek() {
 		t.Fatal("Replace All did not ask for a confirmation")
 	}
 	if data, _ := os.ReadFile(f.path("b/b.txt")); !strings.Contains(string(data), "needle") {
 		t.Fatal("a file changed before the confirmation")
 	}
 	f.clickLast(ui.RoleButton, cancelLabel)
-	if f.dialog.confirm || !f.dialog.IsOpen() || f.host.buffers[open].String() != "needle one\nneedle two\n" {
+	if f.dialog.confirm.Peek() || !f.dialog.IsOpen() || f.host.buffers[open].String() != "needle one\nneedle two\n" {
 		t.Fatal("Cancel did not leave everything as it was")
 	}
 	f.clickLast(ui.RoleButton, replaceAllLabel)
@@ -203,7 +205,8 @@ func TestReplaceAllInFileLeavesOtherFilesAlone(t *testing.T) {
 func TestReplaceRegexAndPreserveCase(t *testing.T) {
 	f := newFixture(t, map[string]string{"x.txt": "Hello hello HELLO\n"})
 	f.openReplace("hello")
-	f.dialog.st.With, f.dialog.st.PreserveCase = "world", true
+	f.dialog.st.with.Set("world")
+	f.dialog.st.preserveCase.Set(true)
 	f.settle()
 	f.clickLast(ui.RoleButton, replaceAllLabel)
 	f.clickLast(ui.RoleButton, replaceAllLabel)
@@ -211,7 +214,10 @@ func TestReplaceRegexAndPreserveCase(t *testing.T) {
 		t.Fatalf("preserve case: %q", got)
 	}
 	f.openReplace("(w)orld")
-	f.dialog.st.Regex, f.dialog.st.PreserveCase, f.dialog.st.MatchCase, f.dialog.st.With = true, false, false, "[$1]"
+	f.dialog.st.regex.Set(true)
+	f.dialog.st.preserveCase.Set(false)
+	f.dialog.st.matchCase.Set(false)
+	f.dialog.st.with.Set("[$1]")
 	f.settle()
 	f.clickLast(ui.RoleButton, replaceAllLabel)
 	f.clickLast(ui.RoleButton, replaceAllLabel)

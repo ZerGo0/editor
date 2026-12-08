@@ -10,17 +10,19 @@ type SettingsState struct {
 }
 
 func (v *SettingsView) State() SettingsState {
-	return SettingsState{Scope: v.scope, Category: v.category, Query: v.query, Modified: v.modified}
+	return SettingsState{Scope: v.scope.Peek(), Category: v.category.Peek(), Query: v.query.Peek(), Modified: v.modified.Peek()}
 }
 
 func (v *SettingsView) Restore(s SettingsState) {
-	v.scope = scopeUser
+	scope := scopeUser
 	if s.Scope == scopeFolder && v.Folder != nil {
-		v.scope = scopeFolder
+		scope = scopeFolder
 	}
-	v.category = min(max(s.Category, 0), len(settings.Categories)-1)
-	v.query, v.modified = s.Query, s.Modified
-	v.drafts = nil
+	v.scope.Set(scope)
+	v.category.Set(min(max(s.Category, 0), len(settings.Categories)-1))
+	v.query.Set(s.Query)
+	v.modified.Set(s.Modified)
+	v.drafts.Set(nil)
 }
 
 type KeysState struct {
@@ -28,9 +30,9 @@ type KeysState struct {
 }
 
 func (v *KeysView) State() KeysState {
-	return KeysState{Query: v.query}
+	return KeysState{Query: v.query.Peek()}
 }
 
 func (v *KeysView) Restore(s KeysState) {
-	v.query = s.Query
+	v.query.Set(s.Query)
 }

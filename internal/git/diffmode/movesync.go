@@ -27,18 +27,19 @@ func (e *Engine) cancelMoves() {
 
 func (e *Engine) clearMoves() {
 	e.cancelMoves()
-	e.moves, e.annots, e.stamp = nil, nil, stamp{}
+	e.setMoves(nil)
+	e.stamp = stamp{}
 }
 
 func (e *Engine) syncMoves() {
 	d := e.State
-	if !Session.ShowMoves {
+	if !Session.ShowMoves.Peek() {
 		if e.stamp != (stamp{}) {
 			e.clearMoves()
 		}
 		return
 	}
-	if e.busy || d.Old == nil || d.New == nil || d.Comparing() {
+	if e.busy.Peek() || d.Old == nil || d.New == nil || d.Comparing() {
 		return
 	}
 	st := stampOf(d)
@@ -47,7 +48,8 @@ func (e *Engine) syncMoves() {
 	}
 	edited := st.old == e.stamp.old && st.new == e.stamp.new
 	e.cancelMoves()
-	e.moves, e.annots, e.stamp = nil, nil, st
+	e.setMoves(nil)
+	e.stamp = st
 	if !edited {
 		e.runMoves()
 		return
@@ -85,7 +87,6 @@ func (e *Engine) runMoves() {
 }
 
 func (e *Engine) setMoves(moves []Move) {
-	e.moves = moves
 	e.annots = make([]editor.DiffAnnotation, 0, 2*len(moves))
 	for i, m := range moves {
 		e.annots = append(e.annots,
@@ -93,6 +94,7 @@ func (e *Engine) setMoves(moves []Move) {
 			editor.DiffAnnotation{Side: editor.DiffNew, Line: m.NewStart, Height: token.ControlHeightSmall.Px(), Key: moveKey{i, editor.DiffNew}},
 		)
 	}
+	e.moves.Set(moves)
 }
 
 func (e *Engine) lineNumber(side editor.DiffSide, line int) int {

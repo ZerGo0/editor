@@ -7,6 +7,8 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/github"
+	"github.com/ZerGo0/editor/internal/testutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,10 +35,10 @@ func fitSide(t *testing.T, width int) *ui.Tester {
 	hs := newHarness(t)
 	hs.be.pages[queryAssigned] = []github.IssuePage{{Total: 1, Issues: []github.Issue{fitIssue()}}}
 	hs.ready(t)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { hs.i.SideView(c) })
-	}, width, ghtest.SideHeight)
-	hs.h.Pump(t, func() bool { return hs.i.side.sections[0].loaded })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { hs.i.SideView() })
+	}, float32(width), ghtest.SideHeight)
+	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
@@ -44,7 +46,7 @@ func fitSide(t *testing.T, width int) *ui.Tester {
 }
 
 func TestIssueTitleKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := ghtest.NaturalWidth(fitTitle, narrowSideWidth, ghtest.SideHeight)
+	natural := testutil.NaturalTextWidth(fitTitle)
 	for _, width := range []int{narrowSideWidth, tightSideWidth} {
 		tt := fitSide(t, width)
 		title, ok := tt.Find(fitTitle)

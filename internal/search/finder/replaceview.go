@@ -7,7 +7,18 @@ import (
 	"github.com/ZerGo0/editor/internal/design/picker"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/findwidget"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	queryRowShape   = s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(token.GapInline.Px()))
+	queryFieldShape = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(token.GapInline.Px()))
+	replaceRowShape = s.Of(s.Width(s.Fill), s.Align(s.Start), s.Gap(token.GapInline.Px()))
+	controlRowShape = s.Of(s.Height(token.ControlHeight.Px()), s.Align(s.Center), s.NoShrink(true))
+	optionsRowShape = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px()))
+	growShape       = s.Of(s.Grow(1), s.MinWidth(0))
+	scopes          = []action.Option[string]{{Value: ScopeProject, Label: ScopeProject}, {Value: ScopeDirectory, Label: ScopeDirectory}}
 )
 
 const (
@@ -28,78 +39,71 @@ const (
 	replaceCancelID    = "replace-cancel"
 )
 
-func (d *Dialog) queryRow(c *ui.Context, label string, toggles []field.Toggle) picker.Keys {
-	var keys picker.Keys
-	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(token.GapInline.Px()).Children(func() {
-		if d.tab == TabText {
-			if action.ExpandButton(c, toggleReplaceLabel, d.st.ShowReplace, action.IconOptions{KeepFocus: true}).Clicked() {
-				d.st.ShowReplace = !d.st.ShowReplace
-			}
-		}
-		ui.Column(c.Key("search-fields")).Grow(1).MinWidth(0).Gap(token.GapInline.Px()).Children(func() {
-			keys = picker.Query(c, label, &d.st.Query, picker.QueryOptions{Placeholder: d.placeholder(), Toggles: toggles, Error: d.queryError(),
-				Busy: d.showBusy, Handle: &d.field, NoAutoFocus: d.focusWith, Multiline: d.tab == TabText, TabMovesFocus: d.tab == TabText})
-			if d.replaceVisible() {
-				d.replaceRow(c)
-			}
-		})
-	})
-	return keys
-}
-
-func (d *Dialog) replaceRow(c *ui.Context) {
-	ui.Row(c.Key("replace-row")).FillWidth().AlignItems(ui.Start).Gap(token.GapInline.Px()).Children(func() {
-		in, submit := findwidget.Field(c, replaceLabel, &d.st.With, findwidget.FieldOptions{Toggles: []field.Toggle{findwidget.PreserveCase(&d.st.PreserveCase)}})
-		in.Grow(1).MinWidth(0)
-		if d.focusWith {
-			in.Focus()
-			d.focusWith = !in.Focused()
-		}
-		switch submit {
-		case findwidget.CmdEnter:
-			d.askReplaceAll()
-		case findwidget.Enter:
-			d.replaceSelected()
-		}
-		ui.Row(c).Height(token.ControlHeight.Px()).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if findwidget.ReplaceAll.Clicked(c, !d.canReplace()) {
-				d.askReplaceAll()
-			}
-		})
+func (d *Dialog) queryRow() {
+	ui.Row().Style(queryRowShape).Children(func() {
+		ui.DynamicOn(d.Tab, d.queryFields)
 	})
 }
 
-func (d *Dialog) optionsRow(c *ui.Context) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
-		field.TextInput(c, maskLabel, &d.st.Mask, field.InputOptions{Placeholder: maskPlaceholder}).Grow(1).MinWidth(0)
-		scopes := []action.Option[string]{{Value: ScopeProject, Label: ScopeProject}, {Value: ScopeDirectory, Label: ScopeDirectory}}
-		if d.st.Scope == "" {
-			d.st.Scope = ScopeProject
-		}
-		action.Select(c, scopeSelectLabel, &d.st.Scope, scopes, action.SelectOptions{})
-		if d.st.Scope == ScopeDirectory {
-			field.TextInput(c, directoryLabel, &d.st.Directory, field.InputOptions{Placeholder: directoryHint}).Grow(1).MinWidth(0)
-		}
-	})
-}
-
-func (d *Dialog) confirmView(c *ui.Context) {
-	if !d.confirm {
-		return
+func (d *Dialog) queryFields(tab Tab) {
+	text := tab == TabText
+	var toggles []field.Toggle
+	if text {
+		showReplace := d.st.showReplace
+		action.ExpandButton(toggleReplaceLabel, showReplace.Get, action.IconOptions{KeepFocus: true}).OnClick(func() { showReplace.Set(!showReplace.Peek()) })
+		toggles = findwidget.Toggles(d.st.matchCase, d.st.wholeWord, d.st.regex)
 	}
-	hint := "Replace " + plural(d.text.total, "occurrence") + " across " + plural(len(d.text.files), "file") + "? " + confirmHint
-	dialog.Modal(c, &d.confirm, replaceAllLabel, dialog.Options{Hint: hint}, func() {
-		var cancel, ok ui.Element
-		dialog.Actions(c, func() {
-			cancel = action.Button(c, cancelLabel, action.ButtonOptions{ID: replaceCancelID})
-			ok = action.Button(c, replaceAllLabel, action.ButtonOptions{Variant: action.Primary, ID: replaceConfirmID})
-		})
-		switch {
-		case cancel.Clicked():
-			d.confirm = false
-		case ok.Clicked():
-			d.confirm = false
-			d.replaceAll()
+	ui.Column().Style(queryFieldShape).Children(func() {
+		in := picker.Query(ui.Untrack(d.label), d.st.query, picker.QueryOptions{Placeholder: placeholder(tab), SelectAll: true, Toggles: toggles, Error: d.queryError,
+			Busy: d.showBusy.Get, NoAutoFocus: d.focusWith, Multiline: text, TabMovesFocus: text, OnKeys: d.handleKeys})
+		d.field.Set(in.Label(d.label))
+		if text {
+			ui.Show(d.st.showReplace.Get, d.replaceRow)
 		}
+	})
+}
+
+func (d *Dialog) replaceRow() {
+	focus := d.focusWith
+	d.focusWith = false
+	ui.Row().Style(replaceRowShape).Children(func() {
+		in := findwidget.Field(replaceLabel, d.st.with, findwidget.FieldOptions{Toggles: []field.Toggle{findwidget.PreserveCase(d.st.preserveCase)},
+			AutoFocus: focus, OnSubmit: d.submitReplace})
+		d.withField = in.Style(growShape)
+		ui.Row().Style(controlRowShape).Children(func() {
+			findwidget.ReplaceAll.Render(d.cannotReplace).OnClick(d.askReplaceAll)
+		})
+	})
+}
+
+func (d *Dialog) submitReplace(submit findwidget.Submit) {
+	switch submit {
+	case findwidget.CmdEnter:
+		d.askReplaceAll()
+	case findwidget.Enter:
+		d.replaceSelected()
+	}
+}
+
+func (d *Dialog) optionsRow() {
+	ui.Row().Style(optionsRowShape).Children(func() {
+		field.TextInput(maskLabel, d.st.mask, field.InputOptions{Placeholder: maskPlaceholder}).Style(growShape)
+		action.Select(scopeSelectLabel, d.st.scope, scopes, action.SelectOptions{})
+		ui.Show(func() bool { return d.st.scope.Get() == ScopeDirectory }, func() {
+			field.TextInput(directoryLabel, d.st.directory, field.InputOptions{Placeholder: directoryHint}).Style(growShape)
+		})
+	})
+}
+
+func (d *Dialog) confirmView() {
+	hint := "Replace " + plural(d.text.total, "occurrence") + " across " + plural(len(d.text.files), "file") + "? " + confirmHint
+	dialog.Modal(d.confirm, replaceAllLabel, dialog.Options{Hint: hint}, func() {
+		dialog.Actions(func() {
+			action.Button(cancelLabel, action.ButtonOptions{ID: replaceCancelID}).OnClick(func() { d.confirm.Set(false) })
+			action.Button(replaceAllLabel, action.ButtonOptions{Variant: action.Primary, ID: replaceConfirmID}).OnClick(func() {
+				d.confirm.Set(false)
+				d.replaceAll()
+			})
+		})
 	})
 }

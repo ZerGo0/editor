@@ -42,7 +42,7 @@ func TestPreviewShowsOnlyOnFilesAndTextTabs(t *testing.T) {
 		want bool
 	}{{TabAll, "", false}, {TabActions, "", false}, {TabFiles, "", true}, {TabText, "needle", true}} {
 		f := newFixture(t, demoProject)
-		f.dialog.st.Preview = true
+		f.dialog.st.preview.Set(true)
 		f.open(tc.tab, tc.seed)
 		group, toggles := f.previewNodes()
 		if group != tc.want || (toggles > 0) != tc.want {
@@ -56,7 +56,7 @@ func TestPreviewShowsOnlyOnFilesAndTextTabs(t *testing.T) {
 
 func TestPreviewSettingSurvivesTabsWithoutPreview(t *testing.T) {
 	f := newFixture(t, demoProject)
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.open(TabFiles, "")
 	f.click("Actions")
 	if group, toggles := f.previewNodes(); group || toggles != 0 {
@@ -70,15 +70,13 @@ func TestPreviewSettingSurvivesTabsWithoutPreview(t *testing.T) {
 
 func TestPreviewKeepsTheOldFileWhileTheNextOneLoads(t *testing.T) {
 	f := newFixture(t, demoProject)
-	now := time.Unix(1, 0)
-	f.dialog.preview.now = func() time.Time { return now }
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.recents = []string{f.path("main.go"), f.path("docs/readme.md")}
 	f.open(TabFiles, "")
-	if f.dialog.preview.st == nil || !strings.Contains(f.dialog.preview.st.Buffer.String(), "package main") {
+	if f.dialog.preview.st.Peek() == nil || !strings.Contains(f.dialog.preview.st.Peek().Buffer.String(), "package main") {
 		t.Fatal("the first file is not previewed")
 	}
-	first := f.dialog.preview.st
+	first := f.dialog.preview.st.Peek()
 	f.tt.Key(0, ui.KeyDown)
 	loadingFrames := 0
 	for range 3 {
@@ -86,7 +84,7 @@ func TestPreviewKeepsTheOldFileWhileTheNextOneLoads(t *testing.T) {
 		if f.tt.HasText(msgLoading) {
 			loadingFrames++
 		}
-		if f.dialog.preview.st != first {
+		if f.dialog.preview.st.Peek() != first {
 			t.Fatal("the old preview was dropped before the new one was ready")
 		}
 	}
@@ -95,7 +93,7 @@ func TestPreviewKeepsTheOldFileWhileTheNextOneLoads(t *testing.T) {
 	if loadingFrames != 0 {
 		t.Fatalf("%d frames showed the loading state for a fast selection change; want 0", loadingFrames)
 	}
-	if f.dialog.preview.st == first || !strings.Contains(f.dialog.preview.st.Buffer.String(), "# Title") {
+	if f.dialog.preview.st.Peek() == first || !strings.Contains(f.dialog.preview.st.Peek().Buffer.String(), "# Title") {
 		t.Fatal("the preview did not move to the new file")
 	}
 	if f.tt.HasText(msgLoading) {
@@ -105,58 +103,54 @@ func TestPreviewKeepsTheOldFileWhileTheNextOneLoads(t *testing.T) {
 
 func TestPreviewShowsLoadingOnlyAfterTheSpinnerDelay(t *testing.T) {
 	f := newFixture(t, demoProject)
-	now := time.Unix(1, 0)
-	f.dialog.preview.now = func() time.Time { return now }
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.recents = []string{f.path("main.go"), f.path("docs/readme.md")}
 	f.open(TabFiles, "")
 	f.tt.Key(0, ui.KeyDown)
-	now = now.Add(token.SpinnerDelay - time.Millisecond)
-	f.tt.Frame()
+	f.tt.Advance(token.SpinnerDelay / 2)
 	if f.tt.HasText(msgLoading) {
 		t.Fatal("the loading state shows before the spinner delay")
 	}
-	now = now.Add(time.Millisecond)
-	f.tt.Frame()
+	f.tt.Advance(token.SpinnerDelay)
 	if !f.tt.HasText(msgLoading) {
 		t.Fatal("the loading state does not show for a slow load")
 	}
 	f.waitQueue()
 	f.settle()
-	if f.tt.HasText(msgLoading) || f.dialog.preview.st == nil {
+	if f.tt.HasText(msgLoading) || f.dialog.preview.st.Peek() == nil {
 		t.Fatal("the preview does not replace the loading state")
 	}
 }
 
 func TestPreviewDoesNotRebuildForTheSameFile(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "needle one\nneedle two\n", "b.txt": "other\n"})
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.open(TabText, "needle")
-	st := f.dialog.preview.st
+	st := f.dialog.preview.st.Peek()
 	if st == nil {
 		t.Fatal("no preview of the first match")
 	}
 	before := st.CursorPos()
 	f.key(0, ui.KeyDown)
-	if f.dialog.preview.st != st {
+	if f.dialog.preview.st.Peek() != st {
 		t.Fatal("the preview was rebuilt for a match in the same file")
 	}
 	if after := st.CursorPos(); after.Line <= before.Line {
 		t.Fatalf("the preview cursor stayed on line %d, want it on the next match", after.Line)
 	}
-	if f.dialog.preview.pending {
+	if f.dialog.preview.pending.Peek() {
 		t.Fatal("moving inside one file starts a load")
 	}
 }
 
 func TestPreviewTitleShowsTheRelativePath(t *testing.T) {
 	f := newFixture(t, demoProject)
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.open(TabText, "needle")
-	if f.dialog.preview.title != "docs/readme.md" && f.dialog.preview.title != "server/server.go" {
-		t.Fatalf("preview title %q is not a relative path", f.dialog.preview.title)
+	if f.dialog.preview.title.Peek() != "docs/readme.md" && f.dialog.preview.title.Peek() != "server/server.go" {
+		t.Fatalf("preview title %q is not a relative path", f.dialog.preview.title.Peek())
 	}
-	if !f.tt.HasText(f.dialog.preview.title) {
+	if !f.tt.HasText(f.dialog.preview.title.Peek()) {
 		t.Fatal("the preview header is not drawn")
 	}
 }
@@ -188,12 +182,10 @@ func TestDraggingTheDialogEdgeSavesTheSize(t *testing.T) {
 		t.Fatal("no right edge handle")
 	}
 	x, y := edge.Bounds.X+edge.Bounds.W/2, edge.Bounds.Y+edge.Bounds.H/2
-	f.tt.Press(x, y)
-	f.tt.Move(x+20, y)
-	f.tt.Frame()
-	f.tt.Move(x+40, y)
-	f.tt.Frame()
-	f.tt.Release(x+40, y)
+	f.tt.Press(ui.Point{X: x, Y: y}, 0)
+	f.tt.MoveTo(ui.Point{X: x + 20, Y: y})
+	f.tt.MoveTo(ui.Point{X: x + 40, Y: y})
+	f.tt.Release(ui.Point{X: x + 40, Y: y})
 	f.settle()
 	if got := f.dialog.Snapshot().Layout.Width; got != 780 {
 		t.Fatalf("saved width %d, want 780", got)

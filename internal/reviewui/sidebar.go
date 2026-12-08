@@ -1,12 +1,15 @@
 package reviewui
 
 import (
+	"slices"
+
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/review"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,77 +22,106 @@ const (
 	annotationsCountOf = "annotations"
 )
 
-func (t *Tab) sidebar(c *ui.Context) {
-	p := token.Of(c)
-	ui.Column(c).Fill().Background(p.Layer.SideBar).Role(ui.RoleRegion).Label(sidebarTitle).Children(func() {
-		ui.Row(c).FillWidth().Height(token.ToolbarHeight.Px()).Shrink(0).Padding(0, token.PadPanel.Px()).Gap(token.GapInline.Px()).AlignItems(ui.Center).
-			BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).Children(func() {
-			design.Text(c, sidebarTitle, token.TextStrong).Role(ui.RoleHeading).Level(2)
-			badge.Count(c, len(t.notes), badge.CountOptions{Label: annotationsCountOf})
+func (t *Tab) sidebar() {
+	p := token.Of()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Layer.SideBar)).Role(ui.RoleRegion).Label(sidebarTitle).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(token.ToolbarHeight.Px()), s.NoShrink(true), s.Padding(0, token.PadPanel.Px()), s.Gap(token.GapInline.Px()), s.Align(s.Center), s.BorderColor(p.Border.Default), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).Children(func() {
+			design.Text(sidebarTitle, token.TextStrong).Role(ui.RoleHeading).Level(2)
+			ui.DynamicOn(t.noteCount, func(n int) { badge.Count(n, badge.CountOptions{Label: annotationsCountOf}) })
 		})
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(token.PadPanel.Px()).Gap(token.GapGroup.Px()).Children(func() {
-				t.globalSection(c)
-				t.fileSections(c)
-				if len(t.notes) == 0 && !t.inline.open {
-					design.Text(c, sidebarHint, token.TextParagraph).Wrap()
-				}
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(token.PadPanel.Px()), s.Gap(token.GapGroup.Px())).Children(func() {
+				t.globalSection()
+				t.fileSections()
+				ui.Show(t.showsHint, func() { design.Text(sidebarHint, token.TextParagraph).Style(s.Wrap(true)) })
 			})
 		})
 	})
 }
 
-func (t *Tab) globalSection(c *ui.Context) {
-	ui.Column(c.Key("global")).FillWidth().Gap(token.GapInline.Px()).Children(func() {
-		design.Text(c, globalTitle, token.TextTitle).Role(ui.RoleHeading).Level(3)
-		for _, n := range t.notes {
-			if n.Scope == review.ScopeGeneral && !t.editingPanel(n.id) {
-				t.card(c, n, true)
-			}
+func (t *Tab) noteCount() int { return len(t.notes.Get()) }
+
+func (t *Tab) showsHint() bool { return t.noteCount() == 0 && !t.inline.open() }
+
+func noteID(n note) int { return n.id }
+
+func (t *Tab) panelOpenFor(scope review.Scope, path string) bool {
+	d := t.panel.draft.Get()
+	return d.open && d.ann.Scope == scope && (scope == review.ScopeGeneral || d.ann.Path == path)
+}
+
+func (t *Tab) editingPanel(id int) bool {
+	d := t.panel.draft.Get()
+	return d.open && d.editing == id
+}
+
+func (t *Tab) globalNotes() []note {
+	var out []note
+	for _, n := range t.notes.Get() {
+		if n.Scope == review.ScopeGeneral && !t.editingPanel(n.id) {
+			out = append(out, n)
 		}
-		if t.panel.open && t.panel.ann.Scope == review.ScopeGeneral {
-			t.composer(c, &t.panel, globalComposer)
-			return
-		}
-		add, _ := action.Lookup(AddGlobalCommentID)
-		if action.Button(c, addGlobalLabel, action.ButtonOptions{Icon: icons.Plus, Small: true, Keys: add.Keys, ID: AddGlobalCommentID}).Clicked() {
-			t.AddGlobalComment()
-		}
+	}
+	return out
+}
+
+func (t *Tab) globalSection() {
+	globals := ui.NewMemoFunc(t.globalNotes, slices.Equal)
+	ui.Column().Key("global").Style(s.Width(s.Fill), s.Gap(token.GapInline.Px())).Children(func() {
+		design.Text(globalTitle, token.TextTitle).Role(ui.RoleHeading).Level(3)
+		ui.For(globals, noteID, func(n note) { t.card(n, true) })
+		ui.Show(func() bool { return t.panelOpenFor(review.ScopeGeneral, "") }, func() {
+			t.composer(t.panel, func() string { return globalComposer })
+		}, func() {
+			add, _ := action.Lookup(AddGlobalCommentID)
+			action.Button(addGlobalLabel, action.ButtonOptions{Icon: icons.Plus, Small: true, Keys: add.Keys, ID: AddGlobalCommentID}).OnClick(t.AddGlobalComment)
+		})
 	})
 }
 
-func (t *Tab) editingPanel(id int) bool { return t.panel.open && t.panel.editing == id }
-
-func (t *Tab) fileSections(c *ui.Context) {
+func (t *Tab) notedPaths() []string {
 	var paths []string
-	seen := map[string]bool{}
 	add := func(path string) {
-		if !seen[path] {
-			seen[path] = true
+		if !slices.Contains(paths, path) {
 			paths = append(paths, path)
 		}
 	}
-	for _, n := range t.notes {
+	for _, n := range t.notes.Get() {
 		if n.Scope != review.ScopeGeneral {
 			add(n.Path)
 		}
 	}
-	if t.panel.open && t.panel.ann.Scope == review.ScopeFile {
-		add(t.panel.ann.Path)
+	if d := t.panel.draft.Get(); d.open && d.ann.Scope == review.ScopeFile {
+		add(d.ann.Path)
 	}
-	for _, path := range paths {
-		ui.Column(c.Key("file:" + path)).FillWidth().Gap(token.GapInline.Px()).Children(func() {
-			design.Text(c, path, token.TextStrong).SingleLine().Role(ui.RoleHeading).Level(3)
-			for _, scope := range []review.Scope{review.ScopeFile, review.ScopeLine} {
-				for _, n := range t.notes {
-					if n.Path == path && n.Scope == scope && !t.editingPanel(n.id) {
-						t.card(c, n, true)
-					}
-				}
+	return paths
+}
+
+func (t *Tab) fileNotes(path string) []note {
+	var out []note
+	notes := t.notes.Get()
+	for _, scope := range []review.Scope{review.ScopeFile, review.ScopeLine} {
+		for _, n := range notes {
+			if n.Path == path && n.Scope == scope && !t.editingPanel(n.id) {
+				out = append(out, n)
 			}
-			if t.panel.open && t.panel.ann.Scope == review.ScopeFile && t.panel.ann.Path == path {
-				t.composer(c, &t.panel, fileCommentLabel)
-			}
+		}
+	}
+	return out
+}
+
+func (t *Tab) fileSections() {
+	paths := ui.NewMemoFunc(t.notedPaths, slices.Equal)
+	ui.For(paths, func(path string) string { return path }, t.fileSection)
+}
+
+func (t *Tab) fileSection(path string) {
+	notes := ui.NewMemoFunc(func() []note { return t.fileNotes(path) }, slices.Equal)
+	ui.Column().Key("file:"+path).Style(s.Width(s.Fill), s.Gap(token.GapInline.Px())).Children(func() {
+		design.Text(path, token.TextStrong).Style(s.SingleLine(true)).Role(ui.RoleHeading).Level(3)
+		ui.For(notes, noteID, func(n note) { t.card(n, true) })
+		ui.Show(func() bool { return t.panelOpenFor(review.ScopeFile, path) }, func() {
+			t.composer(t.panel, func() string { return fileCommentLabel })
 		})
-	}
+	})
 }

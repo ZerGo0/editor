@@ -10,13 +10,12 @@ import (
 const previewDebounce = 250 * time.Millisecond
 
 type Preview struct {
-	s        *State
-	pane     previewPane
-	text     func() string
-	started  bool
-	seen     string
-	dirty    bool
-	polledAt time.Time
+	s       *State
+	pane    previewPane
+	text    func() string
+	started bool
+	seen    string
+	cancel  func()
 }
 
 type previewPane interface {
@@ -40,34 +39,44 @@ func NewPreview(h host.Host, path string, text func() string, opts Options) *Pre
 	return &Preview{s: s, pane: pane, text: text}
 }
 
-func (p *Preview) View(c *ui.Context) ui.Element {
-	p.poll(c)
-	return p.s.View(c)
+func (p *Preview) View() ui.Element {
+	c := ui.Current()
+	ui.Watch(p.text, func(text, _ string) { p.follow(c, text) })
+	ui.OnCleanup(p.stop)
+	return p.s.View()
 }
 
-func (p *Preview) Handle() *ui.Handle { return p.s.Handle() }
+func (p *Preview) Focus() { p.s.Focus() }
 
-func (p *Preview) Close() { p.s.Close() }
+func (p *Preview) FocusWithin() bool { return p.s.FocusWithin() }
 
-func (p *Preview) poll(c *ui.Context) {
-	now := c.Now()
-	if !p.started {
+func (p *Preview) Close() {
+	p.stop()
+	p.s.Close()
+}
+
+func (p *Preview) follow(c *ui.Context, text string) {
+	p.stop()
+	switch {
+	case !p.started:
 		p.started = true
-		p.seen, p.polledAt = p.text(), now
-		p.pane.setText(p.seen)
-		return
+		p.show(text)
+	case text != p.seen:
+		p.cancel = c.After(previewDebounce, func() {
+			p.cancel = nil
+			p.show(text)
+		})
 	}
-	if wait := previewDebounce - now.Sub(p.polledAt); wait > 0 {
-		c.After(wait)
-		return
-	}
-	p.polledAt = now
-	switch current := p.text(); {
-	case current != p.seen:
-		p.seen, p.dirty = current, true
-		c.After(previewDebounce)
-	case p.dirty:
-		p.dirty = false
-		p.pane.setText(p.seen)
+}
+
+func (p *Preview) show(text string) {
+	p.seen = text
+	p.pane.setText(text)
+}
+
+func (p *Preview) stop() {
+	if p.cancel != nil {
+		p.cancel()
+		p.cancel = nil
 	}
 }

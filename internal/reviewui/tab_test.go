@@ -23,56 +23,44 @@ type rig struct {
 	t       *testing.T
 	tab     *Tab
 	tt      *ui.Tester
-	posted  chan func()
+	c       *ui.Context
 	results []review.Result
 }
 
 func newRig(t *testing.T, req review.Request) *rig {
 	t.Helper()
-	r := &rig{t: t, posted: make(chan func(), 64)}
+	r := &rig{t: t}
 	r.tab = New(req, Deps{
 		Ctx:       context.Background(),
-		Post:      func(fn func()) { r.posted <- fn },
+		Post:      func(fn func()) { r.c.Post(fn) },
 		Decide:    func(res review.Result) error { r.results = append(r.results, res); return nil },
 		Configure: func(*editor.DiffState, string) {},
 		Language:  func(string, string) *editor.Language { return nil },
 		ReadFile:  func(string) (string, error) { return planText, nil },
 	})
 	t.Cleanup(r.tab.Close)
-	r.tt = ui.NewTester(func(c *ui.Context) {
-		for {
-			select {
-			case fn := <-r.posted:
-				fn()
-				continue
-			default:
-			}
-			break
-		}
-		r.tab.View(c)
+	r.tt = ui.NewTester(func() {
+		r.c = ui.Current()
+		r.tab.View()
 	}, testWidth, testHeight)
-	r.until("the document", func() bool { _, ok := r.tt.Access(diffLabel(req)); return ok })
+	r.until("the document", func() bool { _, ok := r.tt.AccessNamed(diffLabel(req)); return ok })
+	t.Cleanup(func() {
+		if got := r.tt.Untracked(); len(got) != 0 {
+			t.Errorf("untracked reads: %v", got)
+		}
+	})
 	return r
 }
 
 func (r *rig) until(what string, ok func() bool) {
 	r.t.Helper()
-	deadline := time.After(settleLimit)
-	for {
+	for deadline := time.Now().Add(settleLimit); time.Now().Before(deadline); {
 		r.tt.Frame()
 		if ok() {
 			return
 		}
-		if r.tt.FramePending() {
-			continue
-		}
-		select {
-		case fn := <-r.posted:
-			fn()
-		case <-deadline:
-			r.t.Fatalf("waiting for %s; texts: %v", what, r.tt.Texts())
-		}
 	}
+	r.t.Fatalf("waiting for %s; texts: %v", what, r.tt.Texts())
 }
 
 func (r *rig) click(label string) {
@@ -89,7 +77,7 @@ func (r *rig) addGlobalComment(text string) {
 	r.tt.Type(text)
 	r.tt.Frame()
 	r.click(addCommentLabel)
-	r.until("the global comment", func() bool { return r.tt.HasText(text) && !r.tab.panel.open })
+	r.until("the global comment", func() bool { return r.tt.HasText(text) && !r.tab.panel.open() })
 }
 
 func (r *rig) submitInline(text string) review.Annotation {
@@ -97,8 +85,8 @@ func (r *rig) submitInline(text string) review.Annotation {
 	r.tt.Type(text)
 	r.tt.Frame()
 	r.tt.Key(ui.Cmd, ui.KeyEnter)
-	r.until("the inline card", func() bool { return len(r.tab.notes) == 1 && !r.tab.inline.open })
-	return r.tab.notes[0].Annotation
+	r.until("the inline card", func() bool { return len(r.tab.notes.Peek()) == 1 && !r.tab.inline.open() })
+	return r.tab.notes.Peek()[0].Annotation
 }
 
 func diffLabel(req review.Request) string { return "Diff of " + documentName(req) }
@@ -109,14 +97,15 @@ func planRequest() review.Request {
 
 func TestInlineComposerAddsALineAnnotation(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, planRequest())
-	text, ok := r.tt.Access(newTextLabel)
+	text, ok := r.tt.Find(newTextLabel)
 	if !ok {
 		t.Fatalf("no diff text; texts: %v", r.tt.Texts())
 	}
-	x, y := text.Bounds.X+gutterInset, text.Bounds.Y+gutterInset
-	r.tt.Press(x, y)
-	r.tt.Release(x, y)
+	at := ui.Point{X: text.X + gutterInset, Y: text.Y + gutterInset}
+	r.tt.Press(at, 0)
+	r.tt.Release(at)
 	r.until("the composer", func() bool { return r.tt.HasText(review.LineLabel(1, 1)) })
 	if !r.tt.HasText(commentLabel) || !r.tt.HasText(addSuggestionLabel) {
 		t.Fatalf("composer has no comment field; texts: %v", r.tt.Texts())
@@ -133,22 +122,22 @@ func TestInlineComposerAddsALineAnnotation(t *testing.T) {
 
 func TestSelectedTextGetsACommentButton(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, planRequest())
-	text, ok := r.tt.Access(newTextLabel)
+	text, ok := r.tt.Find(newTextLabel)
 	if !ok {
 		t.Fatalf("no diff text; texts: %v", r.tt.Texts())
 	}
 	d := r.tab.states[planFileName]
-	lineY := func(line int) float32 { return text.Bounds.Y + float32(d.LineTop(editor.DiffNew, line)) + gutterInset }
-	end := text.Bounds.X + text.Bounds.W - gutterInset
-	r.tt.Press(end, lineY(3))
-	r.tt.Frame()
-	r.tt.Move(end, lineY(2))
-	r.tt.Frame()
-	r.tt.Release(end, lineY(2))
+	lineAt := func(line int) ui.Point {
+		return ui.Point{X: text.X + text.W - gutterInset, Y: text.Y + float32(d.LineTop(editor.DiffNew, line)) + gutterInset}
+	}
+	r.tt.Press(lineAt(3), 0)
+	r.tt.MoveTo(lineAt(2))
+	r.tt.Release(lineAt(2))
 	r.until("the selection bar", func() bool { _, ok := r.tt.AccessByRole(ui.RoleButton, selectionComment); return ok })
 	r.click(selectionComment)
-	r.until("the composer", func() bool { return r.tab.inline.open })
+	r.until("the composer", func() bool { return r.tab.inline.open() })
 	got := r.submitInline("Merge these steps.")
 	want := review.Annotation{Scope: review.ScopeLine, Path: planFileName, Side: review.SideNew, Start: 3, End: 4, Text: "Merge these steps.", Quote: "\nStep two."}
 	if got != want {
@@ -161,6 +150,7 @@ func TestSelectedTextGetsACommentButton(t *testing.T) {
 
 func TestDecisionSwitchesFromApproveToSendFeedback(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, planRequest())
 	if !r.tt.HasText(approveLabel) || r.tt.HasText(sendLabel) {
 		t.Fatalf("want Approve without annotations; texts: %v", r.tt.Texts())
@@ -181,6 +171,7 @@ func TestDecisionSwitchesFromApproveToSendFeedback(t *testing.T) {
 
 func TestAnnotateWithoutGateOffersNoApproval(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, review.Request{Kind: review.KindAnnotate, Folder: "/p", File: "/p/notes.md"})
 	if r.tt.HasText(approveLabel) {
 		t.Fatalf("Approve shown without -gate; texts: %v", r.tt.Texts())
@@ -193,6 +184,7 @@ func TestAnnotateWithoutGateOffersNoApproval(t *testing.T) {
 
 func TestApproveWithNotesKeepsTheAnnotations(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, review.Request{Kind: review.KindAnnotate, Folder: "/p", File: "/p/notes.md", Gate: true, Notes: true})
 	r.addGlobalComment("Fine, but shorten it later.")
 	r.click(decisionsMenuLabel)
@@ -205,6 +197,7 @@ func TestApproveWithNotesKeepsTheAnnotations(t *testing.T) {
 
 func TestCloseWithAnnotationsAsksFirst(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := newRig(t, planRequest())
 	r.addGlobalComment("Drop step two.")
 	r.click(closeLabel)
@@ -219,4 +212,40 @@ func TestCloseWithAnnotationsAsksFirst(t *testing.T) {
 		t.Fatalf("results = %+v", r.results)
 	}
 	r.until("the final state", func() bool { return r.tt.HasText("Review Closed") })
+}
+
+func TestEditAndDeleteAGlobalComment(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	r := newRig(t, planRequest())
+	r.addGlobalComment("Drop step two.")
+	r.click(editLabel)
+	r.until("the editor", func() bool { return r.tt.HasText(saveCommentLabel) })
+	r.tt.Type(" Now.")
+	r.tt.Frame()
+	r.click(saveCommentLabel)
+	r.until("the edited card", func() bool { return r.tt.HasText("Drop step two. Now.") && !r.tab.panel.open() })
+	if got := r.tab.notes.Peek(); len(got) != 1 || got[0].Text != "Drop step two. Now." {
+		t.Fatalf("notes = %+v", got)
+	}
+	r.click(deleteLabel)
+	r.until("the empty list", func() bool {
+		return len(r.tab.notes.Peek()) == 0 && r.tt.HasText(sidebarHint) && r.tt.HasText(approveLabel)
+	})
+}
+
+func TestFileCommentOpensInTheSidebarAndSaves(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	r := newRig(t, planRequest())
+	r.click(fileCommentLabel)
+	r.until("the file composer", func() bool { return r.tab.panel.open() && r.tt.HasText(planFileName) })
+	r.tt.Type("Split this file.")
+	r.tt.Frame()
+	r.click(addCommentLabel)
+	r.until("the file card", func() bool { return len(r.tab.notes.Peek()) == 1 && !r.tab.panel.open() })
+	want := review.Annotation{Scope: review.ScopeFile, Path: planFileName, Text: "Split this file."}
+	if got := r.tab.notes.Peek()[0].Annotation; got != want {
+		t.Fatalf("annotation = %+v, want %+v", got, want)
+	}
 }

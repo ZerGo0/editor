@@ -15,7 +15,7 @@ func (d *Dialog) accept(row int, side bool) {
 		d.setTab(e.tab)
 	case kindHint:
 		if e.query != "" {
-			d.st.Query, d.selectAll = e.query, false
+			d.st.query.Set(e.query)
 			d.queryChanged()
 		}
 	case kindAction:
@@ -34,10 +34,12 @@ func (d *Dialog) accept(row int, side bool) {
 }
 
 func (d *Dialog) canOpenInFind() bool {
-	switch d.tab {
+	switch d.Tab() {
 	case TabText:
-		return d.text.total > 0 && !d.text.searching && d.text.err == ""
+		r := d.text.live()
+		return r.total > 0 && !r.searching && r.err == ""
 	case TabFiles:
+		d.composed.Get()
 		for _, e := range d.entries {
 			if e.kind == kindFile {
 				return true
@@ -49,13 +51,14 @@ func (d *Dialog) canOpenInFind() bool {
 
 func (d *Dialog) openInFindWindow() {
 	var res FindResults
-	switch d.tab {
+	query := d.st.query.Peek()
+	switch d.Tab() {
 	case TabText:
 		files := slices.Clone(d.text.files)
 		slices.SortFunc(files, func(a, b *FileNode) int { return strings.Compare(a.Rel, b.Rel) })
-		res = FindResults{Title: "Text matches for " + quote(d.st.Query), Files: files, Total: d.text.total}
+		res = FindResults{Title: "Text matches for " + quote(query), Files: files, Total: d.text.total}
 	case TabFiles:
-		res = FindResults{Title: "Files matching " + quote(d.st.Query)}
+		res = FindResults{Title: "Files matching " + quote(query)}
 		for _, e := range d.entries {
 			if e.kind == kindFile {
 				res.Files = append(res.Files, NewFileNode(e.path, relTo(d.env.Host.RootDir(), e.path), nil))

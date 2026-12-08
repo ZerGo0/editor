@@ -13,6 +13,7 @@ import (
 	"github.com/ZerGo0/editor/internal/errtext"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,6 +23,15 @@ const (
 	newFileLabel     = "New File"
 	openFolderLabel  = "Open Folder..."
 	closeWindowLabel = "Close Window"
+
+	scrollNearest s.Alignment = 0
+	noEdgeMargin  float32     = -1
+)
+
+var (
+	boxShape      = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	editSlotShape = s.Of(s.Grow(1), s.Height(s.Fill))
+	editPlacement = ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: -token.RowHeight.Px(), EdgeMargin: noEdgeMargin, MatchWidth: true}
 )
 
 type Paths []string
@@ -44,142 +54,199 @@ type Handlers struct {
 	Marker     func(p string) (count int, tone token.Tone)
 }
 
-func (t *Tree) Focus() {
-	t.focus = true
+type reveal struct {
+	path string
+	row  int
 }
 
-func (t *Tree) View(c *ui.Context, h Handlers) ui.Element {
-	box := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
-	enter := false
+type emptyState struct {
+	filtering bool
+	failed    bool
+	missing   bool
+	message   string
+}
+
+func (t *Tree) Focus() {
+	t.wantFocus.Set(true)
+}
+
+func (t *Tree) View(h Handlers) ui.Element {
+	box := ui.Column().Style(boxShape)
 	box.Children(func() {
-		t.doubleClicked = false
-		t.state.List.Label = func(i int) string { return t.label(t.state.Item(i)) }
-		t.state.List.DragRows = func(rows []int) any {
-			var out Paths
-			for _, i := range rows {
-				if p := t.state.Item(i); !t.isPlaceholder(p) {
-					out = append(out, p)
-				}
-			}
-			if len(out) == 0 {
-				return nil
-			}
-			return out
+		ui.Show(t.find.open, t.findBar)
+		o := list.ViewOptions[node, string]{Label: filesLabel, RowLabel: func(n node) string { return n.access }, Empty: t.empty(h),
+			Select: t.chosen, SelectMany: t.selection, Expanded: t.open}
+		tree := list.Tree(func() []node { return t.decorate(t.shown.Get().roots, h) }, nodeKey,
+			func(n node) []node { return t.decorate(t.shown.Get().kids[n.path], h) }, o,
+			func(n node) list.Item { return t.item(n, h) })
+		tree.ContextMenu(func(m *ui.Menu) { h.Menu(m, t.Root) })
+		tree.OnDrop(func(paths Paths, _ ui.Point) { dropPaths(h, paths, t.Root) })
+		if h.Import != nil {
+			tree.OnFileDrop(func(files []string) { h.Import(files, t.Root) })
 		}
-		if t.find != nil {
-			t.findBar(c)
-		}
-		roots := t.visibleRows(t.Root)
-		t.slotBuilt = false
-		empty := func(c *ui.Context) { t.empty(c, h) }
-		if t.filter() != "" {
-			empty = t.noMatches
-		}
-		outline := list.Tree(c, &t.state, roots, t.visibleRows, list.ViewOptions{Label: filesLabel, Empty: empty},
-			func(p string) list.Item { return t.item(c, p, h) })
-		outline.ContextMenu(func(m *ui.Menu) { h.Menu(m, t.Root) })
-		if paths, ok := ui.Drop[Paths](outline); ok {
-			dropPaths(c, h, paths, t.Root)
-		}
-		if files := outline.DroppedFiles(); len(files) > 0 && h.Import != nil {
-			h.Import(files, t.Root)
-		}
-		enter = outline.Submitted() && !t.doubleClicked
-		t.placeEdit(c, box, h)
+		tree.DragRows(t.dragRows)
+		tree.OnKey(func(k ui.KeyEvent) bool { return t.key(k, h) })
+		t.mount(tree)
 	})
-	t.afterBuild(c, h, enter)
 	return box
 }
 
-func (t *Tree) label(p string) string {
-	if t.isPlaceholder(p) {
-		return t.editLabel()
-	}
-	return t.name(p)
+func nodeKey(n node) string {
+	return n.path
 }
 
-func (t *Tree) empty(c *ui.Context, h Handlers) {
-	if t.rootErr == nil {
-		feedback.Empty(c, feedback.EmptyOptions{Message: emptyMessage, Link: newFileLabel, OnLink: func() { t.StartCreate(t.Root, false, false) }})
-		return
+func (t *Tree) mount(tree *ui.TreeElement[node, string]) {
+	t.list = tree
+	if t.top > 0 {
+		tree.ScrollTo(t.top, s.Start)
 	}
+	ui.Watch(t.wantFocus.Get, func(on, _ bool) {
+		if on {
+			t.wantFocus.Set(false)
+			tree.Focus()
+		}
+	})
+	ui.Watch(func() reveal {
+		p := t.pending.Get()
+		if p == "" {
+			return reveal{}
+		}
+		i, ok := t.shown.Get().index[p]
+		if !ok {
+			i = -1
+		}
+		return reveal{p, i}
+	}, func(r, _ reveal) {
+		if r.path == "" {
+			return
+		}
+		if r.row >= 0 {
+			t.choose(r.path)
+			tree.ScrollTo(r.row, scrollNearest)
+		}
+		t.pending.Set("")
+	})
+	ui.OnCleanup(func() {
+		t.TopRow()
+		t.list = nil
+	})
+}
+
+func (t *Tree) dragRows(rows []int) any {
+	order := t.shown.Peek().order
+	var out Paths
+	for _, i := range rows {
+		if i < len(order) && !order[i].placeholder {
+			out = append(out, order[i].path)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (t *Tree) decorate(nodes []node, h Handlers) []node {
+	if nodes == nil {
+		return nil
+	}
+	e := t.edit.Get()
+	out := make([]node, len(nodes))
+	for i, n := range nodes {
+		n.access = n.name
+		if n.placeholder {
+			n.access = editLabel(e)
+		}
+		n.label, n.matches = tablabel.LTRMatches(n.name, t.matches(n.name))
+		n.muted = t.isCut(n.path) || t.IsIgnored(n.path)
+		n.git = t.gitStatus(n.path)
+		n.editing = e != nil && (n.placeholder || !e.create && e.path == n.path)
+		n.folder = n.placeholder && e.folder
+		if !n.editing && h.Marker != nil && !n.dir {
+			n.count, n.tone = h.Marker(n.path)
+		}
+		out[i] = n
+	}
+	return out
+}
+
+func (t *Tree) empty(h Handlers) func() {
+	return func() {
+		ui.DynamicOn(t.emptyState, func(st emptyState) {
+			switch {
+			case st.filtering:
+				t.noMatches()
+			case !st.failed:
+				feedback.Empty(feedback.EmptyOptions{Message: emptyMessage, Link: newFileLabel, OnLink: func() { t.StartCreate(t.Root, false, false) }})
+			default:
+				t.failed(st, h)
+			}
+		})
+	}
+}
+
+func (t *Tree) emptyState() emptyState {
+	if t.filter() != "" {
+		return emptyState{filtering: true}
+	}
+	err := t.shown.Get().rootErr
+	if err == nil {
+		return emptyState{}
+	}
+	return emptyState{failed: true, missing: errors.Is(err, fs.ErrNotExist), message: errtext.Text(err)}
+}
+
+func (t *Tree) failed(st emptyState, h Handlers) {
 	name := filepath.Base(t.Root)
-	o := feedback.EmptyOptions{Icon: icons.Folder, Title: "Cannot read the folder " + name, Message: errtext.Text(t.rootErr),
+	o := feedback.EmptyOptions{Icon: icons.Folder, Title: "Cannot read the folder " + name, Message: st.message,
 		Action: openFolderLabel, OnAction: h.OpenFolder, Link: closeWindowLabel, OnLink: h.Close}
-	if errors.Is(t.rootErr, fs.ErrNotExist) {
+	if st.missing {
 		o.Title = "The folder " + name + " is no longer available"
 		o.Message = "It was moved, renamed or deleted, or its drive is not connected."
 	}
-	feedback.Empty(c, o)
+	feedback.Empty(o)
 }
 
-func (t *Tree) placeEdit(c *ui.Context, box ui.Element, h Handlers) {
-	if t.edit == nil || !t.slotBuilt {
-		return
+func (t *Tree) key(k ui.KeyEvent, h Handlers) bool {
+	if t.edit.Peek() != nil {
+		return false
 	}
-	if t.slot.W == 0 {
-		c.Invalidate()
-		return
-	}
-	b := box.LayoutBounds()
-	ui.Box(c).Absolute().Left(t.slot.X - b.X).Top(t.slot.Y - b.Y).Width(t.slot.W).Children(func() { t.editInput(c, h) })
-}
-
-func (t *Tree) afterBuild(c *ui.Context, h Handlers, enter bool) {
-	if t.focus {
-		t.focus = false
-		t.state.List.Focus(c)
-	}
-	if t.pending != "" {
-		for i := range t.state.Rows() {
-			if t.state.Item(i) == t.pending {
-				t.choose(i)
-				t.state.List.ScrollIntoView(i)
-				break
-			}
-		}
-		t.pending = ""
-	}
-	if t.edit != nil {
-		return
-	}
-	t.shortcuts(c, h, enter)
-}
-
-func (t *Tree) shortcuts(c *ui.Context, h Handlers, enter bool) {
-	l := &t.state.List
-	key := func(mods ui.Modifiers, k ui.Key) bool { return l.Shortcut(c, mods, k) }
+	is := func(mods ui.Modifiers, key ui.Key) bool { return k.Mods == mods && k.Key == key }
 	p := t.Selected()
 	switch {
-	case key(ui.Cmd, ui.KeyV):
+	case is(ui.Cmd, ui.KeyV):
 		t.paste(t.dirOf(p), h)
 	case p == "":
-	case key(ui.Cmd, ui.KeyDown):
+		return false
+	case is(ui.Cmd, ui.KeyDown):
 		t.activate(p, false, h)
-	case key(0, ui.KeySpace):
+	case is(0, ui.KeySpace):
 		t.activate(p, true, h)
-	case enter || key(0, ui.KeyF2):
+	case is(0, ui.KeyEnter) || is(0, ui.KeyF2):
 		t.StartRename(p)
-	case key(ui.Cmd, ui.KeyBackspace) || key(0, ui.KeyDelete):
+	case is(ui.Cmd, ui.KeyBackspace) || is(0, ui.KeyDelete):
 		h.Trash(t.SelectedPaths())
-	case key(ui.Cmd|ui.Alt, ui.KeyBackspace) || key(ui.Shift, ui.KeyDelete):
+	case is(ui.Cmd|ui.Alt, ui.KeyBackspace) || is(ui.Shift, ui.KeyDelete):
 		h.Delete(t.SelectedPaths())
-	case key(ui.Cmd, ui.KeyC):
+	case is(ui.Cmd, ui.KeyC):
 		t.SetClipboard(t.SelectedPaths(), false)
-	case key(ui.Cmd, ui.KeyX):
+	case is(ui.Cmd, ui.KeyX):
 		t.SetClipboard(t.SelectedPaths(), true)
-	case (t.cut || t.sel.Len() > 1 || t.find != nil) && key(0, ui.KeyEscape):
+	case is(0, ui.KeyEscape) && (t.clip.Peek().cut || t.selection.PeekLen() > 1 || t.find.open.Peek()):
 		t.escape()
+	default:
+		return false
 	}
+	return true
 }
 
 func (t *Tree) escape() {
 	switch {
-	case t.cut:
+	case t.clip.Peek().cut:
 		t.ClearClipboard()
-	case t.sel.Len() > 1 && t.row >= 0 && t.row < t.state.Rows():
-		t.choose(t.row)
-	case t.find != nil:
+	case t.selection.PeekLen() > 1 && t.Selected() != "":
+		t.choose(t.chosen.Peek())
+	case t.find.open.Peek():
 		t.closeFind()
 	}
 }
@@ -195,18 +262,18 @@ func (t *Tree) dirOf(p string) string {
 }
 
 func (t *Tree) paste(dir string, h Handlers) {
-	if len(t.clip) == 0 {
+	c := t.clip.Peek()
+	if len(c.paths) == 0 {
 		return
 	}
-	paths, cut := t.Clipboard()
-	h.Paste(paths, dir, cut)
-	if cut {
+	h.Paste(c.paths, dir, c.cut)
+	if c.cut {
 		t.ClearClipboard()
 	}
 }
 
-func dropPaths(c *ui.Context, h Handlers, paths []string, dir string) {
-	if c.Modifiers()&ui.Alt != 0 && h.Import != nil {
+func dropPaths(h Handlers, paths []string, dir string) {
+	if ui.Current().Modifiers()&ui.Alt != 0 && h.Import != nil {
 		h.Import(paths, dir)
 		return
 	}
@@ -215,70 +282,53 @@ func dropPaths(c *ui.Context, h Handlers, paths []string, dir string) {
 
 func (t *Tree) activate(p string, preview bool, h Handlers) {
 	if t.isDir[p] {
-		t.toggle(p)
+		t.open.Toggle(p)
 		return
 	}
 	h.Open(p, preview, !preview)
 }
 
-func (t *Tree) toggle(p string) {
-	if t.state.Open.Has(p) {
-		t.state.Open.Remove(p)
-		return
-	}
-	t.state.Open.Add(p)
-}
-
-func (t *Tree) item(c *ui.Context, p string, h Handlers) list.Item {
-	dir := t.isDir[p]
-	name := t.name(p)
-	label, matches := tablabel.LTRMatches(name, t.matches(p))
-	it := list.Item{
-		Label:   label,
-		Matches: matches,
-		Leading: func(c *ui.Context) {
-			icons.FileIcon(c, filepath.Base(p), dir || t.isPlaceholder(p) && t.edit.folder, t.state.Open.Has(p), token.IconSize.Px())
-		},
-		Muted: t.isCut(p) || t.IsIgnored(p),
-		Git:   t.gitStatus(p),
-	}
-	if e := t.edit; e != nil && (t.isPlaceholder(p) || !e.create && e.path == p) {
-		it.Content = func(c *ui.Context) {
-			slot := ui.Box(c).Grow(1).FillHeight()
-			t.slot, t.slotBuilt = slot.LayoutBounds(), true
-		}
+func (t *Tree) item(n node, h Handlers) list.Item {
+	p := n.path
+	it := list.Item{Label: n.label, Matches: n.matches, Leading: t.leading(n), Muted: n.muted, Git: n.git}
+	if n.editing {
+		it.Content = func() { t.editSlot(h) }
 		return it
 	}
-	if h.Marker != nil && !dir {
-		it.Count, it.Tone = h.Marker(p)
-	}
+	it.Count, it.Tone = n.count, n.tone
 	if it.Tone != token.ToneNeutral {
 		it.Git = token.GitNone
 	}
 	it.Menu = func(m *ui.Menu) { h.Menu(m, p) }
 	it.OnClick = func() { t.activate(p, true, h) }
-	it.OnDoubleClick = func() {
-		t.doubleClicked = true
-		t.activate(p, false, h)
-	}
-	if !dir {
+	it.OnDoubleClick = func() { t.activate(p, false, h) }
+	if !n.dir {
 		return it
 	}
-	it.Drop = func(row ui.Element) bool {
-		if paths, ok := ui.Drop[Paths](row); ok {
-			dropPaths(c, h, paths, p)
+	it.Drop = func(row ui.Element) func() bool {
+		over := ui.NewSignal(false)
+		row.OnDrop(func(paths Paths, _ ui.Point) { dropPaths(h, paths, p) })
+		row.OnDragOver(func(_ Paths, on bool) { over.Set(on) })
+		if h.Import != nil {
+			row.OnFileDrop(func(files []string) { h.Import(files, p) })
 		}
-		if files := row.DroppedFiles(); len(files) > 0 && h.Import != nil {
-			h.Import(files, p)
-		}
-		_, over := ui.DragOver[Paths](row)
-		return over
+		return over.Get
 	}
 	return it
 }
 
-func (t *Tree) editLabel() string {
-	switch e := t.edit; {
+func (t *Tree) leading(n node) func() {
+	name, size := filepath.Base(n.path), token.IconSize.Px()
+	if !n.dir {
+		return func() { icons.FileIcon(name, n.folder, false, size) }
+	}
+	return func() {
+		ui.DynamicOn(func() bool { return t.open.Has(n.path) }, func(open bool) { icons.FileIcon(name, true, open, size) })
+	}
+}
+
+func editLabel(e *edit) string {
+	switch {
 	case e == nil:
 		return ""
 	case e.create && e.folder:
@@ -289,60 +339,72 @@ func (t *Tree) editLabel() string {
 	return "Rename"
 }
 
-func (t *Tree) editInput(c *ui.Context, h Handlers) ui.Element {
-	e := t.edit
-	label := t.editLabel()
-	t.validate(h)
-	input := field.TextInput(c, label, &e.value, field.InputOptions{Placeholder: label, AutoFocus: true, Error: e.err})
-	if !e.selected && input.Focused() {
-		e.selected = true
-		stem := strings.TrimSuffix(e.value, filepath.Ext(e.value))
-		if stem == "" {
-			stem = e.value
-		}
-		input.SetTextSelection(0, len([]rune(stem)))
+func (t *Tree) editSlot(h Handlers) {
+	e := t.edit.Peek()
+	if e == nil {
+		return
 	}
-	switch {
-	case input.Shortcut(0, ui.KeyEscape):
-		t.CancelEdit()
-		if e.returnFocus {
-			t.focus = false
-			h.Leave()
-		}
-	case input.Submitted():
-		t.commit(h, true)
-	case input.Focused():
-		e.focused = true
-	case e.focused:
-		t.commit(h, false)
-	}
-	return input
+	slot := ui.Box().Style(editSlotShape)
+	ui.AttachTo(slot, editPlacement, func(ui.Element) { t.editInput(e, h) })
 }
 
-func (t *Tree) validate(h Handlers) {
-	e := t.edit
-	if e.checked == e.value {
-		return
+func (t *Tree) editInput(e *edit, h Handlers) {
+	label := editLabel(e)
+	in := field.TextInput(label, e.value, field.InputOptions{Placeholder: label, AutoFocus: true, Error: e.err.Get})
+	in.OnSubmit(func() { t.commit(e, h, true) })
+	in.OnShortcut(0, ui.KeyEscape, func() { t.cancel(e, h) })
+	ui.Watch(e.value.Get, func(v, _ string) { e.err.Set(validate(e, v, h)) })
+	ui.Watch(in.Focused, func(on, was bool) {
+		switch {
+		case on && !e.selected:
+			e.selected = true
+			in.SetTextSelection(0, stemLength(e.value.Peek()))
+		case !on && was:
+			t.commit(e, h, false)
+		}
+	})
+}
+
+func stemLength(name string) int {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	if stem == "" {
+		stem = name
 	}
-	e.checked, e.err = e.value, ""
-	name := strings.TrimSpace(e.value)
+	return len([]rune(stem))
+}
+
+func validate(e *edit, value string, h Handlers) string {
+	name := strings.TrimSpace(value)
 	if h.Validate == nil || name == "" || !e.create && name == filepath.Base(e.path) {
-		return
+		return ""
 	}
 	dir := e.path
 	if !e.create {
 		dir = filepath.Dir(e.path)
 	}
 	if err := h.Validate(dir, name); err != nil {
-		e.err = errtext.Text(err)
+		return errtext.Text(err)
+	}
+	return ""
+}
+
+func (t *Tree) cancel(e *edit, h Handlers) {
+	if t.edit.Peek() != e {
+		return
+	}
+	t.endEdit(!e.returnFocus)
+	if e.returnFocus {
+		h.Leave()
 	}
 }
 
-func (t *Tree) commit(h Handlers, keep bool) {
-	e := t.edit
-	name := strings.TrimSpace(e.value)
+func (t *Tree) commit(e *edit, h Handlers, keep bool) {
+	if t.edit.Peek() != e {
+		return
+	}
+	name := strings.TrimSpace(e.value.Peek())
 	if name == "" || !e.create && name == filepath.Base(e.path) {
-		t.CancelEdit()
+		t.endEdit(keep)
 		return
 	}
 	var err error
@@ -352,20 +414,20 @@ func (t *Tree) commit(h Handlers, keep bool) {
 		err = h.Rename(e.path, name)
 	}
 	if err == nil {
-		t.CancelEdit()
+		t.endEdit(keep)
 		return
 	}
 	if keep {
-		e.err, e.checked = errtext.Text(err), e.value
+		e.err.Set(errtext.Text(err))
 		return
 	}
-	t.CancelEdit()
+	t.endEdit(false)
 	if h.Error != nil {
-		h.Error(t.failTitle(e, name), err)
+		h.Error(failTitle(e, name), err)
 	}
 }
 
-func (t *Tree) failTitle(e *edit, name string) string {
+func failTitle(e *edit, name string) string {
 	if e.create {
 		return "Cannot create " + name
 	}

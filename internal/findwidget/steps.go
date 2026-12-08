@@ -17,28 +17,31 @@ func stepsOf(bindings []editor.Binding) []editor.Binding {
 	return out
 }
 
-func (sh *Shared) Step(pressed func(ui.Modifiers, ui.Key) bool) (backward, ok bool) {
+func (sh *Shared) Step(mods ui.Modifiers, key ui.Key) (backward, ok bool) {
 	steps := defaultSteps
 	if sh != nil && sh.Steps != nil {
 		steps = sh.Steps()
 	}
 	for _, b := range steps {
-		if pressed(b.Mods, b.Key) {
+		if b.Mods == mods && b.Key == key {
 			return b.Command == editor.FindPrevious, true
 		}
 	}
 	return false, false
 }
 
-func stepShortcuts(bar ui.Element, f *editor.FindBar, sh *Shared) {
-	backward, ok := sh.Step(bar.Shortcut)
-	if !ok {
-		return
-	}
-	sh.remember(*f.Query())
-	if backward {
-		f.Previous()
-	} else {
-		f.Next()
-	}
+func stepShortcuts(el ui.Element, f *editor.FindBar, sh *Shared) {
+	el.OnKey(func(k ui.KeyEvent) bool {
+		backward, ok := sh.Step(k.Mods, k.Key)
+		if !ok {
+			return false
+		}
+		sh.remember(f.Query().Peek())
+		if backward {
+			f.Previous()
+		} else {
+			f.Next()
+		}
+		return true
+	})
 }

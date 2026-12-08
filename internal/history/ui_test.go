@@ -30,7 +30,7 @@ type fakeHost struct {
 	mu      sync.Mutex
 	queue   []func()
 	queued  int
-	views   map[string]func(*ui.Context)
+	views   map[string]func()
 	buffers map[string]*editor.Buffer
 	notices []string
 	errs    []string
@@ -39,7 +39,7 @@ type fakeHost struct {
 }
 
 func newFakeHost(root string) *fakeHost {
-	return &fakeHost{root: root, views: map[string]func(*ui.Context){}, buffers: map[string]*editor.Buffer{}}
+	return &fakeHost{root: root, views: map[string]func(){}, buffers: map[string]*editor.Buffer{}}
 }
 
 func (f *fakeHost) RootDir() string                          { return f.root }
@@ -67,7 +67,7 @@ func (f *fakeHost) updates() int {
 	return f.queued
 }
 
-func (f *fakeHost) OpenView(id, _ string, view func(*ui.Context)) { f.views[id] = view }
+func (f *fakeHost) OpenView(id, _ string, view func()) { f.views[id] = view }
 
 func (f *fakeHost) Notify(text string) { f.notices = append(f.notices, text) }
 
@@ -204,6 +204,12 @@ func TestListsVersionsAndEnablesActions(t *testing.T) {
 	}
 	if !e.tt.HasText("just now  7 B") && !e.tt.HasText("just now  9 B") {
 		t.Errorf("version rows missing: %q", e.tt.Texts())
+	}
+	if u := e.tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads %v", u)
+	}
+	if st := e.tt.StaticEffects(); len(st) != 0 {
+		t.Errorf("static effects %v", st)
 	}
 }
 

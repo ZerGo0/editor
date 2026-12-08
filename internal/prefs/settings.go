@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,35 +45,66 @@ const (
 	numberListHint   = "Enter whole numbers separated by commas."
 )
 
+var (
+	stripShape   = s.Of(s.Width(s.Fill), s.NoShrink(true), s.Padding(token.GapStack.Px(), token.PadView.Px()))
+	bodyShape    = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	listShape    = s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Padding(token.GapStack.Px(), token.PadView.Px()))
+	navShape     = s.Of(s.Width(token.SettingsNavWidth.Px()), s.NoShrink(true), s.Height(s.Fill), s.Padding(token.GapStack.Px(), 0), s.BorderWidth(0, token.BorderWidth.Px(), 0, 0))
+	controlShape = s.Of(s.Width(token.SettingsControl.Px()), s.NoShrink(true))
+)
+
 type SettingsView struct {
 	Store          *settings.Store
 	Folder         *settings.Store
 	OpenJSON       func()
 	OpenFolderJSON func()
-	scope          int
-	query          string
-	modified       bool
-	category       int
-	drafts         map[string]string
-	err            string
-	list           ui.ListState
-	nav            ui.ListState
-	matchSel       int
-	width          float32
+	rev            *ui.Signal[int]
+	scope          *ui.Signal[int]
+	query          *ui.Signal[string]
+	modified       *ui.Signal[bool]
+	category       *ui.Signal[int]
+	matchSel       *ui.Signal[int]
+	drafts         *ui.Signal[map[string]string]
+	err            *ui.Signal[string]
+	list           *ui.ListElement[*settings.Def, string]
+	width          viewWidth
 	search         searchFocus
 }
 
+func NewSettingsView(store, folder *settings.Store, openJSON, openFolderJSON func()) *SettingsView {
+	return &SettingsView{
+		Store:          store,
+		Folder:         folder,
+		OpenJSON:       openJSON,
+		OpenFolderJSON: openFolderJSON,
+		rev:            ui.NewSignal(0),
+		scope:          ui.NewSignal(scopeUser),
+		query:          ui.NewSignal(""),
+		modified:       ui.NewSignal(false),
+		category:       ui.NewSignal(0),
+		matchSel:       ui.NewSignal(0),
+		drafts:         ui.NewSignalFunc[map[string]string](nil, maps.Equal),
+		err:            ui.NewSignal(""),
+		search:         newSearchFocus(),
+	}
+}
+
+func (v *SettingsView) Refresh() {
+	v.rev.Set(v.rev.Peek() + 1)
+}
+
 func (v *SettingsView) ShowFolder() {
-	v.scope = scopeFolder
-	v.drafts = nil
+	v.scope.Set(scopeFolder)
+	v.drafts.Set(nil)
 }
 
 func (v *SettingsView) Focus() {
-	v.search.want = true
+	v.search.want.Set(true)
 }
 
 func (v *SettingsView) store() *settings.Store {
-	if v.scope == scopeFolder && v.Folder != nil {
+	v.rev.Get()
+	if v.scope.Get() == scopeFolder && v.Folder != nil {
 		return v.Folder
 	}
 	return v.Store
@@ -79,7 +112,7 @@ func (v *SettingsView) store() *settings.Store {
 
 func (v *SettingsView) openJSON() {
 	open := v.OpenJSON
-	if v.scope == scopeFolder && v.OpenFolderJSON != nil {
+	if v.scope.Peek() == scopeFolder && v.OpenFolderJSON != nil {
 		open = v.OpenFolderJSON
 	}
 	if open != nil {
@@ -88,95 +121,109 @@ func (v *SettingsView) openJSON() {
 }
 
 func (v *SettingsView) filter() settingFilter {
-	f := parseSettingFilter(v.query)
-	f.modified = f.modified || v.modified
+	f := parseSettingFilter(v.query.Get())
+	f.modified = f.modified || v.modified.Get()
 	return f
 }
 
-func (v *SettingsView) View(c *ui.Context) {
-	f := v.filter()
-	defs := v.visible(f)
-	narrow := v.width > 0 && v.width < token.NarrowViewWidth.Px()
-	root := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
+func (v *SettingsView) setDraft(key, text string) {
+	drafts := maps.Clone(v.drafts.Peek())
+	if drafts == nil {
+		drafts = map[string]string{}
+	}
+	drafts[key] = text
+	v.drafts.Set(drafts)
+}
+
+func (v *SettingsView) dropDraft(key string) {
+	if _, ok := v.drafts.Peek()[key]; !ok {
+		return
+	}
+	drafts := maps.Clone(v.drafts.Peek())
+	delete(drafts, key)
+	v.drafts.Set(drafts)
+}
+
+func (v *SettingsView) View() {
+	root := ui.Column().Style(viewShape)
+	v.width = viewWidth(list.ObserveWidth(root))
+	defs := ui.NewMemoFunc(func() []*settings.Def { return v.visible(v.filter()) }, slices.Equal[[]*settings.Def])
+	active := func() bool { return v.filter().active() }
 	root.Children(func() {
-		toolbar(c, settingsLabel, func() {
-			if v.Folder != nil && action.Segmented(c, "Settings scope", &v.scope, []string{"User", "Folder"}, action.SegmentedOptions{}).Changed() {
-				v.drafts, v.err = nil, ""
-			}
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				in := field.SearchInput(c, searchLabel, &v.query, field.SearchOptions{
-					Placeholder: "Search settings by name or ID, @modified, @id:",
-					Toggles:     []field.Toggle{{Icon: icons.Filter, Label: modifiedOnly, On: &v.modified}},
-					ID:          "settings-search",
+		toolbar(settingsLabel, func() {
+			if v.Folder != nil {
+				action.Segmented("Settings scope", v.scope, []string{"User", "Folder"}, action.SegmentedOptions{}).OnChange(func() {
+					v.drafts.Set(nil)
+					v.err.Set("")
 				})
-				v.search.apply(in)
+			}
+			ui.Box().Style(growShape).Children(func() {
+				v.search.bind(field.SearchInput(searchLabel, v.query, field.SearchOptions{
+					Placeholder: "Search settings by name or ID, @modified, @id:",
+					Toggles:     []field.Toggle{{Icon: icons.Filter, Label: modifiedOnly, On: v.modified}},
+					ID:          "settings-search",
+				}))
 			})
-			if openJSONButton(c, settingsJSONOpen, v.width) {
-				v.openJSON()
-			}
+			openJSONButton(settingsJSONOpen, v.width, v.openJSON)
 		})
-		if v.store().Broken {
-			v.brokenBanner(c)
-		} else {
-			problems(c, append(problemTexts(v.store().Errors), nonEmpty(v.err)...))
-		}
-		if narrow && !f.active() {
-			v.categoryPicker(c)
-		}
-		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			if !narrow {
-				v.categories(c, f, defs)
-			}
-			l := ui.List(c, &v.list, len(defs)).Grow(1).FillHeight().MinWidth(0).Padding(token.GapStack.Px(), token.PadView.Px()).Label(settingsLabel)
-			l.Rows(func(r ui.ListRow) { v.row(r.Context, defs[r.Index]) })
-			if len(defs) == 0 {
-				l.Children(func() { v.empty(c, f) })
-			}
+		ui.Show(func() bool { return v.store().Broken }, v.brokenBanner, func() {
+			problems(func() []string { return append(problemTexts(v.store().Errors), nonEmpty(v.err.Get())...) })
 		})
-	})
-	v.width = list.ObserveWidth(c, root)
-}
-
-func (v *SettingsView) brokenBanner(c *ui.Context) {
-	text := filepath.Base(v.store().Path) + brokenSuffix
-	ui.Box(c).FillWidth().Shrink(0).Padding(token.GapStack.Px(), token.PadView.Px()).Children(func() {
-		feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneWarning, Text: text, Action: settingsJSONOpen, OnAction: v.openJSON})
+		ui.Show(func() bool { return v.width.narrow() && !active() }, v.categoryPicker)
+		ui.Row().Style(bodyShape).Children(func() {
+			ui.Show(func() bool { return !v.width.narrow() }, func() { v.categories(defs) })
+			v.list = ui.List(defs, func(d *settings.Def) string { return d.Key }, func(d *settings.Def, _ ui.ListRow) { v.row(d) }).
+				Style(listShape).Label(settingsLabel)
+			v.list.Children(func() { ui.DynamicOn(active, v.empty) })
+		})
 	})
 }
 
-func (v *SettingsView) categoryPicker(c *ui.Context) {
+func (v *SettingsView) brokenBanner() {
+	ui.Box().Style(stripShape).Children(func() {
+		ui.DynamicOn(func() string { return filepath.Base(v.store().Path) }, func(name string) {
+			feedback.Notice(feedback.NoticeOptions{Tone: token.ToneWarning, Text: name + brokenSuffix, Action: settingsJSONOpen, OnAction: v.openJSON})
+		})
+	})
+}
+
+func (v *SettingsView) categoryPicker() {
 	opts := make([]action.Option[int], len(settings.Categories))
 	for i, name := range settings.Categories {
 		opts[i] = action.Option[int]{Value: i, Label: name}
 	}
-	ui.Row(c).FillWidth().Shrink(0).Padding(token.GapStack.Px(), token.PadView.Px()).Children(func() {
-		if action.Select(c, categoriesLabel, &v.category, opts, action.SelectOptions{ID: "category-picker"}).Changed() {
-			v.list.ScrollTo(0, ui.Start)
-		}
+	ui.Row().Style(stripShape).Children(func() {
+		action.Select(categoriesLabel, v.category, opts, action.SelectOptions{ID: "category-picker"}).OnChange(func() {
+			v.list.ScrollTo(0, s.Start)
+		})
 	})
 }
 
-func (v *SettingsView) empty(c *ui.Context, f settingFilter) {
+func (v *SettingsView) empty(active bool) {
 	o := feedback.EmptyOptions{Icon: icons.Search, Title: "No settings found", Message: "No setting matches the search."}
-	if f.active() {
-		o.Action, o.OnAction = "Clear Search", func() { v.query, v.modified = "", false }
+	if active {
+		o.Action, o.OnAction = "Clear Search", func() {
+			v.query.Set("")
+			v.modified.Set(false)
+		}
 	}
-	feedback.Empty(c, o)
+	feedback.Empty(o)
 }
 
 func (v *SettingsView) visible(f settingFilter) []*settings.Def {
 	var out []*settings.Def
-	s := v.store()
-	category := settings.Categories[min(max(v.category, 0), len(settings.Categories)-1)]
+	st := v.store()
+	folder := v.scope.Get() == scopeFolder
+	category := settings.Categories[min(max(v.category.Get(), 0), len(settings.Categories)-1)]
 	for i := range settings.Defs {
 		d := &settings.Defs[i]
-		if v.scope == scopeFolder && d.AppWide {
+		if folder && d.AppWide {
 			continue
 		}
 		if !f.active() && d.Category != category {
 			continue
 		}
-		if f.match(d, s.IsSet(d.Key)) {
+		if f.match(d, st.IsSet(d.Key)) {
 			out = append(out, d)
 		}
 	}
@@ -184,6 +231,7 @@ func (v *SettingsView) visible(f settingFilter) []*settings.Def {
 }
 
 type categoryEntry struct {
+	index int
 	name  string
 	first int
 	count int
@@ -193,7 +241,7 @@ func (v *SettingsView) navEntries(f settingFilter, defs []*settings.Def) []categ
 	if !f.active() {
 		out := make([]categoryEntry, len(settings.Categories))
 		for i, name := range settings.Categories {
-			out[i] = categoryEntry{name: name}
+			out[i] = categoryEntry{index: i, name: name}
 		}
 		return out
 	}
@@ -203,76 +251,79 @@ func (v *SettingsView) navEntries(f settingFilter, defs []*settings.Def) []categ
 			out[j].count++
 			continue
 		}
-		out = append(out, categoryEntry{name: d.Category, first: i, count: 1})
+		out = append(out, categoryEntry{index: len(out), name: d.Category, first: i, count: 1})
 	}
 	return out
 }
 
-func (v *SettingsView) categories(c *ui.Context, f settingFilter, defs []*settings.Def) {
-	p := token.Of(c)
-	entries := v.navEntries(f, defs)
-	if f.active() {
-		v.nav.Selected = &v.matchSel
-		v.matchSel = min(v.matchSel, max(len(entries)-1, 0))
-	} else {
-		v.nav.Selected = &v.category
-	}
-	ui.Column(c).Width(token.SettingsNavWidth.Px()).Shrink(0).FillHeight().Padding(token.GapStack.Px(), 0).
-		BorderWidth(0, token.BorderWidth.Px(), 0, 0).BorderColor(p.Border.Section).Children(func() {
-		list.View(c, &v.nav, len(entries), list.ViewOptions{Label: categoriesLabel}, func(i int) list.Item {
-			e := entries[i]
-			label := e.name
-			if f.active() {
-				label = fmt.Sprintf("%s (%d)", e.name, e.count)
+func (v *SettingsView) categories(defs *ui.Memo[[]*settings.Def]) {
+	p := token.Of()
+	entries := ui.NewMemoFunc(func() []categoryEntry { return v.navEntries(v.filter(), defs.Get()) }, slices.Equal[[]categoryEntry])
+	ui.Watch(func() int { return len(entries.Get()) }, func(n, _ int) {
+		if last := max(n-1, 0); v.matchSel.Peek() > last {
+			v.matchSel.Set(last)
+		}
+	})
+	ui.Column().Style(navShape, s.BorderColor(p.Border.Section)).Children(func() {
+		ui.DynamicOn(func() bool { return v.filter().active() }, func(active bool) {
+			sel := v.category
+			if active {
+				sel = v.matchSel
 			}
-			return list.Item{Label: label, OnClick: func() { v.list.ScrollTo(e.first, ui.Start) }, Rich: func(s list.Style) []ui.Span {
-				if s.Text == p.Text.Primary {
-					s.Text = p.Text.Strong
+			o := list.ViewOptions[categoryEntry, int]{Label: categoriesLabel, Select: sel}
+			list.View(entries, func(e categoryEntry) int { return e.index }, o, func(e categoryEntry) list.Item {
+				label := e.name
+				if active {
+					label = fmt.Sprintf("%s (%d)", e.name, e.count)
 				}
-				return list.Spans(label, nil, s.Text, s.Highlight)
-			}}
+				return list.Item{Label: label, OnClick: func() { v.list.ScrollTo(e.first, s.Start) }, Rich: func(st list.Style) []ui.Span {
+					if st.Text == p.Text.Primary {
+						st.Text = p.Text.Strong
+					}
+					return list.Spans(label, nil, st.Text, st.Highlight)
+				}}
+			})
 		})
 	})
 }
 
-func (v *SettingsView) row(c *ui.Context, d *settings.Def) {
-	s := v.store()
-	modified := s.IsSet(d.Key)
-	o := design.SettingOptions{Category: d.Category, Modified: modified, Menu: func(m *ui.Menu) { v.menu(m, d, modified) }}
-	if v.scope == scopeUser && v.Folder != nil && v.Folder.IsSet(d.Key) {
-		o.Note = overriddenLabel
-	}
-	design.SettingRow(c.Key(d.Key), d.Title, d.Description, o, func() {
-		design.Inline(c, token.GapControl, func() {
-			v.control(c, d)
-			if modified && action.Button(c, resetLabel, action.ButtonOptions{Variant: action.Ghost, Small: true, Icon: icons.Undo, ID: "reset"}).Label(resetLabel+" "+d.Title).Clicked() {
-				v.reset(d)
-			}
+func (v *SettingsView) overridden(d *settings.Def) bool {
+	v.rev.Get()
+	return v.scope.Get() == scopeUser && v.Folder != nil && v.Folder.IsSet(d.Key)
+}
+
+func (v *SettingsView) row(d *settings.Def) {
+	ui.DynamicOn(func() bool { return v.overridden(d) }, func(overridden bool) {
+		modified := func() bool { return v.store().IsSet(d.Key) }
+		o := design.SettingOptions{Category: d.Category, Modified: modified, Menu: func(m *ui.Menu) { v.menu(m, d, modified()) }}
+		if overridden {
+			o.Note = overriddenLabel
+		}
+		design.SettingRow(d.Title, d.Description, o, func() {
+			design.Inline(token.GapControl, func() {
+				v.control(d)
+				ui.Show(modified, func() {
+					action.Button(resetLabel, action.ButtonOptions{Variant: action.Ghost, Small: true, Icon: icons.Undo, ID: "reset"}).
+						Label(resetLabel + " " + d.Title).OnClick(func() { v.reset(d) })
+				})
+			})
 		})
 	})
 }
 
 func (v *SettingsView) menu(m *ui.Menu, d *settings.Def, modified bool) {
-	if m.Item(resetSetting).Disabled(!modified).Chosen() {
-		v.reset(d)
-	}
+	m.Item(resetSetting).Disabled(!modified).OnClick(func() { v.reset(d) })
 	m.Separator()
-	if m.Item(copySettingID).Chosen() {
-		mygo.Clipboard.WriteText(d.Key)
-	}
-	if m.Item(copySettingJSON).Chosen() {
-		v.copyJSON(d)
-	}
+	m.Item(copySettingID).OnClick(func() { mygo.Clipboard.WriteText(d.Key) })
+	m.Item(copySettingJSON).OnClick(func() { v.copyJSON(d) })
 	m.Separator()
-	if m.Item(editInJSONLabel).Chosen() {
-		v.openJSON()
-	}
+	m.Item(editInJSONLabel).OnClick(v.openJSON)
 }
 
 func (v *SettingsView) copyJSON(d *settings.Def) {
 	data, err := json.Marshal(v.store().Value(d.Key))
 	if err != nil {
-		v.err = err.Error()
+		v.err.Set(err.Error())
 		return
 	}
 	mygo.Clipboard.WriteText(strconv.Quote(d.Key) + ": " + string(data))
@@ -280,79 +331,86 @@ func (v *SettingsView) copyJSON(d *settings.Def) {
 
 func (v *SettingsView) reset(d *settings.Def) {
 	v.apply(v.store().Reset(d.Key))
-	delete(v.drafts, d.Key)
+	v.dropDraft(d.Key)
 }
 
-func (v *SettingsView) control(c *ui.Context, d *settings.Def) {
-	s := v.store()
-	off := s.Broken
+func (v *SettingsView) control(d *settings.Def) {
+	off := func() bool { return v.store().Broken }
 	switch d.Kind {
 	case settings.Bool:
-		on := s.Bool(d.Key)
-		if action.Switch(c, "", &on, action.ChoiceOptions{ID: "control", Disabled: off}).Label(d.Title).Description(d.Description).Changed() {
-			v.apply(s.Set(d.Key, on))
-		}
+		on := follow(func() bool { return v.store().Bool(d.Key) })
+		action.Switch("", on, action.ChoiceOptions{ID: "control", Disabled: off}).Label(d.Title).Description(d.Description).
+			OnChange(func() { v.apply(v.store().Set(d.Key, on.Peek())) })
 	case settings.Enum:
-		sel := s.String(d.Key)
+		sel := follow(func() string { return v.store().String(d.Key) })
 		opts := make([]action.Option[string], len(d.Options))
 		for i, o := range d.Options {
 			opts[i] = action.Option[string]{Value: o, Label: d.OptionLabel(o)}
 		}
-		if action.Select(c, d.Title, &sel, opts, action.SelectOptions{ID: "control", Width: token.SettingsControl, Disabled: off}).Description(d.Description).Changed() {
-			v.apply(s.Set(d.Key, sel))
-		}
+		action.Select(d.Title, sel, opts, action.SelectOptions{ID: "control", Width: token.SettingsControl, Disabled: off}).Description(d.Description).
+			OnChange(func() { v.apply(v.store().Set(d.Key, sel.Peek())) })
 	case settings.JSON:
-		if action.Button(c, editInJSONLabel, action.ButtonOptions{ID: "control"}).Label(editInJSONLabel + ": " + d.Title).Description(d.Description).Clicked() {
-			v.openJSON()
-		}
+		action.Button(editInJSONLabel, action.ButtonOptions{ID: "control"}).Label(editInJSONLabel + ": " + d.Title).Description(d.Description).OnClick(v.openJSON)
 	default:
-		v.textControl(c, d)
+		v.textControl(d, off)
 	}
 }
 
-func (v *SettingsView) textControl(c *ui.Context, d *settings.Def) {
-	if v.drafts == nil {
-		v.drafts = map[string]string{}
+func (v *SettingsView) textControl(d *settings.Def, off func() bool) {
+	draft := func() (string, bool) {
+		text, ok := v.drafts.Get()[d.Key]
+		return text, ok
 	}
-	draft, editing := v.drafts[d.Key]
-	if !editing {
-		draft = format(v.store().Value(d.Key))
+	text := follow(func() string {
+		if t, ok := draft(); ok {
+			return t
+		}
+		return format(v.store().Value(d.Key))
+	})
+	problem := func() string {
+		t, ok := draft()
+		if !ok {
+			return ""
+		}
+		if _, err := parse(d, t); err != nil {
+			return err.Error()
+		}
+		return ""
 	}
-	problem := ""
-	if editing {
-		if _, err := parse(d, draft); err != nil {
-			problem = err.Error()
-		}
-	}
-	ui.Box(c).Width(token.SettingsControl.Px()).Shrink(0).Children(func() {
-		input := field.TextInput(c, d.Title, &draft, field.InputOptions{ID: "control", Placeholder: defaultHint(d), Error: problem, Disabled: v.store().Broken}).Description(d.Description)
-		if input.Shortcut(0, ui.KeyEscape) {
-			delete(v.drafts, d.Key)
-			return
-		}
-		if input.Focused() || input.Changed() {
-			v.drafts[d.Key] = draft
-		}
-		if !input.Submitted() && !input.FocusLeft() {
-			return
-		}
-		value, err := parse(d, draft)
+	commit := func() {
+		t := text.Peek()
+		value, err := parse(d, t)
 		if err != nil {
-			v.drafts[d.Key] = draft
+			v.setDraft(d.Key, t)
 			return
 		}
-		delete(v.drafts, d.Key)
-		if format(v.store().Value(d.Key)) != draft {
+		v.dropDraft(d.Key)
+		if format(v.store().Value(d.Key)) != t {
 			v.apply(v.store().Set(d.Key, value))
 		}
+	}
+	ui.Box().Style(controlShape).Children(func() {
+		in := field.TextInput(d.Title, text, field.InputOptions{ID: "control", Placeholder: defaultHint(d), Error: problem, Disabled: off})
+		in.OnChange(func() { v.setDraft(d.Key, text.Peek()) }).OnSubmit(commit)
+		ui.Watch(in.Focused, func(on, was bool) {
+			switch {
+			case on && !was:
+				v.setDraft(d.Key, text.Peek())
+			case was && !on:
+				commit()
+			}
+		})
+		in.OnShortcut(0, ui.KeyEscape, func() { v.dropDraft(d.Key) }).Description(d.Description)
 	})
 }
 
 func (v *SettingsView) apply(err error) {
-	v.err = ""
+	msg := ""
 	if err != nil {
-		v.err = err.Error()
+		msg = err.Error()
 	}
+	v.err.Set(msg)
+	v.Refresh()
 }
 
 func defaultHint(d *settings.Def) string {
