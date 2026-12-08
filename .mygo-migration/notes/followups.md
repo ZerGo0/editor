@@ -5,3 +5,4 @@
 - host.Buffer(path) should read a signal of open documents so views follow open/close.
 - DONE (main): picker.QueryOptions.SelectAll added; finder dialog and recent files use it.
 - multidiff/diffs: in MyGo beta.6, setting d.Wrap then d.Refresh() does not re-wrap a mounted diff; it must remount. Check the same for editor.State (word wrap toggle Alt+Z and the wrap settings) in workspace and make toggling work (remount with ui.DynamicOn keyed on the wrap state if needed).
+- design/list: when a row remounts between the two clicks of a double click (for example a header whose open state is in the row), clicks() calls OnClick on the second click too. prui restored its old 1 s toggle guard. Check the file tree and the other list users that toggle on OnClick in the e2e/QA pass.
