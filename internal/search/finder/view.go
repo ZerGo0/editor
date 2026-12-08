@@ -90,6 +90,10 @@ func (d *Dialog) busy() bool {
 	return d.loading.Get() || d.text.live().searching || d.replacing.Get()
 }
 
+func (d *Dialog) barBusy() bool {
+	return d.showBusy.Get() && (d.loading.Get() || d.replacing.Get() || d.Tab() != TabAll && d.text.live().searching)
+}
+
 func (d *Dialog) View() {
 	ui.Show(d.open.Get, d.mount)
 }
@@ -99,7 +103,7 @@ func (d *Dialog) mount() {
 	d.watchBusy()
 	ui.Watch(d.inputs, d.inputsChanged)
 	ui.Watch(d.text.rev.Get, func(int, int) {
-		if d.text.version != d.shown {
+		if d.text.version != d.shown && !d.rowsFull() {
 			d.compose(d.text.takeRenewed())
 		}
 	})

@@ -35,6 +35,8 @@ const (
 	prefixHelp          = "?"
 )
 
+var modePrefixes = []string{prefixActions, prefixEditorSymbols, prefixSymbols, prefixLine, prefixText, prefixHelp}
+
 const (
 	groupRecentFiles    = "Recent Files"
 	groupFiles          = "Files"
@@ -59,6 +61,7 @@ type Dialog struct {
 	quick     []entry
 	text      textRun
 	shown     int
+	matchRows int
 	gen       int
 	cancel    context.CancelFunc
 	loading   *ui.Signal[bool]
@@ -75,6 +78,7 @@ type Dialog struct {
 	confirm   *ui.Signal[bool]
 	replacing *ui.Signal[bool]
 	focusWith bool
+	selectAll bool
 	replCache replacementCache
 }
 
@@ -102,7 +106,11 @@ func (d *Dialog) Restore(st State) {
 }
 
 func (d *Dialog) Open(tab Tab, seed string) {
-	d.moved = false
+	d.show(tab, seed, !slices.Contains(modePrefixes, seed))
+}
+
+func (d *Dialog) show(tab Tab, seed string, selectAll bool) {
+	d.selectAll, d.moved = selectAll, false
 	d.tab.Set(int(tab))
 	if seed != "" {
 		d.st.query.Set(seed)
@@ -116,7 +124,7 @@ func (d *Dialog) OpenReplace(seed string) {
 	shown := d.withField.Valid()
 	d.focusWith = !shown
 	d.st.showReplace.Set(true)
-	d.Open(TabText, seed)
+	d.show(TabText, seed, false)
 	if shown {
 		d.withField.Focus()
 	}
@@ -319,6 +327,7 @@ func (d *Dialog) compose(renewed bool) {
 		entries = append(slices.Clone(d.quick), d.textEntries(allSectionLimit, groupText)...)
 	}
 	d.labelMatches(entries)
+	d.matchRows = countMatches(entries)
 	d.entries = entries
 	d.rows, d.rowEntry = d.rowsOf(entries)
 	fresh := renewed && !d.loading.Peek() && d.resultsOf != d.searched
@@ -356,6 +365,24 @@ fill:
 		out = append(out, entry{kind: kindMore, group: group, tab: TabText, label: moreLabel(extra, "match", "matches")})
 	}
 	return out
+}
+
+func countMatches(entries []entry) int {
+	n := 0
+	for _, e := range entries {
+		if e.kind == kindMatch {
+			n++
+		}
+	}
+	return n
+}
+
+func (d *Dialog) rowsFull() bool {
+	limit := textRowLimit
+	if d.Tab() == TabAll {
+		limit = allSectionLimit
+	}
+	return d.text.searching && !d.text.fresh && !d.text.renewed && d.matchRows >= limit
 }
 
 func moreLabel(n int, one, many string) string {

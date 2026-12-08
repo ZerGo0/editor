@@ -40,6 +40,7 @@ type textRun struct {
 	cancel    context.CancelFunc
 	gen       int
 	pending   []textsearch.FileResult
+	spare     []textsearch.FileResult
 	scheduled bool
 
 	files     []*FileNode
@@ -167,7 +168,7 @@ func (r *textRun) start(req textRequest) {
 	opts := textsearch.Options{Root: r.root(), Overlay: textsearch.SnapshotOverlay(r.overlay()), Limit: limit}
 	source := r.fileSource(m, req)
 	applog.Go(func() {
-		opts.Files = source(ctx)
+		opts.Files, opts.Rels = source(ctx)
 		stats, err := textsearch.Search(ctx, m, opts, func(fr textsearch.FileResult) { r.enqueue(gen, fr) })
 		if err != nil && ctx.Err() != nil {
 			return
@@ -176,7 +177,7 @@ func (r *textRun) start(req textRequest) {
 	})
 }
 
-func (r *textRun) fileSource(m *textsearch.Matcher, req textRequest) func(ctx context.Context) []string {
+func (r *textRun) fileSource(m *textsearch.Matcher, req textRequest) func(ctx context.Context) (files, rels []string) {
 	root := r.root()
 	dir := root
 	if req.Directory != "" {
@@ -190,14 +191,18 @@ func (r *textRun) fileSource(m *textsearch.Matcher, req textRequest) func(ctx co
 	}
 	if !req.NonProject && r.env.useIgnoreFiles() && r.env.Files != nil {
 		index := r.env.Files
-		return func(ctx context.Context) []string {
-			if rels, ready := index.Paths(); ready {
-				return inDir(absPaths(root, rels))
+		return func(ctx context.Context) ([]string, []string) {
+			rels, ready := index.Paths()
+			if !ready {
+				return inDir(walkAbs(ctx, root, m)), nil
 			}
-			return inDir(walkAbs(ctx, root, m))
+			if dir == root {
+				return nil, rels
+			}
+			return inDir(absPaths(root, rels)), nil
 		}
 	}
-	return func(ctx context.Context) []string { return inDir(walkAbs(ctx, root, m)) }
+	return func(ctx context.Context) ([]string, []string) { return inDir(walkAbs(ctx, root, m)), nil }
 }
 
 func walkAbs(ctx context.Context, root string, m *textsearch.Matcher) []string {
@@ -235,7 +240,7 @@ func (r *textRun) takePending(gen int) ([]textsearch.FileResult, bool) {
 		return nil, false
 	}
 	out := r.pending
-	r.pending, r.scheduled = nil, false
+	r.pending, r.spare, r.scheduled = r.spare[:0], nil, false
 	return out, true
 }
 
@@ -250,8 +255,16 @@ func (r *textRun) flush(gen int) {
 		r.files = append(r.files, NewFileNode(fr.Path, relTo(r.root(), fr.Path), fr.Matches))
 		r.total += len(fr.Matches)
 	}
+	r.recycle(batch)
 	r.version++
 	r.changed()
+}
+
+func (r *textRun) recycle(batch []textsearch.FileResult) {
+	clear(batch)
+	r.mu.Lock()
+	r.spare = batch[:0]
+	r.mu.Unlock()
 }
 
 func (r *textRun) replaceIfFresh() {

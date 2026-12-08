@@ -53,9 +53,11 @@ func (d *Dialog) queryFields(tab Tab) {
 		action.ExpandButton(toggleReplaceLabel, showReplace.Get, action.IconOptions{KeepFocus: true}).OnClick(func() { showReplace.Set(!showReplace.Peek()) })
 		toggles = findwidget.Toggles(d.st.matchCase, d.st.wholeWord, d.st.regex)
 	}
+	selectAll := d.selectAll
+	d.selectAll = false
 	ui.Column().Style(queryFieldShape).Children(func() {
-		in := picker.Query(ui.Untrack(d.label), d.st.query, picker.QueryOptions{Placeholder: placeholder(tab), SelectAll: true, Toggles: toggles, Error: d.queryError,
-			Busy: d.showBusy.Get, NoAutoFocus: d.focusWith, Multiline: text, TabMovesFocus: text, OnKeys: d.handleKeys})
+		in := picker.Query(ui.Untrack(d.label), d.st.query, picker.QueryOptions{Placeholder: placeholder(tab), SelectAll: selectAll, Toggles: toggles, Error: d.queryError,
+			Busy: d.barBusy, NoAutoFocus: d.focusWith, Multiline: text, TabMovesFocus: text, OnKeys: d.handleKeys})
 		d.field.Set(in.Label(d.label))
 		if text {
 			ui.Show(d.st.showReplace.Get, d.replaceRow)

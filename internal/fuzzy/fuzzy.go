@@ -1,6 +1,7 @@
 package fuzzy
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -45,13 +46,14 @@ func Find(pattern, text string) (Match, bool) {
 }
 
 type normalized struct {
-	runes  []rune
-	origin []int
+	runes     []rune
+	origin    []int
+	positions []int
 }
 
 func (n *normalized) set(s string) {
 	n.runes, n.origin = n.runes[:0], n.origin[:0]
-	if norm.NFC.IsNormalString(s) {
+	if isASCII(s) || norm.NFC.IsNormalString(s) {
 		for _, r := range s {
 			n.runes = append(n.runes, r)
 		}
@@ -75,8 +77,17 @@ func (n *normalized) set(s string) {
 	}
 }
 
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 func (n *normalized) match(terms []term) (Match, bool) {
-	m, ok := matchText(terms, n.runes)
+	m, ok := matchText(terms, n.runes, &n.positions)
 	if !ok || n.origin == nil || len(m.Positions) == 0 {
 		return m, ok
 	}
@@ -89,14 +100,15 @@ func (n *normalized) match(terms []term) (Match, bool) {
 
 func Filter(pattern string, n int, text func(i int) string) []Result {
 	terms := parse(pattern)
-	results := make([]Result, 0, n)
 	if len(terms) == 0 {
+		results := make([]Result, 0, n)
 		for i := 0; i < n; i++ {
 			results = append(results, Result{Index: i})
 		}
 		return results
 	}
-	lengths := make([]int, 0, n)
+	var results []Result
+	var lengths []int
 	var buf normalized
 	for i := 0; i < n; i++ {
 		s := text(i)
@@ -160,7 +172,7 @@ func fold(r rune) rune {
 	return unicode.ToLower(unicode.ToUpper(r))
 }
 
-func matchText(terms []term, text []rune) (Match, bool) {
+func matchText(terms []term, text []rune, scratch *[]int) (Match, bool) {
 	if len(terms) == 0 {
 		return Match{}, true
 	}
@@ -168,7 +180,8 @@ func matchText(terms []term, text []rune) (Match, bool) {
 	for _, t := range terms {
 		total += len(t.runes)
 	}
-	positions := make([]int, total)
+	positions := slices.Grow((*scratch)[:0], total)[:total]
+	*scratch = positions
 	lastSeparator := lastIndex(text, pathSeparator)
 	score, offset := 0, 0
 	for _, t := range terms {
@@ -184,7 +197,7 @@ func matchText(terms []term, text []rune) (Match, bool) {
 		sort.Ints(positions)
 		positions = dedupe(positions)
 	}
-	return Match{Score: score, Positions: positions}, true
+	return Match{Score: score, Positions: slices.Clone(positions)}, true
 }
 
 func matchTerm(t term, text []rune, lastSeparator int, dst []int) (int, bool) {

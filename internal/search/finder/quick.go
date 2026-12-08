@@ -40,7 +40,7 @@ func (d *Dialog) quickInput() quickInput {
 			in.recent, in.other = d.env.Commands()
 		}
 	case TabFiles:
-		in.active = d.activeDocument()
+		in.active = d.activeDocument(wantsDocument(in.query))
 		if in.query == "" {
 			in.current = in.active.path
 		}
@@ -48,14 +48,18 @@ func (d *Dialog) quickInput() quickInput {
 	return in
 }
 
-func (d *Dialog) activeDocument() activeDoc {
+func wantsDocument(query string) bool {
+	return strings.HasPrefix(query, prefixEditorSymbols) || strings.HasPrefix(query, prefixLine)
+}
+
+func (d *Dialog) activeDocument(withText bool) activeDoc {
 	h := d.env.Host
 	path := h.ActivePath()
 	if path == "" {
 		return activeDoc{}
 	}
 	buf := h.Buffer(path)
-	if buf == nil {
+	if buf == nil || !withText {
 		return activeDoc{path: path}
 	}
 	text := buf.String()
@@ -227,6 +231,11 @@ func helpEntries() []entry {
 }
 
 func relTo(root, p string) string {
+	if len(p) > len(root) && p[len(root)] == filepath.Separator && strings.HasPrefix(p, root) {
+		if rest := p[len(root)+1:]; filepath.IsLocal(rest) && filepath.Clean(rest) == rest {
+			return filepath.ToSlash(rest)
+		}
+	}
 	if r, err := filepath.Rel(root, p); err == nil && filepath.IsLocal(r) {
 		return filepath.ToSlash(r)
 	}

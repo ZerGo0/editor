@@ -167,7 +167,7 @@ func Results(st *ResultsState, o ResultsOptions) {
 		RowHeight(token.RowHeight.Px()).SelectionColor(s.Transparent).KeepFocus().
 		Label(o.Label).Style(resultsShape, size)
 	if o.Empty != nil {
-		l.Children(o.Empty)
+		l.Children(func() { ui.Show(func() bool { return len(st.rows.Get()) == 0 }, o.Empty) })
 	}
 	st.list = l
 	ui.OnCleanup(func() {
