@@ -12,7 +12,7 @@ Read [docs/design.md](docs/design.md) before you change UI, and load the `design
 ## Tests
 
 - While you work, run targeted tests: `go test ./internal/<pkg>/ -run '<Test>'` and `cd e2e && go test -tags e2e -count=1 -run '<Test>' ./`. Run the full suites once, at the end.
-- Time budgets on an idle machine: unit tests (`go test ./...`) under 8 s, full E2E suite under 60 s. Keep tests under them: no fixed sleeps (wait for an event or a node), no app launch per subtest unless the state must be fresh, build a fixture once and copy it.
+- Time budgets on an idle machine: unit tests (`go test ./...`) under 8 s, full E2E suite under 60 s, stress and latency tests (`task test:perf`, which `task test:e2e` runs after the E2E suite) under 70 s. Keep tests under them: no fixed sleeps (wait for an event or a node), no app launch per subtest unless the state must be fresh, build a fixture once and copy it.
 - Mark independent tests `t.Parallel()`. In `e2e`, pass per-app environment through `LaunchEnv`, never `t.Setenv`; `NewDemoProject` returns a private copy of a fixture that is built once.
 - Find the slowest tests: `go test -json ./... | jq -r 'select(.Test and .Action=="pass") | "\(.Elapsed)\t\(.Package)\t\(.Test)"' | sort -rn | head -20`, or add `-v` for timings. Use the same pipe in `e2e` with `-tags e2e -count=1`.
 
