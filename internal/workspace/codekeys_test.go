@@ -345,8 +345,8 @@ func TestCodeKeyLabelsShowInPaletteRowsAndShortcutHints(t *testing.T) {
 func TestCodeKeyMenuItemShowsItsKeyWithoutClaimingAShortcut(t *testing.T) {
 	w, _, ran := codeKeyHarness(t, []string{codeCommand}, []keymap.Entry{{Key: "f13", Command: codeCommand}})
 	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Button(c, "menu").PopoverMenuButton(func(m *ui.Menu) { w.commandItem(m, "Run It", codeCommand) }, ui.PopoverMenuButtonOptions{Open: &open})
+	tt := ui.NewTester(func() {
+		ui.Button("menu").PopoverMenuButton(func(m *ui.Menu) { w.commandItem(m, "Run It", codeCommand) }, ui.PopoverMenuButtonOptions{Open: &open})
 	}, testWideW, testViewH)
 	tt.Frame()
 	tt.Frame()

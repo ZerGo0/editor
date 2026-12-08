@@ -99,21 +99,21 @@ func (w *Workspace) focusPullRequests() bool {
 	return w.prs.FocusList()
 }
 
-func (w *Workspace) githubStatusItems(c *ui.Context) {
+func (w *Workspace) githubStatusItems() {
 	if w.prs != nil {
-		w.prs.StatusItems(c)
+		w.prs.StatusItems()
 	}
 	if w.issues != nil {
-		w.issues.StatusItems(c)
+		w.issues.StatusItems()
 	}
 }
 
-func (w *Workspace) githubView(c *ui.Context) {
+func (w *Workspace) githubView() {
 	if w.prs == nil || w.issues == nil {
-		detail.Loading(c, loadingLabel)
+		detail.Loading(loadingLabel)
 		return
 	}
-	if w.prs.StateView(c) {
+	if w.prs.StateView() {
 		return
 	}
 	if w.githubPanes.Collapsed == nil {
@@ -122,7 +122,7 @@ func (w *Workspace) githubView(c *ui.Context) {
 			w.githubPanes.Collapsed[id] = w.tools.collapsed[id]
 		}
 	}
-	pane.Stack(c, &w.githubPanes, []pane.Pane{
+	pane.Stack(&w.githubPanes, []pane.Pane{
 		{ID: sectionPullRequests, Title: w.prs.Title(), Count: w.prs.Badge(), Actions: w.prs.SideActions, Body: w.prs.SideView},
 		{ID: sectionIssues, Title: w.issues.Title(), Count: w.issues.Badge(), Actions: w.issues.SideActions, Body: w.issues.SideView},
 		{ID: sectionNotifications, Title: w.prs.NotificationsTitle(), Count: w.prs.NotificationsBadge(), Actions: w.prs.NotificationsActions,
@@ -158,9 +158,9 @@ func (w *Workspace) todoMenu(m *ui.Menu, path string, e insights.Entry) {
 		return
 	}
 	m.Separator()
-	if m.Item("Create Issue from TODO").Chosen() {
+	m.Item("Create Issue from TODO").OnClick(func() {
 		w.issues.CreateFromTODO(path, e.Line, e.Detail)
-	}
+	})
 }
 
 func (w *Workspace) githubEditorItems(m *ui.Menu) {

@@ -11,7 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/settings"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -45,11 +45,11 @@ func (w *Workspace) initBrackets() {
 	w.brackets = bracketState{scans: map[string]*bracketScan{}, views: map[*editor.State]bracketView{}}
 }
 
-func bracketPalette(p *token.Palette) []ui.Color {
-	return []ui.Color{p.Severity.Warning, p.Accent.Base, p.Severity.Success}
+func bracketPalette(p *token.Palette) []s.Color {
+	return []s.Color{p.Severity.Warning, p.Accent.Base, p.Severity.Success}
 }
 
-func (w *Workspace) colorBrackets(c *ui.Context, tab *layout.Tab) ([]editor.Replacement, bool) {
+func (w *Workspace) colorBrackets(tab *layout.Tab) ([]editor.Replacement, bool) {
 	st := tab.Editor
 	buf := st.Buffer
 	lang := buf.Language()
@@ -73,7 +73,7 @@ func (w *Workspace) colorBrackets(c *ui.Context, tab *layout.Tab) ([]editor.Repl
 		}
 	}
 	first, last := st.VisibleLines()
-	t := token.Of(c)
+	t := token.Of()
 	v, ok := w.brackets.views[st]
 	if ok && v.version == version && v.lang == lang && v.dark == t.Dark && first >= v.from && last <= v.to {
 		return nil, false

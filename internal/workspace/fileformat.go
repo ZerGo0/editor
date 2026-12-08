@@ -65,24 +65,25 @@ func (w *Workspace) indentMenu(m *ui.Menu, tab *layout.Tab) {
 		w.indents[tab.Path] = o
 		w.focusTab = tab
 	}
-	if m.Item("Indent Using Spaces").Radio(!cur.tabs).Chosen() {
+	m.Item("Indent Using Spaces").Radio(!cur.tabs).OnClick(func() {
 		set(indentOverride{tabs: false, size: cur.size})
-	}
-	if m.Item("Indent Using Tabs").Radio(cur.tabs).Chosen() {
+	})
+	m.Item("Indent Using Tabs").Radio(cur.tabs).OnClick(func() {
 		set(indentOverride{tabs: true, size: cur.size})
-	}
+	})
 	m.Separator()
 	for _, n := range tabSizes {
-		if m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).Chosen() {
+		m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).OnClick(func() {
 			set(indentOverride{tabs: cur.tabs, size: n})
-		}
+		})
 	}
 	if _, ok := w.indents[tab.Path]; ok {
 		m.Separator()
-		if m.Item("Reset to Settings").Chosen() {
+		// TODO(mygo 1.0): this handler changes w.focusTab, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item("Reset to Settings").OnClick(func() {
 			delete(w.indents, tab.Path)
 			w.focusTab = tab
-		}
+		})
 	}
 }
 
@@ -90,6 +91,7 @@ func (w *Workspace) lineEndingMenu(m *ui.Menu, tab *layout.Tab) {
 	buf := tab.Editor.Buffer
 	cur := buf.LineEnding()
 	for _, end := range []string{lineFeed, carriageReturnLF} {
+		// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
 		if m.Item(lineEndingNames[end]).Radio(cur == end).Disabled(tab.Editor.ReadOnly).Chosen() && cur != end {
 			buf.SetLineEnding(end)
 			w.focusTab = tab

@@ -91,10 +91,11 @@ func expandQuery(query string, repo github.Remote) string {
 }
 
 func (p *PRs) rebuildCustom() {
+	side := p.side.Peek()
 	custom := make([]*section, 0, len(p.queries))
 	for i, q := range p.queries {
 		var prev *section
-		for _, old := range p.side.custom {
+		for _, old := range side.custom.Peek() {
 			if old.title == q.Label && old.query == q.Query {
 				prev = old
 			}
@@ -103,9 +104,11 @@ func (p *PRs) rebuildCustom() {
 			custom = append(custom, prev)
 			continue
 		}
-		custom = append(custom, &section{id: fmt.Sprintf("query-%d", i), title: q.Label, query: q.Query, opts: github.ListOptions{Query: expandQuery(q.Query, p.repo)}})
+		sec := newSection(fmt.Sprintf("query-%d", i), q.Label, false)
+		sec.query, sec.opts = q.Query, github.ListOptions{Query: expandQuery(q.Query, p.repo)}
+		custom = append(custom, sec)
 	}
-	p.side.custom = custom
+	side.custom.Set(custom)
 }
 
 func (p *PRs) persistQueries() {

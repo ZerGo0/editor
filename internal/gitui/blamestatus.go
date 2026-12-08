@@ -11,7 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -52,8 +52,8 @@ func (l lineBlame) committed() bool {
 	return l.line.OID != ""
 }
 
-func (g *Git) BlameStatusItem(c *ui.Context) {
-	s := g.settings
+func (g *Git) BlameStatusItem() {
+	s := g.settings.Get()
 	if !s.BlameStatusBar && !s.BlameDecoration {
 		g.decorateBlame(nil, "")
 		return
@@ -85,11 +85,11 @@ func (g *Git) BlameStatusItem(c *ui.Context) {
 		oid := b.line.OID
 		opts.OnClick = func() { g.openCommitOID(oid) }
 	}
-	chrome.StatusItem(c, text, opts)
+	chrome.StatusItem(text, opts)
 }
 
 func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
-	if !g.ready() || g.snap.status == nil || g.snap.status.OID == "" || st == nil || st.Buffer == nil || path == "" {
+	if !g.ready() || g.status() == nil || g.status().OID == "" || st == nil || st.Buffer == nil || path == "" {
 		return lineBlame{}, false
 	}
 	rel, ok := g.paths.rel(path)
@@ -97,7 +97,7 @@ func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
 		return lineBlame{}, false
 	}
 	cb := &g.caret
-	if !g.loadCaretBlame(rel, g.snap.status.OID) || cb.failed {
+	if !g.loadCaretBlame(rel, g.status().OID) || cb.failed {
 		return lineBlame{}, false
 	}
 	buf, line := st.Buffer, st.CursorPos().Line
@@ -209,7 +209,7 @@ func (g *Git) annotatedState(st *editor.State) bool {
 }
 
 func (g *Git) shortHashLength() int {
-	return max(g.settings.ShortHashLength, defaultShortHashLength)
+	return max(g.settings.Get().ShortHashLength, defaultShortHashLength)
 }
 
 func (g *Git) formatBlame(template string, bl git.BlameLine, now time.Time) string {

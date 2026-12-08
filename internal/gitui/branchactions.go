@@ -40,7 +40,7 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 	cur := g.currentBranch()
 	curLabel := quoted(g.headLabel())
 	name := quoted(e.name)
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	sep := branchAction{separator: true}
 	var acts []branchAction
 	add := func(a ...branchAction) { acts = append(acts, a...) }
@@ -63,7 +63,7 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 	}
 	add(
 		sep,
-		branchAction{label: "Compare with " + curLabel, disabled: cur == "" && g.snap.status == nil, run: func() { g.compareBranches(headRev, e.name) }},
+		branchAction{label: "Compare with " + curLabel, disabled: cur == "" && g.status() == nil, run: func() { g.compareBranches(headRev, e.name) }},
 		branchAction{label: "Show Diff with Working Tree", run: func() { g.compareWithLocal(e.name) }},
 		sep,
 	)
@@ -95,18 +95,18 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 }
 
 func (g *Git) defaultRemote() string {
-	if st := g.snap.status; st != nil && st.Upstream != "" {
+	if st := g.status(); st != nil && st.Upstream != "" {
 		if remote, _, ok := strings.Cut(st.Upstream, "/"); ok {
 			return remote
 		}
 	}
-	for _, r := range g.snap.remotes {
+	for _, r := range g.remoteList() {
 		if r.Name == defaultRemoteName {
 			return r.Name
 		}
 	}
-	if len(g.snap.remotes) > 0 {
-		return g.snap.remotes[0].Name
+	if len(g.remoteList()) > 0 {
+		return g.remoteList()[0].Name
 	}
 	return ""
 }
@@ -134,7 +134,7 @@ func classifyCheckout(err error) checkoutBlock {
 func (b checkoutBlock) blocked() bool { return b.dirty || b.path != "" }
 
 func (g *Git) trackingBranch(remoteBranch string) string {
-	for _, b := range g.snap.branches {
+	for _, b := range g.branchList() {
 		if !b.Remote && b.Upstream == remoteBranch {
 			return b.Name
 		}
@@ -213,7 +213,7 @@ func (g *Git) offerDirtyCheckout(t checkoutTarget) {
 }
 
 func (g *Git) cleanAllThen(done func()) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
@@ -306,7 +306,7 @@ func (g *Git) openMerge() {
 
 func (g *Git) openRebasePicker() {
 	q := refQuery{kinds: []branchKind{kindLocal, kindRemote}, skip: g.currentRefSkip()}
-	if st := g.snap.status; st != nil {
+	if st := g.status(); st != nil {
 		q.upstream = st.Upstream
 	}
 	g.openRefs(refSpec{

@@ -9,7 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -39,7 +39,7 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 		want  string
 	}{
 		{"a tool tab opened first", func(w *Workspace, root string) {
-			w.OpenView(toolViewID, "Tool", func(c *ui.Context) {})
+			w.OpenView(toolViewID, "Tool", func() {})
 			w.OpenFile(filepath.Join(root, "a.go"), false, true)
 			w.OpenFile(filepath.Join(root, "b.go"), false, true)
 			w.active.Active = w.active.Find(filepath.Join(root, "a.go"))
@@ -47,7 +47,7 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 		{"an active tool tab", func(w *Workspace, root string) {
 			w.OpenFile(filepath.Join(root, "a.go"), false, true)
 			w.OpenFile(filepath.Join(root, "b.go"), false, true)
-			w.OpenView(toolViewID, "Tool", func(c *ui.Context) {})
+			w.OpenView(toolViewID, "Tool", func() {})
 		}, "b.go"},
 	}
 	for _, tt := range tests {
@@ -128,9 +128,9 @@ func TestRestoredToolTabsComeBackThroughTheirRestorer(t *testing.T) {
 	}}}}
 	w, _ := stateWorkspace(t, saved)
 	var titles []string
-	w.RestoreViews("tool:", func(id, title string) (func(c *ui.Context), bool) {
+	w.RestoreViews("tool:", func(id, title string) (func(), bool) {
 		titles = append(titles, id+"="+title)
-		return func(c *ui.Context) {}, true
+		return func() {}, true
 	})
 	w.dropUnrestoredViews()
 	if !slices.Equal(titles, []string{toolViewID + "=Tool"}) {

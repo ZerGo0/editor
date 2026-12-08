@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,41 +49,64 @@ func dropPlaceAt(x, y, w, h float32) dropPlace {
 	return dropPlace{true, layout.Down}
 }
 
-func dropOverlay(c *ui.Context, p dropPlace) {
-	box := ui.Box(c).Absolute().Background(token.Of(c).List.Drop).PassThrough()
+func dropOverlay(p dropPlace) {
+	// TODO(mygo 1.0): .Background(token.Of().List.Drop) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	box := ui.Box().Style(s.Position(s.Absolute), s.Background(token.Of().List.Drop)).PassThrough(true)
 	if !p.split {
+		// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 		box.Top(0).Left(0).Right(0).Bottom(0)
 		return
 	}
 	switch p.side {
 	case layout.Left:
+		// TODO(mygo 1.0): .WidthPercent is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 		box.Top(0).Left(0).Bottom(0).WidthPercent(dropSplitShare)
 	case layout.Right:
+		// TODO(mygo 1.0): .WidthPercent is an attribute now: put s.Width(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 		box.Top(0).Right(0).Bottom(0).WidthPercent(dropSplitShare)
 	case layout.Up:
+		// TODO(mygo 1.0): .HeightPercent is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Top is an attribute now: put s.Top(…) in the element's Style, given a signal or a function of the state
 		box.Top(0).Left(0).Right(0).HeightPercent(dropSplitShare)
 	default:
+		// TODO(mygo 1.0): .HeightPercent is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Bottom is an attribute now: put s.Bottom(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
+		// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
 		box.Left(0).Right(0).Bottom(0).HeightPercent(dropSplitShare)
 	}
 }
 
-func copyHeld(c *ui.Context) bool {
+func copyHeld() bool {
+	c := ui.Current()
 	return c.Modifiers()&ui.Alt != 0
 }
 
-func (w *Workspace) areaDrop(c *ui.Context, area ui.Element, g *layout.Group) {
-	copying := copyHeld(c)
+func (w *Workspace) areaDrop(area ui.Element, g *layout.Group) {
+	copying := copyHeld()
 	place := func(v any) (dropPlace, bool) {
 		if d, ok := v.(tabDrag); ok && d.group == g && len(g.Tabs) == 1 && !copying {
 			return dropPlace{}, false
 		}
+		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
 		x, y, _ := area.PointerPosition()
 		b := area.Bounds()
 		return dropPlaceAt(x, y, b.W, b.H), true
 	}
 	if v := draggedOver(area); v != nil {
 		if p, ok := place(v); ok {
-			dropOverlay(c, p)
+			dropOverlay(p)
 		}
 	}
 	if v := droppedValue(area); v != nil {
@@ -90,12 +114,14 @@ func (w *Workspace) areaDrop(c *ui.Context, area ui.Element, g *layout.Group) {
 			w.queueDrop(v, dropRequest{group: g, at: layout.AfterActive, place: p, copying: copying})
 		}
 	}
+	// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
 	if files := area.DroppedFiles(); len(files) > 0 {
 		w.dropFiles(files, dropRequest{group: g, at: layout.AfterActive})
 	}
 }
 
-func (w *Workspace) tabStripDrop(c *ui.Context, el ui.Element, g *layout.Group, at int) chrome.DropMark {
+func (w *Workspace) tabStripDrop(el ui.Element, g *layout.Group, at int) chrome.DropMark {
+	// TODO(mygo 1.0): DroppedFiles() is gone: use .OnFileDrop(func(files []string) { … })
 	over, dropped, files := draggedOver(el), droppedValue(el), el.DroppedFiles()
 	if over == nil && dropped == nil && len(files) == 0 {
 		return chrome.DropNone
@@ -105,7 +131,7 @@ func (w *Workspace) tabStripDrop(c *ui.Context, el ui.Element, g *layout.Group, 
 		at++
 		mark = chrome.DropAfter
 	}
-	req := dropRequest{group: g, at: at, copying: copyHeld(c)}
+	req := dropRequest{group: g, at: at, copying: copyHeld()}
 	if dropped != nil {
 		w.queueDrop(dropped, req)
 	}
@@ -178,6 +204,7 @@ func (w *Workspace) openDropped(g *layout.Group, files []string) {
 }
 
 func droppedValue(el ui.Element) any {
+	// TODO(mygo 1.0): ui.Drop is gone: use el.OnDrop(func(v T, at ui.Point) { … })
 	if v, ok := ui.Drop[any](el); ok && isWorkbenchDrag(v) {
 		return v
 	}
@@ -185,6 +212,7 @@ func droppedValue(el ui.Element) any {
 }
 
 func draggedOver(el ui.Element) any {
+	// TODO(mygo 1.0): ui.DragOver is gone: use el.OnDragOver(func(v T, over bool) { … })
 	if v, ok := ui.DragOver[any](el); ok && isWorkbenchDrag(v) {
 		return v
 	}

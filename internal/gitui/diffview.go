@@ -17,6 +17,7 @@ import (
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/plural"
 	"github.com/ZerGo0/editor/internal/viewer"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -80,10 +81,10 @@ func (g *Git) openSingleDiff(src diffSource, preview, focus bool) {
 }
 
 type viewOpener interface {
-	OpenViewWith(id, title string, view func(c *ui.Context), preview, focus bool)
+	OpenViewWith(id, title string, view func(), preview, focus bool)
 }
 
-func (g *Git) openView(id, title string, view func(c *ui.Context), preview, focus bool) {
+func (g *Git) openView(id, title string, view func(), preview, focus bool) {
 	if o, ok := g.h.(viewOpener); ok {
 		o.OpenViewWith(id, title, view, preview, focus)
 		return
@@ -182,8 +183,8 @@ func (t *diffTab) dropState() {
 	t.state, t.engine, t.live, t.liveBuf = nil, nil, false, nil
 }
 
-func (t *diffTab) view(c *ui.Context) {
-	if t.g.unavailable(c) {
+func (t *diffTab) view() {
+	if t.g.unavailable() {
 		return
 	}
 	if t.state == nil && t.media == nil && !t.loading && t.err == nil {
@@ -196,26 +197,28 @@ func (t *diffTab) view(c *ui.Context) {
 	if t.engine != nil {
 		t.engine.Refresh()
 	}
-	col := ui.Column(c).Fill()
+	col := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 	t.focused = col.FocusWithin()
 	col.Children(func() {
 		before := currentDiffChoice(t.layout)
-		t.toolbar(c)
+		t.toolbar()
 		t.g.noteDiffChoice(before, t.layout)
-		t.body(c)
+		t.body()
 	})
 }
 
-func (t *diffTab) body(c *ui.Context) {
+func (t *diffTab) body() {
+	c := ui.Current()
 	switch {
 	case t.err != nil && (errors.As(t.err, new(viewer.Notice)) || errors.Is(t.err, errTooLarge)):
-		emptyState(c, "Cannot show the diff", t.err.Error())
+		emptyState("Cannot show the diff", t.err.Error())
 	case t.err != nil:
-		errorState(c, "Cannot load the diff", t.err, t.load)
+		errorState("Cannot load the diff", t.err, t.load)
 	case t.media != nil:
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		t.media.View(c.Key("media")).Grow(1).FillWidth().MinHeight(0)
 	case t.state == nil || !t.engine.Ready():
-		feedback.DiffSkeleton(c, "Loading diff", multidiff.CountUnknown, multidiff.CountUnknown, t.configure)
+		feedback.DiffSkeleton("Loading diff", multidiff.CountUnknown, multidiff.CountUnknown, t.configure)
 	default:
 		t.configure(t.state)
 		t.state.HunkActions = t.ops.enabled() && !t.engine.Filtered()
@@ -225,7 +228,7 @@ func (t *diffTab) body(c *ui.Context) {
 			t.focus = false
 		}
 		split := t.state.SplitPercent
-		t.diffWithBars(c)
+		t.diffWithBars()
 		if t.state.SplitPercent != split {
 			t.g.layout.DiffSplit = t.state.SplitPercent
 		}
@@ -238,64 +241,64 @@ func (t *diffTab) configure(d *editor.DiffState) {
 	t.g.diffOpts.apply(d)
 }
 
-func (t *diffTab) toolbar(c *ui.Context) {
-	toolbarRow(c, "Diff Toolbar", func() {
-		secondary(c, t.src.path).SingleLine().Shrink(1).MinWidth(0).TruncateStart().Tooltip(t.src.path)
+func (t *diffTab) toolbar() {
+	toolbarRow("Diff Toolbar", func() {
+		secondary(t.src.path).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).TruncateStart().Tooltip(t.src.path)
 		if t.loading {
-			feedback.Spinner(c, "Loading diff")
+			feedback.Spinner("Loading diff")
 		}
-		design.Spacer(c)
+		design.Spacer()
 		if d := t.state; d != nil {
 			added, deleted := d.Stats()
-			secondary(c, fmt.Sprintf("+%d \u2212%d", added, deleted)).SingleLine().Shrink(0)
+			secondary(fmt.Sprintf("+%d \u2212%d", added, deleted)).Style(s.SingleLine(true), s.NoShrink(true))
 			hunks := d.Hunks()
 			i, _ := d.CurrentHunk()
 			label := plural.Count(len(hunks), "change", "changes")
 			if i >= 0 && len(hunks) > 0 {
 				label = fmt.Sprintf("%d of %d", i+1, len(hunks))
 			}
-			secondary(c, label).SingleLine().Shrink(0)
-			t.changeButton(c, previousChangeCommand, "Previous Change", icons.ChevronUp, -1)
-			t.changeButton(c, nextChangeCommand, "Next Change", icons.ChevronDown, 1)
+			secondary(label).Style(s.SingleLine(true), s.NoShrink(true))
+			t.changeButton(previousChangeCommand, "Previous Change", icons.ChevronUp, -1)
+			t.changeButton(nextChangeCommand, "Next Change", icons.ChevronDown, 1)
 		}
-		pane.Separator(c, true)
-		action.Segmented(c, "Diff Layout", &t.layout, layoutNames, action.SegmentedOptions{})
-		diffModeControls(c, t.engine)
+		pane.Separator(true)
+		action.Segmented("Diff Layout", &t.layout, layoutNames, action.SegmentedOptions{})
+		diffModeControls(t.engine)
 		if t.engine != nil && t.engine.Filtered() && (t.live || t.ops.enabled()) {
-			secondary(c, readOnlyNote).SingleLine().Shrink(0)
+			secondary(readOnlyNote).Style(s.SingleLine(true), s.NoShrink(true))
 		}
-		t.g.diffOptionsButton(c)
-		t.fileActions(c)
-		action.CommandIconButton(c, icons.File, openFileCommand)
-		if iconButton(c, "Reload Diff", icons.Refresh, t.loading) {
+		t.g.diffOptionsButton()
+		t.fileActions()
+		action.CommandIconButton(icons.File, openFileCommand)
+		if iconButton("Reload Diff", icons.Refresh, t.loading) {
 			t.load()
 		}
 	})
 }
 
-func (t *diffTab) fileActions(c *ui.Context) {
+func (t *diffTab) fileActions() {
 	g, rel := t.g, t.src.path
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	switch t.src.kind {
 	case diffWorkTree, diffUntracked:
-		if iconButton(c, "Stage Changes", icons.Plus, busy) {
+		if iconButton("Stage Changes", icons.Plus, busy) {
 			g.doSimple("Stage", func(ctx context.Context, r repo) error { return r.StageFiles(ctx, rel) }, t.load)
 		}
 	case diffStaged:
-		if iconButton(c, "Unstage Changes", icons.Minus, busy) {
+		if iconButton("Unstage Changes", icons.Minus, busy) {
 			g.doSimple("Unstage", func(ctx context.Context, r repo) error { return r.UnstageFiles(ctx, rel) }, t.load)
 		}
 	}
 	switch t.src.kind {
 	case diffWorkTree:
-		rangeMenu(c, stageSelectedRangesCommand, revertSelectedRangesCommand)
+		rangeMenu(stageSelectedRangesCommand, revertSelectedRangesCommand)
 	case diffStaged:
-		rangeMenu(c, unstageSelectedRangesCommand)
+		rangeMenu(unstageSelectedRangesCommand)
 	}
 }
 
-func rangeMenu(c *ui.Context, ids ...string) {
-	action.MenuIconButton(c, icons.More, moreActionsLabel, action.IconOptions{}, func(m *ui.Menu) {
+func rangeMenu(ids ...string) {
+	action.MenuIconButton(icons.More, moreActionsLabel, action.IconOptions{}, func(m *ui.Menu) {
 		for _, id := range ids {
 			action.CommandItem(m, id)
 		}

@@ -16,7 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -112,7 +112,7 @@ func (h *fakeHost) ActiveEditor() *editor.State    { return h.editor }
 func (h *fakeHost) UserDataDir() string            { return h.root }
 func (h *fakeHost) Buffer(p string) *editor.Buffer { return h.buffers[p] }
 
-func (h *fakeHost) OpenView(id, title string, _ func(c *ui.Context)) { h.views[id] = title }
+func (h *fakeHost) OpenView(id, title string, _ func()) { h.views[id] = title }
 
 func (h *fakeHost) Language(string, string) *editor.Language { return nil }
 func (h *fakeHost) ConfigureEditor(*editor.State, string)    {}
@@ -453,7 +453,7 @@ func newFakeGitOn(t *testing.T, r *fakeRepo, h *fakeHost) (*Git, *fakeHost) {
 	}
 	g := newGit(h, d)
 	t.Cleanup(g.Close)
-	h.drain(t, func() bool { return g.ready() && g.snap.status != nil })
+	h.drain(t, func() bool { return g.ready() && g.status() != nil })
 	return g, h
 }
 

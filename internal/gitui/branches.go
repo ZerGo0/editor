@@ -126,8 +126,8 @@ func (g *Git) openRefs(spec refSpec) {
 	s.input, s.actions = quickinput.State{}, quickinput.State{}
 	s.tags, s.tagsErr = nil, nil
 	s.spec = spec
-	if spec.withHead && g.snap.status != nil {
-		s.spec.query.head = g.snap.status.OID
+	if spec.withHead && g.status() != nil {
+		s.spec.query.head = g.status().OID
 	}
 	g.refreshNow()
 	needTags := spec.items == nil && slices.Contains(spec.query.kinds, kindTag)
@@ -153,7 +153,7 @@ func (g *Git) loadTags() {
 
 func (g *Git) currentRefSkip() map[string]bool {
 	skip := map[string]bool{}
-	if st := g.snap.status; st != nil {
+	if st := g.status(); st != nil {
 		if st.Branch != "" {
 			skip[st.Branch] = true
 		}
@@ -164,7 +164,8 @@ func (g *Git) currentRefSkip() map[string]bool {
 	return skip
 }
 
-func (g *Git) pickRows(c *ui.Context) []pickRow {
+func (g *Git) pickRows() []pickRow {
+	c := ui.Current()
 	s := &g.branches
 	text := strings.TrimSpace(s.query)
 	if s.spec.items != nil {
@@ -185,7 +186,7 @@ func (g *Git) pickRows(c *ui.Context) []pickRow {
 	q.text = s.query
 	var picks []pickRow
 	group := ""
-	for _, e := range buildBranchEntries(g.snap.branches, s.tags, q) {
+	for _, e := range buildBranchEntries(g.branchList(), s.tags, q) {
 		if e.header {
 			group = e.title
 			continue
@@ -273,7 +274,7 @@ func refShortHash(oid string) string {
 	return oid
 }
 
-func (g *Git) branchesPopup(c *ui.Context) {
+func (g *Git) branchesPopup() {
 	s := &g.branches
 	if !s.open {
 		return
@@ -283,10 +284,10 @@ func (g *Git) branchesPopup(c *ui.Context) {
 		return
 	}
 	if s.page != nil {
-		g.branchPage(c, *s.page)
+		g.branchPage(*s.page)
 		return
 	}
-	rows := g.pickRows(c)
+	rows := g.pickRows()
 	items := make([]quickinput.Item, len(rows))
 	for i, row := range rows {
 		items[i] = row.item
@@ -295,7 +296,7 @@ func (g *Git) branchesPopup(c *ui.Context) {
 	if s.tagsErr != nil {
 		empty = "Cannot load tags: " + s.tagsErr.Error()
 	}
-	res := quickinput.View(c, s.spec.title, &s.input, items, quickinput.Options{Placeholder: s.spec.placeholder, Busy: g.busy != "", Empty: empty})
+	res := quickinput.View(s.spec.title, &s.input, items, quickinput.Options{Placeholder: s.spec.placeholder, Busy: g.busy.Get() != "", Empty: empty})
 	s.query = s.input.Query
 	switch {
 	case res.Closed:
@@ -310,7 +311,7 @@ func (g *Git) branchesPopup(c *ui.Context) {
 	}
 }
 
-func (g *Git) branchPage(c *ui.Context, e branchEntry) {
+func (g *Git) branchPage(e branchEntry) {
 	s := &g.branches
 	var acts []branchAction
 	for _, a := range g.branchActions(e) {
@@ -328,7 +329,7 @@ func (g *Git) branchPage(c *ui.Context, e branchEntry) {
 		shown = append(shown, a)
 		items = append(items, quickinput.Item{Label: a.label})
 	}
-	res := quickinput.View(c, e.name, &s.actions, items, quickinput.Options{Placeholder: "Choose an action for " + e.name})
+	res := quickinput.View(e.name, &s.actions, items, quickinput.Options{Placeholder: "Choose an action for " + e.name})
 	switch {
 	case res.Closed:
 		s.page = nil

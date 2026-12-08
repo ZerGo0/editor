@@ -23,9 +23,9 @@ func TestTrafficLightsCentreInTitleBar(t *testing.T) {
 func TestCommandCenterIsCenteredFromTheFirstFrame(t *testing.T) {
 	w, _ := newGuardBed(t)
 	var laidOut []ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		w.View(c)
-		laidOut = append(laidOut, chrome.CommandCenterBounds(c))
+	tt := ui.NewTester(func() {
+		w.View()
+		laidOut = append(laidOut, chrome.CommandCenterBounds())
 	}, testWideW, testViewH)
 	tt.Frame()
 	first, settled := laidOut[1], laidOut[len(laidOut)-1]

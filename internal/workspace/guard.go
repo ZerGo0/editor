@@ -4,7 +4,6 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/workspace/notices"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -17,9 +16,9 @@ const (
 	panicLoopDetail  = "Save your changes, then close the window and open the folder again."
 )
 
-func (w *Workspace) View(c *ui.Context) {
+func (w *Workspace) View() {
 	defer applog.Recover("window view", w.viewPanicked)
-	w.view(c)
+	w.view()
 	w.failedBuilds = 0
 }
 

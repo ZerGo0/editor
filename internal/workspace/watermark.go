@@ -5,6 +5,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/resources"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,21 +23,28 @@ var watermarkHints = []watermarkHint{
 	{label: "Open Settings", command: "workbench.action.openSettings"},
 }
 
-func (w *Workspace) watermark(c *ui.Context) {
-	ui.Column(c).Grow(1).FillWidth().Center().Gap(token.GapSection.Px()).Role(ui.RoleRegion).Label(watermarkLabel).Children(func() {
+func (w *Workspace) watermark() {
+	// TODO(mygo 1.0): .Gap(token.GapSection.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(token.GapSection.Px())).Role(ui.RoleRegion).Label(watermarkLabel).Children(func() {
 		if logo := resources.Logo(); logo != nil {
-			ui.Image(c, logo).Size(token.WatermarkLogoSize.Px(), token.WatermarkLogoSize.Px()).Opacity(token.OpacityDisabled.Value()).
+			// TODO(mygo 1.0): .Size(token.WatermarkLogoSize.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Opacity(token.OpacityDisabled.Value()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Opacity(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Image(logo).Style(s.Width(token.WatermarkLogoSize.Px()), s.Height(token.WatermarkLogoSize.Px()), s.Opacity(token.OpacityDisabled.Value())).
 				AccessHidden(true)
 		}
-		ui.Column(c).Width(token.WatermarkWidth.Px()).Gap(token.GapStack.Px()).Children(func() {
+		// TODO(mygo 1.0): .Width(token.WatermarkWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(token.GapStack.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(s.Width(token.WatermarkWidth.Px()), s.Gap(token.GapStack.Px())).Children(func() {
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, h := range watermarkHints {
 				keys := w.keyLabel(h.command)
 				if keys == "" {
 					continue
 				}
-				ui.Row(c).FillWidth().Gap(token.GapGroup.Px()).AlignItems(ui.Center).Children(func() {
-					design.Text(c, h.label, token.TextLabel).Grow(1).Basis(0).TextAlign(ui.End).SingleLine()
-					ui.Row(c).Grow(1).Basis(0).Children(func() { badge.Keys(c, keys) })
+				// TODO(mygo 1.0): .Gap(token.GapGroup.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(token.GapGroup.Px()), s.Align(s.Center)).Children(func() {
+					design.Text(h.label, token.TextLabel).Grow(1).Basis(0).TextAlign(s.End).SingleLine()
+					ui.Row().Style(s.Grow(1), s.Basis(0)).Children(func() { badge.Keys(keys) })
 				})
 			}
 		})

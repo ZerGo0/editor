@@ -26,7 +26,7 @@ func (w *Workspace) ask(title, action, value string, submit func(string) error) 
 	w.prompt = prompt{open: true, title: title, action: action, value: value, submit: submit}
 }
 
-func (w *Workspace) promptView(c *ui.Context) {
+func (w *Workspace) promptView() {
 	p := &w.prompt
 	if !p.open {
 		return
@@ -34,13 +34,14 @@ func (w *Workspace) promptView(c *ui.Context) {
 	if p.err != "" && p.value != p.failed {
 		p.err = ""
 	}
-	dialog.Modal(c, &p.open, p.title, dialog.Options{}, func() {
-		input := field.TextInput(c, p.title, &p.value, field.InputOptions{AutoFocus: true, Error: p.err})
+	dialog.Modal(&p.open, p.title, dialog.Options{}, func() {
+		input := field.TextInput(p.title, &p.value, field.InputOptions{AutoFocus: true, Error: p.err})
 		var ok, cancel ui.Element
-		dialog.Actions(c, func() {
-			cancel = action.Button(c, cancelLabel, action.ButtonOptions{})
-			ok = action.Button(c, p.action, action.ButtonOptions{Variant: action.Primary})
+		dialog.Actions(func() {
+			cancel = action.Button(cancelLabel, action.ButtonOptions{})
+			ok = action.Button(p.action, action.ButtonOptions{Variant: action.Primary})
 		})
+		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		switch {
 		case cancel.Clicked():
 			p.open = false

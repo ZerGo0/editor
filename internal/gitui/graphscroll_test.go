@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/git"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,7 +41,7 @@ func addGraphCommit(r *fakeRepo, ahead int) {
 func settleGraph(t *testing.T, g *Git, h *fakeHost, tt *ui.Tester, done func() bool) {
 	t.Helper()
 	g.refreshNow()
-	h.drain(t, func() bool { tt.Frame(); return !g.refresh.running && !g.graph.loading && done() })
+	h.drain(t, func() bool { tt.Frame(); return !g.refresh.running && !g.graph.loading.Get() && done() })
 	tt.Frame()
 	tt.Frame()
 }
@@ -52,7 +53,7 @@ func openScrolledGraph(t *testing.T, scroll bool) (*Git, *fakeHost, *fakeRepo, *
 	tt := ui.NewTester(g.SideView, sideWidth, sideHeightPx)
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText(graphTopSubject) })
 	if scroll {
-		g.graph.list.ScrollTo(graphScrollTarget, ui.Start)
+		g.graph.list.ScrollTo(graphScrollTarget, s.Start)
 		tt.Frame()
 		tt.Frame()
 	}
@@ -61,10 +62,11 @@ func openScrolledGraph(t *testing.T, scroll bool) (*Git, *fakeHost, *fakeRepo, *
 
 func TestGraphAtTopShowsNewCommitsOnTop(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	g, h, r, tt := openScrolledGraph(t, false)
 	addGraphCommit(r, 1)
 	settleGraph(t, g, h, tt, func() bool { return tt.HasText(graphNewCommit) })
-	if g.graph.outdated {
+	if g.graph.outdated.Get() {
 		t.Fatal("graph at the top marked outdated")
 	}
 	if first, _ := g.graph.list.Visible(); first != 0 {
@@ -74,15 +76,16 @@ func TestGraphAtTopShowsNewCommitsOnTop(t *testing.T) {
 
 func TestGraphScrolledKeepsPlaceUntilRefresh(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	g, h, r, tt := openScrolledGraph(t, true)
 	before, _ := g.graph.list.Visible()
 	if before == 0 {
 		t.Fatal("graph did not scroll")
 	}
-	subject := g.graph.commits[before].Subject
+	subject := g.graph.data.Get().commits[before].Subject
 	addGraphCommit(r, 1)
-	settleGraph(t, g, h, tt, func() bool { return g.graph.outdated })
-	if after, _ := g.graph.list.Visible(); after != before || g.graph.commits[after].Subject != subject {
+	settleGraph(t, g, h, tt, func() bool { return g.graph.outdated.Get() })
+	if after, _ := g.graph.list.Visible(); after != before || g.graph.data.Get().commits[after].Subject != subject {
 		t.Fatalf("first visible row moved from %d to %d", before, after)
 	}
 	if tt.HasText(graphNewCommit) {
@@ -92,7 +95,7 @@ func TestGraphScrolledKeepsPlaceUntilRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText(graphNewCommit) })
-	if g.graph.outdated {
+	if g.graph.outdated.Get() {
 		t.Fatal("graph still outdated after refresh")
 	}
 	if first, _ := g.graph.list.Visible(); first != 0 {

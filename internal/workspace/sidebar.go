@@ -16,6 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,40 +31,44 @@ const (
 	unsavedLabel     = "Unsaved changes"
 )
 
-func (w *Workspace) sidebar(c *ui.Context) {
-	p := token.Of(c)
-	side := ui.Column(c).Fill().Background(p.Layer.SideBar).BorderWidth(0, token.BorderWidth.Px(), 0, 0).BorderColor(p.Border.Default).
+func (w *Workspace) sidebar() {
+	p := token.Of()
+	// TODO(mygo 1.0): .Background(p.Layer.SideBar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderWidth(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderColor(p.Border.Default) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	side := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.Layer.SideBar), style.BorderColor(p.Border.Default), style.BorderWidth(0, token.BorderWidth.Px(), 0, 0)).
 		Role(ui.RoleRegion).Label(sideBarLabel)
 	w.focus.side = side.FocusWithin()
 	v := findView(w.tools.sideViews, w.tools.side)
 	side.Children(func() {
-		w.activityBar(c, v, side.Hovered() || w.focus.side)
+		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+		w.activityBar(v, side.Hovered() || w.focus.side)
 		if v == nil {
 			return
 		}
-		ui.Column(c.Key("view-" + v.id)).Grow(1).FillWidth().MinHeight(0).Role(ui.RoleRegion).Label(v.title).Children(func() { v.view(c) })
+		ui.Column().Key("view-"+v.id).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Role(ui.RoleRegion).Label(v.title).Children(func() { v.view() })
 	})
 }
 
-func (w *Workspace) explorerView(c *ui.Context) {
+func (w *Workspace) explorerView() {
 	w.autoReveal()
 	s := &w.explorerPanes
 	if s.Collapsed == nil {
 		s.Collapsed = map[string]bool{}
 	}
 	s.Collapsed[openEditorsPane], s.Collapsed[foldersPane] = !w.tools.openEditors, w.tools.explorerCollapsed
-	pane.Stack(c, s, []pane.Pane{
+	pane.Stack(s, []pane.Pane{
 		{ID: openEditorsPane, Title: openEditorsTitle, Actions: w.openEditorsActions, Body: w.openEditorsView},
-		{ID: foldersPane, Title: w.Name, Actions: w.explorerActions, Body: func(c *ui.Context) { w.tree.View(c, filetreeHandlers(w)) }},
+		{ID: foldersPane, Title: w.Name, Actions: w.explorerActions, Body: func() { w.tree.View(filetreeHandlers(w)) }},
 	})
 	w.tools.openEditors, w.tools.explorerCollapsed = !s.Collapsed[openEditorsPane], s.Collapsed[foldersPane]
 }
 
-func (w *Workspace) explorerActions(c *ui.Context) {
-	w.iconButton(c, icons.FileAdd, "New File...", "explorer.newFile", false, w.NewFile)
-	w.iconButton(c, icons.FolderAdd, "New Folder...", "explorer.newFolder", false, w.NewFolder)
-	w.iconButton(c, icons.Refresh, "Refresh Explorer", "", false, w.RefreshExplorer)
-	w.iconButton(c, icons.CollapseAll, "Collapse Folders in Explorer", "", false, w.tree.CollapseAll)
+func (w *Workspace) explorerActions() {
+	w.iconButton(icons.FileAdd, "New File...", "explorer.newFile", false, w.NewFile)
+	w.iconButton(icons.FolderAdd, "New Folder...", "explorer.newFolder", false, w.NewFolder)
+	w.iconButton(icons.Refresh, "Refresh Explorer", "", false, w.RefreshExplorer)
+	w.iconButton(icons.CollapseAll, "Collapse Folders in Explorer", "", false, w.tree.CollapseAll)
 }
 
 func (w *Workspace) autoReveal() {
@@ -92,17 +97,17 @@ func (w *Workspace) openEditors() []openEditor {
 	return out
 }
 
-func (w *Workspace) openEditorsActions(c *ui.Context) {
-	w.iconButton(c, icons.Check, "Save All", "workbench.action.files.saveAll", false, w.SaveAll)
-	w.iconButton(c, icons.ClearAll, "Close All Editors", "workbench.action.closeAllEditors", false, w.CloseAllEditors)
+func (w *Workspace) openEditorsActions() {
+	w.iconButton(icons.Check, "Save All", "workbench.action.files.saveAll", false, w.SaveAll)
+	w.iconButton(icons.ClearAll, "Close All Editors", "workbench.action.closeAllEditors", false, w.CloseAllEditors)
 }
 
-func (w *Workspace) openEditorsView(c *ui.Context) {
+func (w *Workspace) openEditorsView() {
 	entries := w.openEditors()
 	labels := w.tabLabels()
 	w.tools.openList.Selected = &w.tools.openRow
-	l := list.View(c, &w.tools.openList, len(entries), list.ViewOptions{Label: openEditorsTitle, RowLabel: func(i int) string { return w.tabTitle(entries[i].tab.Path) }, Empty: func(c *ui.Context) {
-		feedback.Empty(c, feedback.EmptyOptions{Message: watermarkLabel})
+	l := list.View(&w.tools.openList, len(entries), list.ViewOptions{Label: openEditorsTitle, RowLabel: func(i int) string { return w.tabTitle(entries[i].tab.Path) }, Empty: func() {
+		feedback.Empty(feedback.EmptyOptions{Message: watermarkLabel})
 	}}, func(i int) list.Item {
 		e := entries[i]
 		name := w.tabTitle(e.tab.Path)
@@ -111,33 +116,38 @@ func (w *Workspace) openEditorsView(c *ui.Context) {
 		it := list.Item{
 			Label:       tablabel.LTR(name),
 			Description: labels[e.tab.Path],
-			Leading:     func(c *ui.Context) { w.tabIcon(c, e.tab.Path) },
+			Leading:     func() { w.tabIcon(e.tab.Path) },
 			Tooltip:     w.tabTooltip(e.tab.Path),
 			OnClick:     func() { w.activate(e.group, e.tab) },
 			OnAuxClick:  func() { w.requestClose(e.group, []*layout.Tab{e.tab}) },
 			Menu:        func(m *ui.Menu) { w.tabMenu(m, e.group, e.tab) },
-			Actions: func(c *ui.Context) {
-				if action.IconButton(c, icons.Close, "Close "+name, action.IconOptions{ID: "close-open-editor", Tooltip: "Close"}).Clicked() {
+			Actions: func() {
+				if action.IconButton(icons.Close, "Close "+name, action.IconOptions{ID: "close-open-editor", Tooltip: "Close"}).Clicked() {
 					w.requestClose(e.group, []*layout.Tab{e.tab})
 				}
 			},
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if dirty {
-			it.Trailing = func(c *ui.Context) {
-				ui.Box(c).Size(token.DirtyDotSize.Px(), token.DirtyDotSize.Px()).Radius(token.RadiusPill.Px()).
-					Background(token.Of(c).Text.Primary).Label(unsavedLabel)
+			it.Trailing = func() {
+				// TODO(mygo 1.0): .Size(token.DirtyDotSize.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Radius(token.RadiusPill.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .Background(token.Of().Text.Primary) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Box().Style(style.Width(token.DirtyDotSize.Px()), style.Height(token.DirtyDotSize.Px()), style.Radius(token.RadiusPill.Px()), style.Background(token.Of().Text.Primary)).Label(unsavedLabel)
 			}
 		}
 		return it
 	})
-	w.openEditorsKeys(c, l, entries)
+	w.openEditorsKeys(l, entries)
 }
 
-func (w *Workspace) openEditorsKeys(c *ui.Context, l ui.Element, entries []openEditor) {
+func (w *Workspace) openEditorsKeys(l ui.Element, entries []openEditor) {
+	c := ui.Current()
 	if !l.FocusWithin() {
 		active := slices.IndexFunc(entries, func(e openEditor) bool { return e.group == w.active && e.tab == w.active.ActiveTab() })
 		if active != w.tools.openRow {
 			w.tools.openRow = active
+			// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 			c.Invalidate()
 		}
 		return
@@ -147,6 +157,8 @@ func (w *Workspace) openEditorsKeys(c *ui.Context, l ui.Element, entries []openE
 		return
 	}
 	e := entries[row]
+	// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
+	// TODO(mygo 1.0): an element's shortcuts are .OnShortcut(mods, key, fn) in 1.0, or .OnKey(func(ev ui.KeyEvent) bool { … }) returning whether it took the key; window-wide, ui.Shortcut(mods, key, fn)
 	switch {
 	case l.Submitted():
 		w.activate(e.group, e.tab)

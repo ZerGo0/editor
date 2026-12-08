@@ -5,6 +5,8 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
+	"github.com/ZerGo0/editor/internal/testutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,15 +18,15 @@ const (
 )
 
 func TestNotificationTitleKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := ghtest.NaturalWidth(fitTitle, narrowSideWidth, ghtest.SideHeight)
+	natural := testutil.NaturalTextWidth(fitTitle)
 	for _, width := range []int{narrowSideWidth, tightSideWidth} {
 		hs := newHarness(t)
 		hs.be.notifs = NotificationPage{Items: []Notification{{ID: "n1", Title: fitTitle, Number: 3, Reason: "review_requested", Updated: testNow}}}
 		hs.ready(t)
-		hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() { hs.p.NotificationsView(c) })
-		}, width, ghtest.SideHeight)
+		hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
+		tt := ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { hs.p.NotificationsView() })
+		}, float32(width), ghtest.SideHeight)
 		tt.Frame()
 		tt.Frame()
 		title, ok := tt.Find(fitTitle)

@@ -203,13 +203,13 @@ func TestMergeDialogConfirmsAndUsesMethod(t *testing.T) {
 	hs.setOK(false)
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return !hs.p.dialog.busy })
-	if hs.be.Count("Merge") != 0 || !hs.p.dialog.open {
+	if hs.be.Count("Merge") != 0 || !hs.dialogOpen() {
 		t.Fatal("merged without confirmation")
 	}
 	hs.setOK(true)
 	hs.p.dialog.body = "Because"
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return hs.be.Count("DeleteBranch") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("DeleteBranch") == 1 && !hs.dialogOpen() })
 	if hs.be.merged != "12:squash" || hs.be.arg != "acme/widgets:feature" {
 		t.Errorf("merged %q arg %q", hs.be.merged, hs.be.arg)
 	}
@@ -284,7 +284,7 @@ func TestReviewDialogSubmitsApproval(t *testing.T) {
 	ghtest.MustClick(t, tt, "Approve")
 	ghtest.MustHaveText(t, tt, "Submit Review for #12", "Choice")
 	ghtest.MustClick(t, tt, "Submit Review")
-	hs.h.Pump(t, func() bool { return hs.be.Count("SubmitReview") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("SubmitReview") == 1 && !hs.dialogOpen() })
 	if hs.be.submitted != "review-1:APPROVE:" {
 		t.Errorf("submitted %q", hs.be.submitted)
 	}
@@ -334,7 +334,7 @@ func TestReviewSubmitFailureStaysInDialog(t *testing.T) {
 	hs.h.Pump(t, func() bool { return hs.p.dialog.err != "" && !hs.p.dialog.busy })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Can not approve your own pull request")
-	if !hs.p.dialog.open {
+	if !hs.dialogOpen() {
 		t.Error("dialog closed after a failure")
 	}
 }
@@ -344,7 +344,7 @@ func TestDialogCancel(t *testing.T) {
 	_, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Approve")
 	ghtest.MustClick(t, tt, "Cancel")
-	if hs.p.dialog.open {
+	if hs.dialogOpen() {
 		t.Error("dialog still open")
 	}
 }

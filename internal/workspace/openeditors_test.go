@@ -38,9 +38,9 @@ func TestOpenEditorsKeys(t *testing.T) {
 		t.Fatalf("the Open Editors row is %d; want the active editor, 2", b.w.tools.openRow)
 	}
 	focus := true
-	b.tt = ui.NewTester(func(c *ui.Context) {
-		b.w.View(c)
-		if focus && b.w.tools.openList.Focus(c) {
+	b.tt = ui.NewTester(func() {
+		b.w.View()
+		if focus && b.w.tools.openList.Focus() {
 			focus = false
 		}
 	}, mouseViewW, mouseViewH)

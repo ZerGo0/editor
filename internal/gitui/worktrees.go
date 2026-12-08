@@ -15,6 +15,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,58 +69,59 @@ func (g *Git) loadWorktrees() {
 	})
 }
 
-func (g *Git) worktreesDialog(c *ui.Context) {
+func (g *Git) worktreesDialog() {
+	c := ui.Current()
 	s := &g.worktrees
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Worktrees", token.DialogWidthWide, func() {
+	modal(&s.open, "Worktrees", token.DialogWidthWide, func() {
 		if s.adding {
-			g.worktreeForm(c)
+			g.worktreeForm()
 			return
 		}
 		switch {
 		case s.err != nil:
-			errorState(c, "Cannot list the worktrees", s.err, g.loadWorktrees)
+			errorState("Cannot list the worktrees", s.err, g.loadWorktrees)
 		case s.loading && s.items == nil:
-			boxedSkeleton(c, "Loading worktrees", func(i int) list.Item {
+			boxedSkeleton("Loading worktrees", func(i int) list.Item {
 				return worktreeItem(git.Worktree{Path: placeholderPath(i), Branch: placeholderWord(i)}, i == 0)
 			})
 		default:
-			g.worktreeList(c)
+			g.worktreeList()
 		}
 		w, ok := s.selectedWorktree()
 		main := ok && s.selected == 0
-		dialog.Actions(c, func() {
-			if button(c, "Add Worktree...", false) {
+		dialog.Actions(func() {
+			if button("Add Worktree...", false) {
 				s.adding, s.path, s.branch, s.newBranch = true, g.suggestWorktreePath(""), "", false
 			}
-			if button(c, "Copy Path", !ok) {
+			if button("Copy Path", !ok) {
 				c.WriteClipboard(w.Path)
 			}
-			if button(c, "Remove", !ok || main || g.busy != "") {
+			if button("Remove", !ok || main || g.busy.Get() != "") {
 				g.deleteWorktree(w.Path)
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
+			design.Spacer()
+			if button("Close", false) {
 				s.open = false
 			}
 		})
 	})
 }
 
-func (g *Git) worktreeList(c *ui.Context) {
+func (g *Git) worktreeList() {
 	s := &g.worktrees
 	items := s.items
 	if len(items) == 0 {
-		feedback.Empty(c, feedback.EmptyOptions{Title: "No worktrees", Action: "Add Worktree...", OnAction: func() {
+		feedback.Empty(feedback.EmptyOptions{Title: "No worktrees", Action: "Add Worktree...", OnAction: func() {
 			s.adding, s.path, s.branch, s.newBranch = true, g.suggestWorktreePath(""), "", false
 		}})
 		return
 	}
 	s.list.Key = func(i int) any { return items[i].Path }
 	s.list.Selected = &s.selected
-	boxedList(c, list.ViewOptions{Label: "Worktrees", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return worktreeItem(items[i], i == 0) })
+	boxedList(list.ViewOptions{Label: "Worktrees", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return worktreeItem(items[i], i == 0) })
 }
 
 func worktreeItem(w git.Worktree, main bool) list.Item {
@@ -128,10 +130,10 @@ func worktreeItem(w git.Worktree, main bool) list.Item {
 		label = shortHash(w.HEAD)
 	}
 	it := list.Item{Label: w.Path, Icon: icons.Folder, Strong: main, Muted: w.Prunable, Tooltip: w.Path}
-	it.Trailing = func(c *ui.Context) {
-		secondary(c, label).SingleLine()
+	it.Trailing = func() {
+		secondary(label).Style(style.SingleLine(true))
 		if w.Locked {
-			badge.Tag(c, lockedReason, badge.TagOptions{Tone: token.ToneWarning, Icon: icons.Lock})
+			badge.Tag(lockedReason, badge.TagOptions{Tone: token.ToneWarning, Icon: icons.Lock})
 		}
 	}
 	return it
@@ -144,18 +146,18 @@ func (s *worktreeState) selectedWorktree() (git.Worktree, bool) {
 	return s.items[s.selected], true
 }
 
-func (g *Git) worktreeForm(c *ui.Context) {
+func (g *Git) worktreeForm() {
 	s := &g.worktrees
 	path, branch := strings.TrimSpace(s.path), strings.TrimSpace(s.branch)
 	problem := ""
 	if path != "" && !filepath.IsAbs(path) {
 		problem = "Enter an absolute path."
 	}
-	field.TextInput(c, "Worktree Location", &s.path, field.InputOptions{Placeholder: "Location", Error: problem, AutoFocus: true, ID: "wt-path"})
-	field.TextInput(c, "Worktree Branch", &s.branch, field.InputOptions{Placeholder: "Branch or commit", ID: "wt-branch"})
-	action.Checkbox(c, "Create a new branch with this name", &s.newBranch, action.ChoiceOptions{})
-	disabled := !filepath.IsAbs(path) || (branch != "" && checkName(branch) != nil) || (s.newBranch && branch == "") || g.busy != ""
-	dialogButtons(c, func() { s.adding = false }, "Create Worktree", disabled, func() {
+	field.TextInput("Worktree Location", &s.path, field.InputOptions{Placeholder: "Location", Error: problem, AutoFocus: true, ID: "wt-path"})
+	field.TextInput("Worktree Branch", &s.branch, field.InputOptions{Placeholder: "Branch or commit", ID: "wt-branch"})
+	action.Checkbox("Create a new branch with this name", &s.newBranch, action.ChoiceOptions{})
+	disabled := !filepath.IsAbs(path) || (branch != "" && checkName(branch) != nil) || (s.newBranch && branch == "") || g.busy.Get() != ""
+	dialogButtons(func() { s.adding = false }, "Create Worktree", disabled, func() {
 		s.adding = false
 		commitish, created := branch, ""
 		if s.newBranch {

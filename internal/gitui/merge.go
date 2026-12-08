@@ -17,6 +17,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -148,8 +149,8 @@ func (t *mergeTool) act(fn func()) {
 	})
 }
 
-func (t *mergeTool) view(c *ui.Context) {
-	col := ui.Column(c).Fill()
+func (t *mergeTool) view() {
+	col := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 	if t.model != nil {
 		col.OnShortcut(0, ui.KeyF7, func() { t.move(t.model.changes(), 1) })
 		col.OnShortcut(ui.Shift, ui.KeyF7, func() { t.move(t.model.changes(), -1) })
@@ -159,46 +160,46 @@ func (t *mergeTool) view(c *ui.Context) {
 	col.Children(func() {
 		switch {
 		case t.err != nil && (errors.Is(t.err, errBinary) || errors.Is(t.err, errTooLarge)):
-			emptyState(c, "Cannot merge this file", t.err.Error()+" Use Accept Yours or Accept Theirs in the Conflicts dialog.")
+			emptyState("Cannot merge this file", t.err.Error()+" Use Accept Yours or Accept Theirs in the Conflicts dialog.")
 		case t.err != nil:
-			errorState(c, "Cannot load the conflict", t.err, t.load)
+			errorState("Cannot load the conflict", t.err, t.load)
 		case t.model == nil:
-			t.skeleton(c)
+			t.skeleton()
 		default:
-			t.toolbar(c)
-			t.panes(c)
+			t.toolbar()
+			t.panes()
 		}
 	})
 }
 
-func (t *mergeTool) toolbar(c *ui.Context) {
+func (t *mergeTool) toolbar() {
 	m := t.model
 	changes := m.changes()
-	busy := t.g.busy != ""
-	toolbarRow(c, "Merge Toolbar", func() {
+	busy := t.g.busy.Get() != ""
+	toolbarRow("Merge Toolbar", func() {
 		left := m.unresolved()
 		status := "All conflicts are resolved"
 		if left > 0 {
 			status = plural.Count(left, "conflict", "conflicts") + " left"
 		}
-		token.TextLabel.Apply(ui.Text(c, status)).TextColor(token.Of(c).Text.Primary).SingleLine().Shrink(0).Role(ui.RoleStatus)
-		if iconButton(c, "Previous Change", icons.ChevronUp, len(changes) == 0, keyPrevConflict) {
+		token.TextLabel.Apply(ui.Text(status)).TextColor(token.Of().Text.Primary).SingleLine().Shrink(0).Role(ui.RoleStatus)
+		if iconButton("Previous Change", icons.ChevronUp, len(changes) == 0, keyPrevConflict) {
 			t.move(changes, -1)
 		}
-		if iconButton(c, "Next Change", icons.ChevronDown, len(changes) == 0, keyNextConflict) {
+		if iconButton("Next Change", icons.ChevronDown, len(changes) == 0, keyNextConflict) {
 			t.move(changes, 1)
 		}
-		design.Spacer(c)
-		if smallButton(c, "Apply Non-Conflicting Changes", false) {
+		design.Spacer()
+		if smallButton("Apply Non-Conflicting Changes", false) {
 			t.act(func() { m.applyNonConflicting(true, true) })
 		}
-		if smallButton(c, "Accept Left", false) {
+		if smallButton("Accept Left", false) {
 			t.act(func() { m.acceptAll(true) })
 		}
-		if smallButton(c, "Accept Right", false) {
+		if smallButton("Accept Right", false) {
 			t.act(func() { m.acceptAll(false) })
 		}
-		if action.Button(c, "Apply", action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: busy}).Clicked() && !busy {
+		if action.Button("Apply", action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: busy}).Clicked() && !busy {
 			t.apply()
 		}
 	})
@@ -239,8 +240,8 @@ func (t *mergeTool) mergeKeys(base []editor.Binding) []editor.Binding {
 	return t.keys
 }
 
-func (t *mergeTool) chunkColor(c *ui.Context, i int) ui.Color {
-	p := token.Of(c)
+func (t *mergeTool) chunkColor(i int) s.Color {
+	p := token.Of()
 	ch := t.model.chunks[i]
 	switch {
 	case ch.Kind == git.ChunkConflict && t.model.choices[i] == choiceNone:
@@ -251,51 +252,58 @@ func (t *mergeTool) chunkColor(c *ui.Context, i int) ui.Color {
 	return p.Severity.InfoBackground
 }
 
-func (t *mergeTool) backgrounds(c *ui.Context, side mergeSide) []editor.LineBackground {
+func (t *mergeTool) backgrounds(side mergeSide) []editor.LineBackground {
 	ranges := t.model.ranges(side)
 	var out []editor.LineBackground
 	for _, i := range t.model.changes() {
 		r := ranges[i]
 		if r.end > r.start {
-			out = append(out, editor.LineBackground{First: r.start, Last: r.end - 1, Color: t.chunkColor(c, i)})
+			out = append(out, editor.LineBackground{First: r.start, Last: r.end - 1, Color: t.chunkColor(i)})
 		}
 	}
 	return out
 }
 
-func (t *mergeTool) panes(c *ui.Context) {
+func (t *mergeTool) panes() {
 	left, right := t.sideNames()
-	t.ours.LineBackgrounds = t.backgrounds(c, sideOurs)
-	t.theirs.LineBackgrounds = t.backgrounds(c, sideTheirs)
+	t.ours.LineBackgrounds = t.backgrounds(sideOurs)
+	t.theirs.LineBackgrounds = t.backgrounds(sideTheirs)
 	if t.result.Buffer.Version() == t.version {
-		t.result.LineBackgrounds = t.backgrounds(c, sideResult)
+		t.result.LineBackgrounds = t.backgrounds(sideResult)
 	}
 	l := &t.g.layout
-	ui.SplitPercent(c, &l.MergeSplit, func() {
-		ui.Row(c).Fill().Children(func() {
-			t.pane(c, left, t.ours)
-			t.arrows(c, t.ours, sideOurs, icons.ChevronRight, choiceOurs)
+	// TODO(mygo 1.0): ui.SplitPercent takes a signal in 1.0, not a pointer: keep l.MergeSplit in a *ui.Signal and pass it
+	// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
+	ui.SplitPercent(&l.MergeSplit, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			t.pane(left, t.ours)
+			t.arrows(t.ours, sideOurs, icons.ChevronRight, choiceOurs)
 		})
 	}, func() {
-		ui.SplitPercent(c, &l.ResultSplit, func() {
-			ui.Row(c).Fill().Children(func() { t.pane(c, "Result", t.result) })
+		// TODO(mygo 1.0): ui.SplitPercent takes a signal in 1.0, not a pointer: keep l.ResultSplit in a *ui.Signal and pass it
+		ui.SplitPercent(&l.ResultSplit, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { t.pane("Result", t.result) })
 		}, func() {
-			ui.Row(c).Fill().Children(func() {
-				t.arrows(c, t.theirs, sideTheirs, icons.ChevronLeft, choiceTheirs)
-				t.pane(c, right, t.theirs)
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				t.arrows(t.theirs, sideTheirs, icons.ChevronLeft, choiceTheirs)
+				t.pane(right, t.theirs)
 			})
-		}).SplitReset(resultSplitDefault).Fill()
-	}).SplitReset(mergeSplitDefault).Grow(1).FillWidth().MinHeight(0)
+		}).SplitReset(resultSplitDefault).Style(s.Width(s.Fill), s.Height(s.Fill))
+	}).SplitReset(mergeSplitDefault).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
 }
 
-func (t *mergeTool) pane(c *ui.Context, title string, st *editor.State) {
-	ui.Column(c.Key(title)).Grow(1).Basis(0).FillHeight().MinWidth(0).Children(func() {
-		ui.Row(c).Height(token.HeaderHeight.Px()).FillWidth().Padding(token.Space0.Px(), token.PadRow.Px()).AlignItems(ui.Center).Children(func() {
-			token.TextCaption.Apply(ui.Text(c, title)).FontWeight(token.WeightSemibold).TextColor(token.Of(c).Text.Secondary).SingleLine()
+func (t *mergeTool) pane(title string, st *editor.State) {
+	c := ui.Current()
+	ui.Column().Key(title).Style(s.Grow(1), s.Basis(0), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+		// TODO(mygo 1.0): .Height(token.HeaderHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Padding(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Height(token.HeaderHeight.Px()), s.Width(s.Fill), s.Padding(token.Space0.Px(), token.PadRow.Px()), s.Align(s.Center)).Children(func() {
+			token.TextCaption.Apply(ui.Text(title)).FontWeight(token.WeightSemibold).TextColor(token.Of().Text.Secondary).SingleLine()
 		})
 		t.g.h.ConfigureEditor(st, t.g.paths.abs(t.rel))
 		st.Bindings = t.mergeKeys(st.Bindings)
-		feedback.SkeletonEditor(c, st)
+		feedback.SkeletonEditor(st)
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		ed := editor.View(c.Key("editor"), st).Grow(1).FillWidth().MinHeight(0).Label(title)
 		if st == t.result && t.focus {
 			ed.Focus()
@@ -304,14 +312,16 @@ func (t *mergeTool) pane(c *ui.Context, title string, st *editor.State) {
 	})
 }
 
-func (t *mergeTool) arrows(c *ui.Context, st *editor.State, side mergeSide, icon *ui.SVG, choice mergeChoice) {
-	ui.Column(c.Key(side)).Width(token.ControlHeight.Px()).FillHeight().Shrink(0).Children(func() {
-		ui.Box(c).Height(token.HeaderHeight.Px()).Shrink(0)
-		ui.Box(c).Grow(1).FillWidth().Clip().Children(func() { t.arrowButtons(c, st, side, icon, choice) })
+func (t *mergeTool) arrows(st *editor.State, side mergeSide, icon *ui.SVG, choice mergeChoice) {
+	// TODO(mygo 1.0): .Width(token.ControlHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Key(side).Style(s.Width(token.ControlHeight.Px()), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+		// TODO(mygo 1.0): .Height(token.HeaderHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Box().Style(s.Height(token.HeaderHeight.Px()), s.NoShrink(true))
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() { t.arrowButtons(st, side, icon, choice) })
 	})
 }
 
-func (t *mergeTool) arrowButtons(c *ui.Context, st *editor.State, side mergeSide, icon *ui.SVG, choice mergeChoice) {
+func (t *mergeTool) arrowButtons(st *editor.State, side mergeSide, icon *ui.SVG, choice mergeChoice) {
 	ranges := t.model.ranges(side)
 	inset := (token.ControlHeight.Px() - token.IconButtonSize.Px()) / half
 	for _, i := range t.model.changes() {
@@ -328,7 +338,7 @@ func (t *mergeTool) arrowButtons(c *ui.Context, st *editor.State, side mergeSide
 		if i == t.current {
 			keys = acceptKeys[side]
 		}
-		b := action.IconButton(c, icon, label, action.IconOptions{Keys: keys}).Absolute().Top(y).Left(inset)
+		b := action.IconButton(icon, label, action.IconOptions{Keys: keys}).Absolute().Top(y).Left(inset)
 		if b.Clicked() {
 			idx := i
 			t.current = idx
@@ -336,9 +346,9 @@ func (t *mergeTool) arrowButtons(c *ui.Context, st *editor.State, side mergeSide
 		}
 		b.ContextMenu(func(m *ui.Menu) {
 			idx := i
-			if m.Item("Ignore Change").Chosen() {
+			m.Item("Ignore Change").OnClick(func() {
 				t.act(func() { t.model.choose(idx, choiceNone) })
-			}
+			})
 		})
 	}
 }
@@ -389,8 +399,8 @@ func (t *mergeTool) save() {
 		delete(g.mergeTools, t.id)
 		g.h.CloseView(t.id)
 		g.h.Notify("Resolved " + rel)
-		if g.conflictCount() <= 1 && g.snap.op.Kind != git.StateNone {
-			g.h.Notify("All conflicts are resolved. Continue the " + g.snap.op.Kind.String() + ".")
+		if g.conflictCount() <= 1 && g.opState().Kind != git.StateNone {
+			g.h.Notify("All conflicts are resolved. Continue the " + g.opState().Kind.String() + ".")
 		}
 	})
 }

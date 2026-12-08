@@ -15,6 +15,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,7 +29,7 @@ func (g *Git) openGroupAt(gr group, rel string, preview, focus bool) {
 
 func (g *Git) prepareGroup(t *patchTab, gr group) {
 	t.prepare = func() {
-		rows := changeGroups(g.snap.status)[gr]
+		rows := changeGroups(g.status())[gr]
 		t.quick = func() []patchItem { return rowItems(rows) }
 		t.load = func(ctx context.Context, r repo) ([]patchItem, error) { return g.groupItems(ctx, r, gr, rows) }
 	}
@@ -179,21 +180,22 @@ func commitItems(ctx context.Context, r repo, rev string) ([]patchItem, error) {
 	return items, nil
 }
 
-func (g *Git) commitSection(cm git.Commit, full bool) func(c *ui.Context) {
+func (g *Git) commitSection(cm git.Commit, full bool) func() {
 	if !full {
-		return func(c *ui.Context) {
-			list.Row(c, list.State{}, list.Item{Label: cm.Subject, Icon: icons.Commit, Description: shortHash(cm.OID)})
+		return func() {
+			list.Row(list.State{}, list.Item{Label: cm.Subject, Icon: icons.Commit, Description: shortHash(cm.OID)})
 		}
 	}
-	return func(c *ui.Context) {
-		ui.Column(c).FillWidth().Padding(0, 0, filediff.CardGap, 0).Children(func() {
-			g.commitInfo(c, cm, nil, nil)
-			ui.Row(c).Padding(0, token.PadView.Px(), token.PadView.Px(), token.PadView.Px()).Children(func() {
-				if button(c, "Show in Log", false) {
+	return func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, filediff.CardGap, 0)).Children(func() {
+			g.commitInfo(cm, nil, nil)
+			// TODO(mygo 1.0): .Padding(token.PadView.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Padding(0, token.PadView.Px(), token.PadView.Px(), token.PadView.Px())).Children(func() {
+				if button("Show in Log", false) {
 					g.showCommit(cm.OID)
 				}
 			})
-			pane.Separator(c, false)
+			pane.Separator(false)
 		})
 	}
 }

@@ -330,10 +330,10 @@ func (hs *harness) start(t *testing.T) {
 func (hs *harness) ready(t *testing.T) {
 	t.Helper()
 	hs.start(t)
-	if hs.p.Phase != ghshared.PhaseReady {
-		t.Fatalf("phase %d, want ready", hs.p.Phase)
+	if hs.p.Phase() != ghshared.PhaseReady {
+		t.Fatalf("phase %d, want ready", hs.p.Phase())
 	}
-	hs.h.Pump(t, func() bool { return hs.p.current.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.current.Peek().loaded })
 }
 
 func (f *fakeBackend) note(name, arg string) error {
@@ -499,16 +499,30 @@ func (hs *harness) pumpCalled(t *testing.T, name string, n int, settled func() b
 	hs.h.Pump(t, func() bool { return hs.be.Count(name) == n && settled() })
 }
 
-func (hs *harness) dialogClosed() bool { return !hs.p.dialog.open }
+func (hs *harness) dialogOpen() bool {
+	st := hs.p.dialog.Peek()
+	return st != nil && st.open.Peek()
+}
 
-func (hs *harness) pickerClosed() bool { return !hs.p.picker.open }
+func (hs *harness) dialogClosed() bool { return !hs.dialogOpen() }
+
+func (hs *harness) pickerOpen() bool {
+	pk := hs.p.picker.Peek()
+	return pk != nil && pk.open.Peek()
+}
+
+func (hs *harness) pickerClosed() bool { return !hs.pickerOpen() }
+
+func (hs *harness) side() *sideState { return hs.p.side.Peek() }
+
+func (s *section) get() sectionData { return s.data.Peek() }
 
 func (hs *harness) detailLoaded() bool {
 	d := hs.p.details[prNumber]
 	return d != nil && d.loaded
 }
 
-func (d *prData) idle() bool { return d.busy == "" }
+func (d *prData) idle() bool { return d.busy.Peek() == "" }
 
 func savedQueryCount(t *testing.T, dir string) int {
 	t.Helper()

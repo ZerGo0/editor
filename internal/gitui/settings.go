@@ -96,10 +96,10 @@ func (g *Git) SetSettings(s Settings) {
 	if s.LogPageSize <= 0 {
 		s.LogPageSize = defaultLogPageSize
 	}
-	changed := g.settings.AutoFetch != s.AutoFetch
-	g.settings = s
+	changed := g.settings.Peek().AutoFetch != s.AutoFetch
+	g.settings.Set(s)
 	if !s.RememberPostCommit {
-		g.commit.post = postDefault
+		g.commit.post.Set(postDefault)
 	}
 	if !g.diffOpts.layoutSet {
 		g.diffOpts.layout = layoutSideBySide
@@ -113,14 +113,17 @@ func (g *Git) SetSettings(s Settings) {
 }
 
 func (g *Git) logPageSize() int {
-	if g == nil || g.settings.LogPageSize <= 0 {
+	if g == nil {
 		return defaultLogPageSize
 	}
-	return g.settings.LogPageSize
+	if size := g.settings.Peek().LogPageSize; size > 0 {
+		return size
+	}
+	return defaultLogPageSize
 }
 
 func (g *Git) pullOptions(rebase bool) git.PullOptions {
-	s := g.settings
+	s := g.settings.Peek()
 	return git.PullOptions{
 		Rebase:    rebase || s.PullMode == PullRebase,
 		FFOnly:    !rebase && s.PullMode == PullFFOnly,
@@ -134,23 +137,24 @@ func (g *Git) scheduleAutoFetch() {
 		g.autoFetch.Stop()
 		g.autoFetch = nil
 	}
-	if g.closed || !g.ready() || g.settings.AutoFetch <= 0 {
+	interval := g.settings.Peek().AutoFetch
+	if g.closed || !g.ready() || interval <= 0 {
 		return
 	}
-	g.autoFetch = time.AfterFunc(g.settings.AutoFetch, func() { g.post(g.fetchQuietly) })
+	g.autoFetch = time.AfterFunc(interval, func() { g.post(g.fetchQuietly) })
 }
 
 func (g *Git) fetchQuietly() {
 	if !g.ready() {
 		return
 	}
-	if g.busy != "" || g.remoteTask() != nil {
+	if g.busy.Peek() != "" || g.remoteTask() != nil {
 		g.scheduleAutoFetch()
 		return
 	}
-	r := g.repo
+	r, prune := g.repo, g.settings.Peek().PruneOnFetch
 	applog.Go(func() {
-		err := r.Fetch(g.ctx, "", g.settings.PruneOnFetch, nil)
+		err := r.Fetch(g.ctx, "", prune, nil)
 		g.post(func() {
 			if err == nil {
 				g.refreshNow()

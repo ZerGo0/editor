@@ -31,23 +31,24 @@ func (h *hunkOps) enabled() bool {
 	return false
 }
 
-func (h *hunkOps) render(c *ui.Context, bar ui.Element, a *editor.DiffHunkActions) {
-	busy := h.g.busy != ""
+func (h *hunkOps) render(bar ui.Element, a *editor.DiffHunkActions) {
+	busy := h.g.busy.Get() != ""
+	// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
 	bar.Gap(token.GapInline.Px()).Children(func() {
 		switch h.src.kind {
 		case diffWorkTree:
-			if iconButton(c, stageBlockLabel, icons.Plus, busy) {
+			if iconButton(stageBlockLabel, icons.Plus, busy) {
 				h.apply(a.Hunk, false, true, false)
 			}
-			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
+			if iconButton(revertBlockLabel, icons.Undo, busy) {
 				h.revert(a)
 			}
 		case diffStaged:
-			if iconButton(c, unstageBlockLabel, icons.Minus, busy) {
+			if iconButton(unstageBlockLabel, icons.Minus, busy) {
 				h.apply(a.Hunk, true, true, true)
 			}
 		case diffHead:
-			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
+			if iconButton(revertBlockLabel, icons.Undo, busy) {
 				h.revert(a)
 			}
 		}

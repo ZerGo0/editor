@@ -44,15 +44,15 @@ func newSlowGit(t *testing.T) (*Git, *fakeHost, *slowRepo) {
 		ask:       func(*mygo.Window, question) int { return 0 },
 	})
 	t.Cleanup(g.Close)
-	h.drain(t, func() bool { return g.ready() && g.snap.status != nil })
+	h.drain(t, func() bool { return g.ready() && g.status() != nil })
 	return g, h, r
 }
 
 func TestFetchRunsInBackgroundAndCancelsQuietly(t *testing.T) {
 	g, h, _ := newSlowGit(t)
 	g.Run("git.fetch")
-	h.drain(t, func() bool { return len(g.tasks) == 1 && g.tasks[0].phase != "" })
-	tk := g.tasks[0]
+	h.drain(t, func() bool { return len(g.tasks.Peek()) == 1 && g.tasks.Peek()[0].progress.Get().phase != "" })
+	tk := g.tasks.Peek()[0]
 	if got := tk.label(); got != "Fetch: Receiving objects 50%" {
 		t.Errorf("label = %q", got)
 	}
@@ -70,7 +70,7 @@ func TestFetchRunsInBackgroundAndCancelsQuietly(t *testing.T) {
 	if err := tt.Click("Cancel Fetch"); err != nil {
 		t.Fatal(err)
 	}
-	h.drain(t, func() bool { return len(g.tasks) == 0 })
+	h.drain(t, func() bool { return len(g.tasks.Peek()) == 0 })
 	h.settle()
 	if len(h.errs) > 0 {
 		t.Errorf("a cancelled fetch shows errors: %v", h.errs)
@@ -84,27 +84,27 @@ func TestCancelCommandStopsTheRunningFetch(t *testing.T) {
 		t.Errorf("notes %v", h.notes)
 	}
 	g.Run("git.fetch")
-	h.drain(t, func() bool { return len(g.tasks) == 1 })
+	h.drain(t, func() bool { return len(g.tasks.Peek()) == 1 })
 	g.Run(cancelCommand)
-	h.drain(t, func() bool { return len(g.tasks) == 0 })
+	h.drain(t, func() bool { return len(g.tasks.Peek()) == 0 })
 }
 
 func TestCommitShowsBusyWhileHooksRun(t *testing.T) {
 	g, h, r := newSlowGit(t)
-	g.commit.message = "Fix"
+	g.commit.message.Set("Fix")
 	g.startCommit(commitOpts{})
-	if g.busy != "Commit" {
-		t.Fatalf("busy = %q, want Commit", g.busy)
+	if g.busy.Get() != "Commit" {
+		t.Fatalf("busy = %q, want Commit", g.busy.Get())
 	}
 	tt := newTester(g, g.SideView)
-	if _, ok := tt.Access("Commit..."); !ok {
+	if _, ok := tt.AccessNamed("Commit..."); !ok {
 		t.Error("no progress bar while the commit runs")
 	}
 	if reason := g.blocked(op{banner: true}); reason != "Commit is still running." {
 		t.Errorf("commit blocker = %q", reason)
 	}
 	close(r.release)
-	h.drain(t, func() bool { return g.busy == "" && g.commit.message == "" })
+	h.drain(t, func() bool { return g.busy.Get() == "" && g.commit.message.Get() == "" })
 }
 
 func TestFailedOpShowsDescribedError(t *testing.T) {
@@ -169,7 +169,7 @@ func TestNoGitChecksAgain(t *testing.T) {
 		watch:     func(context.Context, string, func()) {},
 	})
 	t.Cleanup(g.Close)
-	h.drain(t, func() bool { return g.phase == phaseNoGit })
+	h.drain(t, func() bool { return g.phase.Get() == phaseNoGit })
 	installed = true
 	tt := newTester(g, g.SideView)
 	if err := tt.Click("Check Again"); err != nil {

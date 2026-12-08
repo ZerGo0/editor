@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,29 +32,38 @@ func TrafficLightPosition() *mygo.Point {
 	return &mygo.Point{X: inset, Y: inset}
 }
 
-func (w *Workspace) titleBar(c *ui.Context) {
-	p := token.Of(c)
+func (w *Workspace) titleBar() {
+	c := ui.Current()
+	p := token.Of()
+	// TODO(mygo 1.0): c.TitleBar() returns a ui.Reader[ui.TitleBar] in 1.0: read it with Get in a binding to follow it
 	bar := c.TitleBar()
 	left, right := bar.Left+token.PadRow.Px(), bar.Right+token.PadRow.Px()
-	row := ui.Row(c).Height(token.TitleBarHeight.Px()).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(token.BorderWidth.Px(), right, 0, left).
-		Background(p.Layer.TitleBar).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).DragWindow()
+	// TODO(mygo 1.0): .Height(token.TitleBarHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Padding(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Background(p.Layer.TitleBar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderWidth(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderColor(p.Border.Default) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	row := ui.Row().Style(s.Height(token.TitleBarHeight.Px()), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Padding(token.BorderWidth.Px(), right, 0, left), s.Background(p.Layer.TitleBar), s.BorderColor(p.Border.Default), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).DragWindow()
 	row.Children(func() {
-		ui.Box(c).Grow(1).Basis(0)
-		center := ui.Row(c).Width(token.CommandCenterWidth.Px()).MaxWidthPercent(halfPercent).Shrink(1).MinWidth(0).AlignItems(ui.Center).
-			Gap(token.GapInline.Px())
+		ui.Box().Style(s.Grow(1), s.Basis(0))
+		// TODO(mygo 1.0): .Width(token.CommandCenterWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		center := ui.Row().Style(s.Width(token.CommandCenterWidth.Px()), s.MaxWidth(s.Percent(halfPercent)), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(token.GapInline.Px()))
 		room := center.Bounds().W
 		center.Children(func() {
-			chrome.NavButton(c, icons.ArrowLeft, navigateBackID, func(m *ui.Menu) { w.historyMenu(m, true) })
-			chrome.NavButton(c, icons.ArrowRight, navigateFwdID, func(m *ui.Menu) { w.historyMenu(m, false) })
+			chrome.NavButton(icons.ArrowLeft, navigateBackID, func(m *ui.Menu) { w.historyMenu(m, true) })
+			chrome.NavButton(icons.ArrowRight, navigateFwdID, func(m *ui.Menu) { w.historyMenu(m, false) })
 			if room == 0 || room >= commandCenterRoom() {
-				chrome.CommandCenter(c, w.Name, searchID, w.titlePathMenu)
+				chrome.CommandCenter(w.Name, searchID, w.titlePathMenu)
 			}
 		})
-		ui.Row(c).Grow(1).Basis(max(left-right, 0)).Justify(ui.End).AlignItems(ui.Center).Gap(token.GapTight.Px()).
+		// TODO(mygo 1.0): .Basis(max(left-right, 0)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Basis(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(token.GapTight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Grow(1), s.Basis(max(left-right, 0)), s.Justify(s.End), s.Align(s.Center), s.Gap(token.GapTight.Px())).
 			Role(ui.RoleToolbar).Label("Layout Controls").Children(func() {
-			w.iconButton(c, icons.Sidebar, sidebarLabel, toggleSidebarID, !w.sidebarHidden, w.ToggleSidebar)
-			w.iconButton(c, icons.Panel, panelToggleLabel, togglePanelID, w.tools.panelOpen, w.TogglePanel)
-			w.iconButton(c, icons.Split, splitRightLabel, splitRightID, false, func() { w.SplitEditor(layout.Right) })
+			w.iconButton(icons.Sidebar, sidebarLabel, toggleSidebarID, !w.sidebarHidden, w.ToggleSidebar)
+			w.iconButton(icons.Panel, panelToggleLabel, togglePanelID, w.tools.panelOpen, w.TogglePanel)
+			w.iconButton(icons.Split, splitRightLabel, splitRightID, false, func() { w.SplitEditor(layout.Right) })
 		})
 	})
 }
@@ -95,9 +105,9 @@ func (w *Workspace) titlePathMenu(m *ui.Menu) {
 	shown := p
 	for dir := p; ; dir = filepath.Dir(dir) {
 		name := filepath.Base(dir)
-		if m.Item(name).ID(dir).Chosen() {
+		m.Item(name).ID(dir).OnClick(func() {
 			w.revealInFinder(shown)
-		}
+		})
 		shown = dir
 		if filepath.Dir(dir) == dir {
 			return

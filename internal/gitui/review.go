@@ -22,7 +22,7 @@ func (g *Git) ReviewChanges(mode review.DiffMode, base string, decorate func([]m
 	rc.t = &patchTab{g: g, id: "git-review:" + string(mode), title: review.DescribeDiff(mode, base), view: multidiff.New(), decorate: decorate}
 	rc.t.prepare = rc.prepare
 	g.reviews = append(g.reviews, rc.t)
-	if g.snap.status != nil {
+	if g.status() != nil {
 		rc.t.reload()
 	}
 	return rc
@@ -30,7 +30,7 @@ func (g *Git) ReviewChanges(mode review.DiffMode, base string, decorate func([]m
 
 func (rc *ReviewChanges) prepare() {
 	g, t := rc.g, rc.t
-	rows := changeGroups(g.snap.status)
+	rows := changeGroups(g.status())
 	untracked := untrackedRows(rows[groupChanges])
 	switch rc.mode {
 	case review.DiffStaged:
@@ -104,11 +104,11 @@ func (rc *ReviewChanges) Base() string { return rc.base }
 func (rc *ReviewChanges) Title() string { return rc.t.title }
 
 func (rc *ReviewChanges) Status() (loaded, loading bool, err error) {
-	switch rc.g.phase {
+	switch rc.g.phase.Get() {
 	case phaseNoGit, phaseNoRepo:
 		return true, false, errNoRepository
 	case phaseError:
-		return true, false, rc.g.openErr
+		return true, false, rc.g.openErr.Get()
 	}
 	return rc.t.loaded, rc.t.loading, rc.t.err
 }

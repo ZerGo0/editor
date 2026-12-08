@@ -38,7 +38,7 @@ func sanitizeRemoteName(name string) string {
 }
 
 func (g *Git) localBranchExists(name string) bool {
-	for _, b := range g.snap.branches {
+	for _, b := range g.branchList() {
 		if !b.Remote && b.Name == name {
 			return true
 		}

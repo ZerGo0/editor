@@ -246,9 +246,9 @@ func TestFolderSettingsOverrideUserSettings(t *testing.T) {
 }
 
 func decoratedTester(w *Workspace, tab *layout.Tab) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		editor.View(c, tab.Editor).Fill()
-		w.decorateCode(c, tab)
+	tt := ui.NewTester(func() {
+		editor.View(tab.Editor).Fill()
+		w.decorateCode(tab)
 	}, testViewW, testViewH)
 	tt.Frame()
 	tt.Frame()

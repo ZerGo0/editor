@@ -61,9 +61,9 @@ func (g *Git) restoreState() {
 	project := g.h.ProjectState()
 	var cm savedCommit
 	if project.Load(commitStateKey, &cm) {
-		g.commit.message = cm.Message
+		g.commit.message.Set(cm.Message)
 		g.commit.history = cm.History[:min(len(cm.History), messageHistoryLimit)]
-		g.commit.post = cm.Post
+		g.commit.post.Set(cm.Post)
 	}
 	var f savedLogFilter
 	if project.Load(logFilterKey, &f) {
@@ -79,7 +79,7 @@ func (g *Git) restoreState() {
 	g.restoreLayout()
 	g.loadDiffPrefs()
 	project.Track(commitStateKey, func() any {
-		return savedCommit{Message: g.commit.message, History: g.commit.history, Post: g.commit.post}
+		return savedCommit{Message: g.commit.message.Peek(), History: g.commit.history, Post: g.commit.post.Peek()}
 	})
 	project.Track(logFilterKey, func() any {
 		f := g.log.filter
@@ -93,9 +93,11 @@ func (g *Git) restoreLayout() {
 	var l viewLayout
 	if g.h.ProjectState().Load(layoutStateKey, &l) {
 		if l.Weights != nil {
-			g.changes.stack.Weights = l.Weights
+			g.changes.stack.Weights.Set(l.Weights)
 		}
-		g.changes.stack.Collapsed = l.Collapsed
+		if l.Collapsed != nil {
+			g.changes.stack.Collapsed.Set(l.Collapsed)
+		}
 		if l.LogSplit > 0 {
 			g.log.split = l.LogSplit
 		}
@@ -118,9 +120,9 @@ func (g *Git) restoreLayout() {
 
 func (g *Git) saveLayout() any {
 	l := g.layout
-	l.Collapsed, l.Weights = g.changes.stack.Collapsed, g.changes.stack.Weights
+	l.Collapsed, l.Weights = g.changes.stack.Collapsed.Peek(), g.changes.stack.Weights.Peek()
 	l.LogSplit, l.FilesSplit = g.log.split, g.log.details.split
-	l.Tree, l.Sort = g.changes.tree, g.changes.sort
+	l.Tree, l.Sort = g.changes.tree.Peek(), g.changes.sort.Peek()
 	return l
 }
 
@@ -135,10 +137,12 @@ func (g *Git) loadDiffPrefs() {
 	}
 	o.inline, o.expandAll, o.hideNumbers = p.Inline, p.ExpandAll, p.HideNumbers
 	if mode, ok := git.ParseWhitespaceMode(p.Whitespace); ok && p.Whitespace != "" {
-		diffmode.Session.Whitespace, o.whitespaceSet = mode, true
+		diffmode.Session.Whitespace.Set(mode)
+		o.whitespaceSet = true
 	}
 	if p.ShowMoves != nil {
-		diffmode.Session.ShowMoves, o.movesSet = *p.ShowMoves, true
+		diffmode.Session.ShowMoves.Set(*p.ShowMoves)
+		o.movesSet = true
 	}
 }
 
@@ -149,17 +153,17 @@ func (g *Git) saveDiffPrefs() {
 		p.Layout = &o.layout
 	}
 	if o.whitespaceSet {
-		p.Whitespace = diffmode.Session.Whitespace.Key()
+		p.Whitespace = diffmode.Session.Whitespace.Peek().Key()
 	}
 	if o.movesSet {
-		moves := diffmode.Session.ShowMoves
+		moves := diffmode.Session.ShowMoves.Peek()
 		p.ShowMoves = &moves
 	}
 	g.h.GlobalState().Set(diffPrefsKey, p)
 }
 
 func currentDiffChoice(layout int) diffChoice {
-	return diffChoice{layout: layout, mode: diffmode.Session}
+	return diffChoice{layout: layout, mode: diffmode.Session.Get()}
 }
 
 func (g *Git) noteDiffChoice(before diffChoice, layout int) {

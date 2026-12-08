@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -80,10 +81,10 @@ func newWrapDiff(w *Workspace, layout editor.DiffLayout, fit bool) (*editor.Diff
 
 func newWrapDiffOf(w *Workspace, file string, layout editor.DiffLayout, fit bool) (*editor.DiffState, *ui.Tester) {
 	d := &editor.DiffState{Old: editor.NewBuffer(wrapText), New: editor.NewBuffer(strings.Replace(wrapText, "end", "END", 1)), Layout: layout, FitContent: fit}
-	tt := ui.NewTester(func(c *ui.Context) {
-		w.shortcuts(c, scopeMain)
+	tt := ui.NewTester(func() {
+		w.shortcuts(scopeMain)
 		w.ConfigureDiff(d, filepath.Join(w.Root, file))
-		editor.DiffView(c, d).Fill()
+		editor.DiffView(d).Fill()
 	}, testWideW, testViewH)
 	frames(tt, wrapFramesAfter)
 	return d, tt
@@ -295,9 +296,11 @@ func TestToggleWordWrapInAMultiFileDiffWrapsEveryFileOfTheTab(t *testing.T) {
 		return &editor.DiffState{Old: editor.NewBuffer(wrapText), New: editor.NewBuffer(strings.Replace(wrapText, "end", "END", 1)), Layout: editor.DiffSplit, FitContent: true}
 	}
 	first, second := newDiff(), newDiff()
-	w.OpenView("changes", "Changes", func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
+	w.OpenView("changes", "Changes", func() {
+		c := ui.Current()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			w.ConfigureDiff(first, filepath.Join(w.Root, wrapFile))
+			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			editor.DiffView(c.Key("first"), first).FillWidth()
 			w.ConfigureDiff(second, filepath.Join(w.Root, otherWrapFile))
 			editor.DiffView(c.Key("second"), second).FillWidth()

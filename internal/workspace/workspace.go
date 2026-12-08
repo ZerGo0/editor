@@ -23,7 +23,7 @@ import (
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
 	"github.com/ZerGo0/editor/internal/workspace/notices"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -95,7 +95,7 @@ type Workspace struct {
 	settingsView   *prefs.SettingsView
 	keysView       *prefs.KeysView
 	ignored        ignoredState
-	statusLeft     []func(c *ui.Context)
+	statusLeft     []func()
 	statusHidden   map[string]bool
 	indents        map[string]indentOverride
 	symbols        map[string]*symbolEntry

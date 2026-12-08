@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -134,7 +135,8 @@ func changeDetail(i, n int) string {
 	return fmt.Sprintf("%s - %d of %s", workingTreeChangesLabel, i+1, plural.Count(n, "change", "changes"))
 }
 
-func (g *Git) changePopup(c *ui.Context) {
+func (g *Git) changePopup() {
+	c := ui.Current()
 	s := &g.change
 	if !s.open {
 		return
@@ -144,47 +146,58 @@ func (g *Git) changePopup(c *ui.Context) {
 		s.open = false
 		return
 	}
-	p := token.Of(c)
+	p := token.Of()
 	name, _ := splitPath(s.path)
-	ui.Overlay(c, func() {
-		back := ui.Column(c).Absolute().Left(token.Space0.Px()).Top(token.Space0.Px()).Right(token.Space0.Px()).Bottom(token.Space0.Px()).
-			AlignItems(ui.Center).Modal()
+	ui.Overlay(func() {
+		// TODO(mygo 1.0): .Left(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Top(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Right(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Bottom(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		back := ui.Column().Style(style.Position(style.Absolute), style.Left(token.Space0.Px()), style.Top(token.Space0.Px()), style.Right(token.Space0.Px()), style.Bottom(token.Space0.Px()), style.Align(style.Center)).Modal()
 		back.Children(func() {
-			panel := ui.Column(c).Margin(token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px(), token.Space0.Px(), token.Space0.Px(), token.Space0.Px()).
-				Width(token.DialogWidthWide.Px()).Padding(token.PadPopover.Px()).Gap(token.GapStack.Px()).
-				Background(p.Layer.Widget).Radius(token.RadiusPopover.Px()).Border(token.BorderWidth.Px(), p.Border.Widget).
-				ZIndex(token.LayerPopover.Z()).Role(ui.RoleDialog).Label(name)
+			// TODO(mygo 1.0): .Margin(token.TitleBarHeight.Px() + token.OffsetQuickOpen.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Width(token.DialogWidthWide.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Padding(token.PadPopover.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(token.GapStack.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Background(p.Layer.Widget) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Radius(token.RadiusPopover.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Border(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .ZIndex(token.LayerPopover.Z()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.ZIndex(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			panel := ui.Column().Style(style.Margin(token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px(), token.Space0.Px(), token.Space0.Px(), token.Space0.Px()), style.Width(token.DialogWidthWide.Px()), style.Padding(token.PadPopover.Px()), style.Gap(token.GapStack.Px()), style.Background(p.Layer.Widget), style.Radius(token.RadiusPopover.Px()), style.BorderWidth(token.BorderWidth.Px()), style.BorderColor(p.Border.Widget), style.ZIndex(token.LayerPopover.Z())).Role(ui.RoleDialog).Label(name)
 			token.ElevationPopover.Apply(panel, p)
 			panel.Children(func() {
-				ui.Row(c).FillWidth().Gap(token.GapTight.Px()).AlignItems(ui.Center).Children(func() {
-					token.TextStrong.Apply(ui.Text(c, name)).TextColor(p.Text.Primary).SingleLine().Shrink(0)
-					secondary(c, changeDetail(s.index, len(hunks))).SingleLine().Shrink(1).MinWidth(0)
-					design.Spacer(c)
+				// TODO(mygo 1.0): .Gap(token.GapTight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapTight.Px()), style.Align(style.Center)).Children(func() {
+					token.TextStrong.Apply(ui.Text(name)).TextColor(p.Text.Primary).SingleLine().Shrink(0)
+					secondary(changeDetail(s.index, len(hunks))).Style(style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+					design.Spacer()
 					h := hunks[s.index]
-					if iconButton(c, "Copy Old Text", icons.Copy, h.OldStart == h.OldEnd) {
+					if iconButton("Copy Old Text", icons.Copy, h.OldStart == h.OldEnd) {
 						c.WriteClipboard(s.diff.Old.Slice(lineOffset(s.diff.Old, h.OldStart), lineOffset(s.diff.Old, h.OldEnd)))
 					}
-					if iconButton(c, "Show Diff", icons.Preview, false) {
+					if iconButton("Show Diff", icons.Preview, false) {
 						s.open = false
 						if rel, ok := g.paths.rel(s.path); ok {
 							g.openDiff(diffWorkTree, rel)
 						}
 					}
-					if iconButton(c, "Revert Change", icons.Undo, g.busy != "") {
+					if iconButton("Revert Change", icons.Undo, g.busy.Get() != "") {
 						g.revertChange(s, h)
 					}
-					if iconButton(c, "Stage Change", icons.Plus, g.busy != "") {
+					if iconButton("Stage Change", icons.Plus, g.busy.Get() != "") {
 						g.stageChange(s, h)
 					}
-					action.CommandIconButton(c, icons.ChevronDown, showNextChangeCommand)
-					action.CommandIconButton(c, icons.ChevronUp, showPreviousChangeCommand)
-					if iconButton(c, "Close", icons.Close, false) {
+					action.CommandIconButton(icons.ChevronDown, showNextChangeCommand)
+					action.CommandIconButton(icons.ChevronUp, showPreviousChangeCommand)
+					if iconButton("Close", icons.Close, false) {
 						s.open = false
 					}
 				})
 				g.h.ConfigureDiff(s.diff, s.path)
+				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				editor.DiffView(c.Key("change"), s.diff).FillWidth().Height(token.PeekHeight.Px())
 			})
+			// TODO(mygo 1.0): PressedOutside() is gone: run the code in .OnPressOutside(func() { … })
 			if panel.PressedOutside() || back.OverlayShortcut(0, ui.KeyEscape) {
 				s.open = false
 			}

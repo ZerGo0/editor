@@ -103,7 +103,7 @@ func (g *Git) rollback(rows []changeRow) {
 		return
 	}
 	tracked, untracked := splitUntracked(rows)
-	toTrash := g.settings.DiscardUntrackedToTrash
+	toTrash := g.settings.Get().DiscardUntrackedToTrash
 	switch {
 	case len(untracked) == 0:
 		g.confirm(trackedQuestion(tracked), func() { g.discard(rows) })
@@ -122,7 +122,7 @@ func (g *Git) rollback(rows []changeRow) {
 
 func (g *Git) discard(rows []changeRow) {
 	p := planRollback(rows)
-	win, toTrash := g.h.Window(), g.settings.DiscardUntrackedToTrash
+	win, toTrash := g.h.Window(), g.settings.Get().DiscardUntrackedToTrash
 	g.doSimple("Discard", func(ctx context.Context, r repo) error {
 		if err := r.UnstageFiles(ctx, p.unstage...); err != nil {
 			return err

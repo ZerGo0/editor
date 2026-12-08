@@ -27,7 +27,7 @@ func (g *Git) openQuickPick(placeholder string, choices []pickChoice) {
 	g.picker = quickPickState{open: true, placeholder: placeholder, choices: choices}
 }
 
-func (g *Git) quickPickPopup(c *ui.Context) {
+func (g *Git) quickPickPopup() {
 	s := &g.picker
 	if !s.open {
 		return
@@ -42,7 +42,7 @@ func (g *Git) quickPickPopup(c *ui.Context) {
 		ch := s.choices[idx]
 		items[i] = quickinput.Item{Label: ch.label, Description: ch.description, Icon: ch.icon}
 	}
-	res := quickinput.View(c, s.placeholder, &s.input, items, quickinput.Options{Placeholder: s.placeholder})
+	res := quickinput.View(s.placeholder, &s.input, items, quickinput.Options{Placeholder: s.placeholder})
 	switch {
 	case res.Closed:
 		s.open = false
@@ -58,7 +58,7 @@ func (g *Git) addRemoteChoice() pickChoice {
 }
 
 func (g *Git) pickFetchRemote() {
-	remotes := g.snap.remotes
+	remotes := g.remoteList()
 	upstream := g.upstreamTarget().remote
 	choices := make([]pickChoice, 0, len(remotes)+1)
 	for _, r := range remotes {
@@ -82,8 +82,8 @@ func (g *Git) pickPublishRemote(branch string, run func(remote string)) {
 }
 
 func (g *Git) pickRemoteToPublish(branch string, requirePushURL bool, run func(remote string)) {
-	choices := make([]pickChoice, 0, len(g.snap.remotes)+1)
-	for _, r := range g.snap.remotes {
+	choices := make([]pickChoice, 0, len(g.remoteList())+1)
+	for _, r := range g.remoteList() {
 		if requirePushURL && r.PushURL == "" {
 			continue
 		}

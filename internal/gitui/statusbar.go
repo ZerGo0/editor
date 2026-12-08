@@ -25,55 +25,59 @@ const (
 	operationInProgress = "!"
 )
 
-func (g *Git) StatusItems(c *ui.Context) {
-	ready := g.ready() && g.snap.status != nil
+func (g *Git) StatusItems() {
+	ui.Dynamic(g.statusItems)
+}
+
+func (g *Git) statusItems() {
+	ready := g.ready() && g.status() != nil
 	if ready {
-		if st := g.snap.op; st.Kind != git.StateNone {
+		if st := g.opState(); st.Kind != git.StateNone {
 			title := opTitle(st)
-			chrome.StatusItem(c, title, chrome.StatusOptions{Icon: icons.Warning, Label: "Git Operation: " + title, Tooltip: "Git Operation " + title, Tone: token.ToneWarning, Menu: g.operationMenu, ID: "git-op"})
+			chrome.StatusItem(title, chrome.StatusOptions{Icon: icons.Warning, Label: "Git Operation: " + title, Tooltip: "Git Operation " + title, Tone: token.ToneWarning, Menu: g.operationMenu, ID: "git-op"})
 		}
-		g.branchItem(c)
+		g.branchItem()
 	}
 	if t := g.currentTask(); t != nil {
 		if g.syncRunning() {
-			g.syncItem(c)
+			g.syncItem()
 		} else {
-			chrome.StatusItem(c, t.statusText(), chrome.StatusOptions{Busy: true, Tooltip: t.label(), ID: "git-sync"})
+			chrome.StatusItem(t.statusText(), chrome.StatusOptions{Busy: true, Tooltip: t.label(), ID: "git-sync"})
 		}
 		if t.cancelable {
-			chrome.StatusItem(c, "", chrome.StatusOptions{Icon: icons.Close, Tooltip: t.cancelLabel(), Command: cancelCommand, ID: "git-cancel"})
+			chrome.StatusItem("", chrome.StatusOptions{Icon: icons.Close, Tooltip: t.cancelLabel(), Command: cancelCommand, ID: "git-cancel"})
 		}
 		return
 	}
 	if ready {
-		g.syncItem(c)
+		g.syncItem()
 	}
 }
 
-func (g *Git) branchItem(c *ui.Context) {
+func (g *Git) branchItem() {
 	label := g.statusLabel()
 	hint, inert := checkoutHint, false
 	switch {
-	case g.busy == commitLabel:
+	case g.busy.Get() == commitLabel:
 		hint, inert = committingHint, true
 	case g.syncRunning():
 		hint, inert = syncingHint, true
 	}
 	tip := g.statusTooltip(label + ", " + hint)
 	icon := icons.GitBranch
-	if g.snap.status.Detached {
+	if g.status().Detached {
 		icon = icons.Commit
 	}
 	o := chrome.StatusOptions{Icon: icon, Label: tip, Tooltip: tip, ID: "git-branch"}
 	if !inert {
 		o.OnClick = func() { g.Run(checkoutCommand) }
 	}
-	chrome.StatusItem(c, label, o)
+	chrome.StatusItem(label, o)
 }
 
-func (g *Git) syncItem(c *ui.Context) {
-	st := g.snap.status
-	if !g.settings.EnableStatusBarSync || len(g.snap.remotes) == 0 || st == nil {
+func (g *Git) syncItem() {
+	st := g.status()
+	if !g.settings.Get().EnableStatusBarSync || len(g.remoteList()) == 0 || st == nil {
 		return
 	}
 	o := chrome.StatusOptions{Icon: icons.Refresh, ID: "git-sync"}
@@ -89,12 +93,12 @@ func (g *Git) syncItem(c *ui.Context) {
 	switch {
 	case g.syncRunning():
 		o.Busy, tip, o.OnClick = true, syncingHint, nil
-	case g.busy == commitLabel:
+	case g.busy.Get() == commitLabel:
 		tip, o.OnClick = committingHint, nil
 	}
 	o.Tooltip = g.statusTooltip(tip)
 	o.Label = o.Tooltip
-	chrome.StatusItem(c, text, o)
+	chrome.StatusItem(text, o)
 }
 
 func (g *Git) statusTooltip(tip string) string {
@@ -106,7 +110,7 @@ func (g *Git) statusTooltip(tip string) string {
 }
 
 func (g *Git) statusLabel() string {
-	st := g.snap.status
+	st := g.status()
 	label := g.headLabel()
 	if len(st.Unstaged())+len(st.Untracked()) > 0 {
 		label += workingChangesMark
@@ -138,7 +142,7 @@ func (g *Git) syncStatusText(st *git.Status) string {
 }
 
 func (g *Git) syncTooltip() string {
-	st := g.snap.status
+	st := g.status()
 	t := g.upstreamTarget()
 	switch {
 	case st.Ahead == 0 && st.Behind == 0:
@@ -152,18 +156,18 @@ func (g *Git) syncTooltip() string {
 }
 
 func (g *Git) operationMenu(m *ui.Menu) {
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	conflicts := g.conflictCount()
-	if m.Item("Resolve Conflicts...").Disabled(conflicts == 0).Chosen() {
+	m.Item("Resolve Conflicts...").Disabled(conflicts == 0).OnClick(func() {
 		g.openConflicts()
-	}
-	if m.Item("Continue").Disabled(busy || conflicts > 0).Chosen() {
+	})
+	m.Item("Continue").Disabled(busy || conflicts > 0).OnClick(func() {
 		g.continueOp()
-	}
-	if m.Item("Skip").Disabled(busy || g.snap.op.Kind == git.StateMerging).Chosen() {
+	})
+	m.Item("Skip").Disabled(busy || g.opState().Kind == git.StateMerging).OnClick(func() {
 		g.skipOp()
-	}
-	if m.Item("Abort").Danger().Disabled(busy).Chosen() {
+	})
+	m.Item("Abort").Danger().Disabled(busy).OnClick(func() {
 		g.abortOp()
-	}
+	})
 }

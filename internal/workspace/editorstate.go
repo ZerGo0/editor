@@ -97,6 +97,7 @@ func (w *Workspace) snapshotClosedViews() []session.Tab {
 }
 
 func (w *Workspace) observeStateInput(ev ui.InputEvent) {
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	switch ev.Kind {
 	case ui.InputKeyDown, ui.InputText, ui.InputPointerUp, ui.InputScroll:
 		w.stateTouched = true

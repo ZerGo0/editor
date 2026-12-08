@@ -22,14 +22,14 @@ type sashStates struct {
 	groups      map[*layout.Node]*pane.SplitState
 }
 
-func (w *Workspace) sidebarSplit(c *ui.Context) ui.Element {
-	return pane.Split(c, &w.sashes.sidebar, &w.sidebarWidth, pane.SplitOptions{
+func (w *Workspace) sidebarSplit() ui.Element {
+	return pane.Split(&w.sashes.sidebar, &w.sidebarWidth, pane.SplitOptions{
 		Label: resizeSidebarLabel, FirstMin: token.SidebarMinWidth, SecondMin: token.EditorMinWidth,
 		Reset: defaultSidebarWidth, Snap: pane.SnapFirst, Hidden: &w.sidebarHidden,
-	}, func() { w.sidebar(c) }, func() { w.main(c) })
+	}, func() { w.sidebar() }, func() { w.main() })
 }
 
-func (w *Workspace) panelSplit(c *ui.Context, editors func()) ui.Element {
+func (w *Workspace) panelSplit(editors func()) ui.Element {
 	open := w.tools.panelOpen
 	hidden := !open
 	o := pane.SplitOptions{Label: resizePanelLabel, Percent: true, Snap: pane.SnapSecond, Hidden: &hidden}
@@ -40,7 +40,7 @@ func (w *Workspace) panelSplit(c *ui.Context, editors func()) ui.Element {
 	} else {
 		o.Vertical, o.FirstMin, o.SecondMin, o.Reset = true, token.EditorMinHeight, token.PanelMinHeight, defaultPanelPercent
 	}
-	split := pane.Split(c, state, size, o, editors, func() { w.panelView(c) })
+	split := pane.Split(state, size, o, editors, func() { w.panelView() })
 	if hidden == open {
 		w.setPanelOpen(!hidden)
 	}
@@ -65,13 +65,13 @@ func (w *Workspace) groupSash(n *layout.Node) *pane.SplitState {
 	return s
 }
 
-func (w *Workspace) nodeSplit(c *ui.Context, n *layout.Node, first, second func()) ui.Element {
+func (w *Workspace) nodeSplit(n *layout.Node, first, second func()) ui.Element {
 	o := pane.SplitOptions{Label: resizeGroupsLabel, Vertical: n.Vertical, Percent: true, Divider: true, Reset: halfPercent,
 		FirstMin: token.EditorMinWidth, SecondMin: token.EditorMinWidth}
 	if n.Vertical {
 		o.FirstMin, o.SecondMin = token.EditorMinHeight, token.EditorMinHeight
 	}
-	return pane.Split(c, w.groupSash(n), &n.Percent, o, first, second)
+	return pane.Split(w.groupSash(n), &n.Percent, o, first, second)
 }
 
 func (w *Workspace) EvenEditorWidths() {

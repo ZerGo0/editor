@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,19 +38,19 @@ func (w *Workspace) tabTooltip(p string) string {
 	return w.tabTitle(p)
 }
 
-func (w *Workspace) tabBar(c *ui.Context, g *layout.Group) {
+func (w *Workspace) tabBar(g *layout.Group) {
 	tabs := slices.Clone(g.Tabs)
 	labels := w.tabLabels()
 	items := make([]chrome.Tab, len(tabs))
 	for i, t := range tabs {
 		d := w.doc(t.Path)
 		items[i] = chrome.Tab{Label: tablabel.LTR(w.tabTitle(t.Path)), Description: labels[t.Path], Tooltip: w.tabTooltip(t.Path),
-			Leading: func(c *ui.Context) { w.tabIcon(c, t.Path) }, Dirty: d != nil && d.Modified(), Preview: t.Preview, Pinned: t.Pinned,
+			Leading: func() { w.tabIcon(t.Path) }, Dirty: d != nil && d.Modified(), Preview: t.Preview, Pinned: t.Pinned,
 			ReadOnly: d != nil && d.ReadOnly, Deleted: w.deleted(t.Path)}
 	}
 	selected := g.Active
 	closeTab := func(i int) { w.requestClose(g, []*layout.Tab{tabs[i]}) }
-	chrome.TabStrip(c, &selected, items, chrome.TabStripOptions{
+	chrome.TabStrip(&selected, items, chrome.TabStripOptions{
 		Label:              tabStripLabel,
 		OnSelect:           func(i int) { w.activate(g, tabs[i]) },
 		OnClose:            closeTab,
@@ -58,34 +59,34 @@ func (w *Workspace) tabBar(c *ui.Context, g *layout.Group) {
 		OnDoubleClick:      func(i int) { tabs[i].Preview = false },
 		Menu:               func(i int, m *ui.Menu) { w.tabMenu(m, g, tabs[i]) },
 		Drag:               func(i int) any { return tabDrag{g, tabs[i]} },
-		Drop:               func(at int, el ui.Element) chrome.DropMark { return w.tabStripDrop(c, el, g, at) },
+		Drop:               func(at int, el ui.Element) chrome.DropMark { return w.tabStripDrop(el, g, at) },
 		EmptyMenu:          func(m *ui.Menu) { w.groupMenu(m, g) },
 		OnEmptyDoubleClick: func() { w.active = g; w.NewUntitled() },
-		Actions:            func(c *ui.Context) { w.editorActions(c, g) },
+		Actions:            func() { w.editorActions(g) },
 	})
 }
 
-func (w *Workspace) editorActions(c *ui.Context, g *layout.Group) {
+func (w *Workspace) editorActions(g *layout.Group) {
 	tab := g.ActiveTab()
 	if tab != nil && !isVirtual(tab.Path) && previewable(tab.Path) {
-		if action.IconButton(c, icons.Preview, previewToSideLabel, action.IconOptions{Keys: w.keyLabel(previewToSideID)}).Clicked() {
+		if action.IconButton(icons.Preview, previewToSideLabel, action.IconOptions{Keys: w.keyLabel(previewToSideID)}).Clicked() {
 			w.activate(g, tab)
 			w.OpenPreviewToSide()
 		}
 	}
 	if tab != nil && w.git != nil && onDisk(tab.Path) {
-		w.git.EditorTitleActions(c, tab.Path)
+		w.git.EditorTitleActions(tab.Path)
 	}
-	if action.IconButton(c, icons.Split, splitRightLabel, action.IconOptions{Keys: w.keyLabel(splitRightID), ID: "split-group"}).Clicked() {
+	if action.IconButton(icons.Split, splitRightLabel, action.IconOptions{Keys: w.keyLabel(splitRightID), ID: "split-group"}).Clicked() {
 		w.active = g
 		w.SplitEditor(layout.Right)
 	}
-	action.MenuIconButton(c, icons.More, moreActionsLabel, action.IconOptions{}, func(m *ui.Menu) { w.groupMenu(m, g) })
+	action.MenuIconButton(icons.More, moreActionsLabel, action.IconOptions{}, func(m *ui.Menu) { w.groupMenu(m, g) })
 }
 
-func (w *Workspace) tabIcon(c *ui.Context, p string) {
+func (w *Workspace) tabIcon(p string) {
 	if !isVirtual(p) {
-		icons.FileIcon(c, w.tabTitle(p), false, false, token.IconSize.Px())
+		icons.FileIcon(w.tabTitle(p), false, false, token.IconSize.Px())
 		return
 	}
 	svg := icons.File
@@ -95,57 +96,60 @@ func (w *Workspace) tabIcon(c *ui.Context, p string) {
 	if p == SettingsTab || p == KeybindingsTab {
 		svg = icons.Settings
 	}
-	ui.Icon(c, svg).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(token.Of(c).Icon).Shrink(0).AccessHidden(true)
+	// TODO(mygo 1.0): .Size(token.IconSize.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .TextColor(token.Of().Icon) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Icon(svg).Style(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()), s.TextColor(token.Of().Icon), s.NoShrink(true)).AccessHidden(true)
 }
 
 func (w *Workspace) tabMenu(m *ui.Menu, g *layout.Group, tab *layout.Tab) {
-	if m.Item("Close").Shortcut(ui.Cmd, ui.KeyW).Chosen() {
+	m.Item("Close").Shortcut(ui.Cmd, ui.KeyW).OnClick(func() {
 		w.requestClose(g, []*layout.Tab{tab})
-	}
-	if m.Item("Close Others").Disabled(len(g.Tabs) < 2).Chosen() {
+	})
+	m.Item("Close Others").Disabled(len(g.Tabs) < 2).OnClick(func() {
 		w.closeOthers(g, tab)
-	}
-	if m.Item("Close to the Right").Disabled(g.Index(tab) == len(g.Tabs)-1).Chosen() {
+	})
+	m.Item("Close to the Right").Disabled(g.Index(tab) == len(g.Tabs)-1).OnClick(func() {
 		w.closeToRight(g, tab)
-	}
-	if m.Item("Close Saved").Chosen() {
+	})
+	m.Item("Close Saved").OnClick(func() {
 		w.closeSaved(g)
-	}
-	if m.Item("Close All").Chosen() {
+	})
+	m.Item("Close All").OnClick(func() {
 		w.closeAll(g)
-	}
+	})
 	if onDisk(tab.Path) {
 		m.Separator()
 		w.pathItems(m, tab.Path)
 		m.Separator()
-		if m.Item("Reveal in Finder").Chosen() {
+		m.Item("Reveal in Finder").OnClick(func() {
 			w.revealInFinder(tab.Path)
-		}
-		if m.Item("Reveal in Explorer View").Disabled(!fsutil.Within(w.Root, tab.Path)).Chosen() {
+		})
+		m.Item("Reveal in Explorer View").Disabled(!fsutil.Within(w.Root, tab.Path)).OnClick(func() {
 			w.activate(g, tab)
 			w.RevealInSidebar()
-		}
+		})
 	}
 	m.Separator()
-	if m.Item("Keep Open").Disabled(!tab.Preview).Chosen() {
+	// TODO(mygo 1.0): this handler changes tab.Preview, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	m.Item("Keep Open").Disabled(!tab.Preview).OnClick(func() {
 		tab.Preview = false
-	}
+	})
 	pin := "Pin"
 	if tab.Pinned {
 		pin = "Unpin"
 	}
-	if m.Item(pin).Chosen() {
+	m.Item(pin).OnClick(func() {
 		g.SetPinned(tab, !tab.Pinned)
-	}
+	})
 	m.Separator()
-	if m.Item("Split Right").Chosen() {
+	m.Item("Split Right").OnClick(func() {
 		w.activate(g, tab)
 		w.SplitEditor(layout.Right)
-	}
-	if m.Item("Split Down").Chosen() {
+	})
+	m.Item("Split Down").OnClick(func() {
 		w.activate(g, tab)
 		w.SplitEditor(layout.Down)
-	}
+	})
 }
 
 func (w *Workspace) groupMenu(m *ui.Menu, g *layout.Group) {
@@ -153,21 +157,22 @@ func (w *Workspace) groupMenu(m *ui.Menu, g *layout.Group) {
 	m.Separator()
 	w.commandItem(m, "Reopen Closed Editor", "workbench.action.reopenClosedEditor")
 	m.Separator()
-	if m.Item("Close Saved").Disabled(len(g.Tabs) == 0).Chosen() {
+	m.Item("Close Saved").Disabled(len(g.Tabs) == 0).OnClick(func() {
 		w.closeSaved(g)
-	}
-	if m.Item("Close All").Disabled(len(g.Tabs) == 0).Chosen() {
+	})
+	m.Item("Close All").Disabled(len(g.Tabs) == 0).OnClick(func() {
 		w.closeAll(g)
-	}
+	})
 	m.Separator()
-	if m.Item("Split Right").Disabled(g.ActiveTab() == nil).Chosen() {
+	// TODO(mygo 1.0): this handler changes w.active, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	m.Item("Split Right").Disabled(g.ActiveTab() == nil).OnClick(func() {
 		w.active = g
 		w.SplitEditor(layout.Right)
-	}
-	if m.Item("Split Down").Disabled(g.ActiveTab() == nil).Chosen() {
+	})
+	m.Item("Split Down").Disabled(g.ActiveTab() == nil).OnClick(func() {
 		w.active = g
 		w.SplitEditor(layout.Down)
-	}
+	})
 }
 
 func previewable(p string) bool {

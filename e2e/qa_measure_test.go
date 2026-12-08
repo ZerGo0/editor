@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZerGo0/editor/e2e/qa"
 	"github.com/ZerGo0/editor/internal/design"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,10 +23,12 @@ func uiTextMeasurer() qa.TextMeasurer {
 		measureMu.Lock()
 		defer measureMu.Unlock()
 		widths := make([]float64, len(texts))
-		view := func(c *ui.Context) {
-			design.Apply(c, design.Settings{Appearance: design.AppearanceLight})
+		view := func() {
+			c := ui.Current()
+			design.Apply(design.Settings{Appearance: design.AppearanceLight})
 			for i, s := range texts {
-				w, _ := c.MeasureText(0, ui.Span{Text: s, Size: float32(size)})
+				// TODO(mygo 1.0): c.MeasureText is gone: lay the text out with ui.ShapeText, or its spans with ui.ShapeRichText, and read its Width and Height
+				w, _ := c.MeasureText(0, ui.Span{Text: s, Style: style.FontSize(float32(size))})
 				widths[i] = float64(w)
 			}
 		}

@@ -42,7 +42,7 @@ func (g *Git) pushCurrent() {
 }
 
 func (g *Git) pushCommand(req pushRequest) {
-	if len(g.snap.remotes) == 0 {
+	if len(g.remoteList()) == 0 {
 		g.h.NotifyAction(noRemotesToPush, "", addRemoteLabel, func() { g.Run(addRemoteCommand) })
 		return
 	}
@@ -54,7 +54,7 @@ func (g *Git) withForceMode(force bool, run func(git.ForceMode)) {
 		run(git.ForceNone)
 		return
 	}
-	s := g.settings
+	s := g.settings.Get()
 	if !s.AllowForcePush {
 		g.h.ShowError(forcePushNotAllowed, errors.New(forcePushNotAllowedHelp))
 		return
@@ -87,7 +87,7 @@ func (g *Git) pushStep(kind pushKind, mode git.ForceMode) {
 		g.startPush(git.PushOptions{Tags: true, Force: mode}, false)
 		return
 	}
-	st := g.snap.status
+	st := g.status()
 	if st == nil || st.Detached || st.Branch == "" {
 		g.h.Notify(checkoutBranchToPush)
 		return
@@ -132,7 +132,7 @@ func (g *Git) startPush(opts git.PushOptions, publishWhenMissing bool) {
 }
 
 func (g *Git) pushed() {
-	if g.settings.PushSuccessMessage {
+	if g.settings.Get().PushSuccessMessage {
 		g.h.Notify(pushSuccessMessage)
 	}
 }
@@ -156,15 +156,15 @@ func (g *Git) promptPublish(branch string) {
 }
 
 func (g *Git) publish() {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
-	switch len(g.snap.remotes) {
+	switch len(g.remoteList()) {
 	case 0:
 		g.h.Notify(noRemotesToPublish)
 	case 1:
-		g.publishTo(g.snap.remotes[0].Name, st.Branch)
+		g.publishTo(g.remoteList()[0].Name, st.Branch)
 	default:
 		g.pickPublishRemote(st.Branch, func(remote string) { g.publishTo(remote, st.Branch) })
 	}

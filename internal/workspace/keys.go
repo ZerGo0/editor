@@ -27,10 +27,11 @@ type activeCache struct {
 	active *keymap.Active
 }
 
-func (w *Workspace) shortcuts(c *ui.Context, call keyScope) {
+func (w *Workspace) shortcuts(call keyScope) {
 	km := w.env.Keys.Current
-	active := w.activeKeys(c)
-	shortcut := func(s keymap.Stroke) bool { return w.pressed(c, call, s) }
+	active := w.activeKeys()
+	shortcut := func(s keymap.Stroke) bool { return w.pressed(call, s) }
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(w.keys.pending) > 0 {
 		for _, s := range active.Completions(w.keys.pending[0]) {
 			if shortcut(s) {
@@ -38,9 +39,10 @@ func (w *Workspace) shortcuts(c *ui.Context, call keyScope) {
 				return
 			}
 		}
-		if c.Shortcut(0, ui.KeyEscape) {
+		// TODO(mygo 1.0): this handler changes w.keys.pending, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Shortcut(0, ui.KeyEscape, func() {
 			w.keys.pending = nil
-		}
+		})
 		return
 	}
 	for _, s := range active.Prefixes() {
@@ -68,9 +70,9 @@ func (w *Workspace) editorRunsItsKeys() bool {
 	return t == nil || t.Editor == nil || t.Editor.Focused()
 }
 
-func (w *Workspace) activeKeys(c *ui.Context) *keymap.Active {
+func (w *Workspace) activeKeys() *keymap.Active {
 	km := w.env.Keys.Current
-	ctx := w.whenContext(c)
+	ctx := w.whenContext()
 	cache := &w.keys.cache
 	if cache.keymap != km || cache.active == nil || !maps.Equal(cache.ctx, ctx) {
 		*cache = activeCache{keymap: km, ctx: ctx, active: km.In(ctx)}
@@ -78,7 +80,8 @@ func (w *Workspace) activeKeys(c *ui.Context) *keymap.Active {
 	return cache.active
 }
 
-func (w *Workspace) whenContext(c *ui.Context) when.Context {
+func (w *Workspace) whenContext() when.Context {
+	c := ui.Current()
 	editorFocus := w.focusedTab != nil && w.focusedTab.Editor != nil
 	editorText := editorFocus && w.focusedTab.Editor.Focused()
 	if c != nil {
@@ -151,7 +154,8 @@ func (w *Workspace) languageID(t *layout.Tab) string {
 
 func (w *Workspace) runChord(chord keymap.Chord) {
 	w.keys.pending = nil
-	b, ok := w.env.Keys.Current.Resolve(chord, w.whenContext(nil))
+	// TODO(mygo 1.0): whenContext reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	b, ok := w.env.Keys.Current.Resolve(chord, w.whenContext())
 	if !ok {
 		b, ok = w.env.Keys.Current.Lookup(chord)
 	}

@@ -136,17 +136,17 @@ func pendingChangesTip(n int) string {
 	return plural.Count(n, "pending change", "pending changes")
 }
 
-func (w *Workspace) gitSideView(c *ui.Context) {
+func (w *Workspace) gitSideView() {
 	if w.git == nil {
-		detail.Loading(c, loadingLabel)
+		detail.Loading(loadingLabel)
 		return
 	}
-	w.git.SideView(c)
+	w.git.SideView()
 }
 
-func (w *Workspace) gitTitleActions(c *ui.Context) {
+func (w *Workspace) gitTitleActions() {
 	if w.git != nil {
-		w.git.TitleActions(c)
+		w.git.TitleActions()
 	}
 }
 
@@ -180,18 +180,18 @@ func (w *Workspace) SourceControlFocused() bool {
 	return !w.sidebarHidden && w.focus.side && w.tools.side == SourceControlView
 }
 
-func (w *Workspace) OpenViewWith(id, title string, view func(c *ui.Context), preview, focus bool) {
+func (w *Workspace) OpenViewWith(id, title string, view func(), preview, focus bool) {
 	p := virtualPrefix + id
 	w.virtual[p] = &virtualTab{title: title, view: view}
 	w.OpenFile(p, preview, focus)
 }
 
-func (w *Workspace) gitLogPanel(c *ui.Context) {
+func (w *Workspace) gitLogPanel() {
 	if w.git == nil {
-		detail.Loading(c, loadingLabel)
+		detail.Loading(loadingLabel)
 		return
 	}
-	w.git.LogPanel(c)
+	w.git.LogPanel()
 }
 
 func (w *Workspace) gitChangeCount() int {
@@ -201,15 +201,15 @@ func (w *Workspace) gitChangeCount() int {
 	return w.git.ChangeCount()
 }
 
-func (w *Workspace) gitStatusItems(c *ui.Context) {
+func (w *Workspace) gitStatusItems() {
 	if w.git != nil {
-		w.git.StatusItems(c)
+		w.git.StatusItems()
 	}
 }
 
-func (w *Workspace) gitBlameStatus(c *ui.Context) {
+func (w *Workspace) gitBlameStatus() {
 	if w.git != nil {
-		w.git.BlameStatusItem(c)
+		w.git.BlameStatusItem()
 	}
 }
 
@@ -281,9 +281,9 @@ func (w *Workspace) gitEditorItems(m *ui.Menu) {
 		return
 	}
 	m.Separator()
-	if m.Item(annotateLabel).Checked(w.git.Annotated(path)).Chosen() {
+	m.Item(annotateLabel).Checked(w.git.Annotated(path)).OnClick(func() {
 		w.RunGit("git.annotate")
-	}
+	})
 	w.commandItem(m, "Show History for Current File", "git.fileHistory")
 	w.commandItem(m, "Show Diff with HEAD", "git.showDiff")
 	w.commandItem(m, "Revert Selected Ranges", "git.revertSelectedRanges")

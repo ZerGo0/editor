@@ -17,6 +17,7 @@ import (
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/plural"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -92,24 +93,26 @@ func (w *Workspace) openCompare(id, title, path, old string, saved bool) {
 	if prev := w.virtual[p]; prev != nil && prev.close != nil {
 		prev.close()
 	}
-	w.virtual[p] = &virtualTab{title: title, view: func(c *ui.Context) { w.compareView(c, ct) }, close: ct.engine.Close}
+	w.virtual[p] = &virtualTab{title: title, view: func() { w.compareView(ct) }, close: ct.engine.Close}
 	w.OpenFile(p, false, true)
 }
 
-func (w *Workspace) compareView(c *ui.Context, ct *compareTab) {
+func (w *Workspace) compareView(ct *compareTab) {
+	c := ui.Current()
 	if w.Buffer(ct.path) != ct.live {
-		placeholder(c, "This file is closed", "Open "+filepath.Base(ct.path)+" again to compare it.")
+		placeholder("This file is closed", "Open "+filepath.Base(ct.path)+" again to compare it.")
 		return
 	}
 	w.syncSavedSide(ct)
 	ct.engine.Refresh()
-	ui.Column(c).Fill().Children(func() {
-		w.compareToolbar(c, ct)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		w.compareToolbar(ct)
 		if !ct.engine.Ready() {
-			feedback.DiffSkeleton(c, compareLoadingLabel, multidiff.CountUnknown, multidiff.CountUnknown, func(d *editor.DiffState) { w.ConfigureDiff(d, ct.path) })
+			feedback.DiffSkeleton(compareLoadingLabel, multidiff.CountUnknown, multidiff.CountUnknown, func(d *editor.DiffState) { w.ConfigureDiff(d, ct.path) })
 			return
 		}
 		w.ConfigureDiff(ct.state, ct.path)
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		editor.DiffView(c.Key("compare"), ct.state).Grow(1).FillWidth().MinHeight(0)
 	})
 }
@@ -126,11 +129,13 @@ func (w *Workspace) syncSavedSide(ct *compareTab) {
 	ct.modified = modified
 }
 
-func (w *Workspace) compareToolbar(c *ui.Context, ct *compareTab) {
-	pane.Toolbar(c, compareToolbarLabel, func(c *ui.Context) {
-		ui.Row(c).FillWidth().MinWidth(0).Padding(0, token.PadRow.Px()).Gap(token.GapControl.Px()).AlignItems(ui.Center).Children(func() {
-			design.Text(c, w.rel(ct.path), token.TextLabel).SingleLine().Shrink(1).MinWidth(0).TruncateStart().Tooltip(ct.path)
-			design.Spacer(c)
+func (w *Workspace) compareToolbar(ct *compareTab) {
+	pane.Toolbar(compareToolbarLabel, func() {
+		// TODO(mygo 1.0): .Padding(token.PadRow.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapControl.Px()), s.Align(s.Center)).Children(func() {
+			design.Text(w.rel(ct.path), token.TextLabel).SingleLine().Shrink(1).MinWidth(0).TruncateStart().Tooltip(ct.path)
+			design.Spacer()
 			d := ct.state
 			hunks := d.Hunks()
 			i, _ := d.CurrentHunk()
@@ -141,11 +146,11 @@ func (w *Workspace) compareToolbar(c *ui.Context, ct *compareTab) {
 			case len(hunks) == 1:
 				label = "1 change"
 			}
-			design.Text(c, label, token.TextLabel).SingleLine().Shrink(0)
-			if action.IconButton(c, icons.ChevronUp, previousChangeLabel, action.IconOptions{Disabled: i <= 0}).Clicked() {
+			design.Text(label, token.TextLabel).SingleLine().Shrink(0)
+			if action.IconButton(icons.ChevronUp, previousChangeLabel, action.IconOptions{Disabled: i <= 0}).Clicked() {
 				d.GoToHunk(i - 1)
 			}
-			if action.IconButton(c, icons.ChevronDown, nextChangeLabel, action.IconOptions{Disabled: i >= len(hunks)-1}).Clicked() {
+			if action.IconButton(icons.ChevronDown, nextChangeLabel, action.IconOptions{Disabled: i >= len(hunks)-1}).Clicked() {
 				d.GoToHunk(i + 1)
 			}
 		})

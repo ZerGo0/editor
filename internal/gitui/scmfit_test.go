@@ -38,7 +38,7 @@ func fitGraph(t *testing.T, width int) *ui.Tester {
 		},
 	}
 	g, h := newFakeGit(t, r)
-	tt := ui.NewTester(g.SideView, width, sideHeightPx)
+	tt := ui.NewTester(g.SideView, float32(width), sideHeightPx)
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("First change") })
 	tt.Frame()
 	tt.Frame()
@@ -46,7 +46,7 @@ func fitGraph(t *testing.T, width int) *ui.Tester {
 }
 
 func TestGraphSubjectKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := testutil.NaturalTextWidth(sideWidth, sideHeightPx, fitSubject)
+	natural := testutil.NaturalTextWidth(fitSubject)
 	for _, width := range []int{sideWidth, tightSideWidth} {
 		tt := fitGraph(t, width)
 		subject, ok := tt.AccessByRole(ui.RoleText, fitSubject)
@@ -63,7 +63,7 @@ func TestGraphSubjectKeepsItsShareInNarrowSideBars(t *testing.T) {
 		if _, drawn := tt.AccessByRole(ui.RoleText, fitAuthor); drawn {
 			t.Errorf("%d px: the author is drawn, want it hidden", width)
 		}
-		if name, ok := tt.Access(fitBranch); ok && name.Bounds.X+name.Bounds.W > float32(width) {
+		if name, ok := tt.AccessNamed(fitBranch); ok && name.Bounds.X+name.Bounds.W > float32(width) {
 			t.Errorf("%d px: the branch pill ends at %.0f, outside the row", width, name.Bounds.X+name.Bounds.W)
 		}
 		if drawnText(tt, "tag: v1.0.0") || drawnText(tt, "feature/one") {
@@ -79,7 +79,7 @@ func drawnText(tt *ui.Tester, s string) bool {
 
 func TestGraphShowsTheCurrentBranchAsAnIconPill(t *testing.T) {
 	tt := fitGraph(t, sideWidth)
-	pill, ok := tt.Access(fitBranch)
+	pill, ok := tt.AccessNamed(fitBranch)
 	if !ok {
 		t.Fatal("the current branch pill is not drawn")
 	}
@@ -91,7 +91,7 @@ func TestGraphShowsTheCurrentBranchAsAnIconPill(t *testing.T) {
 func TestGraphKeepsAShortSubjectBesideItsAuthor(t *testing.T) {
 	tt := fitGraph(t, sideWidth)
 	author, ok := tt.AccessByRole(ui.RoleText, "Ada")
-	if natural := testutil.NaturalTextWidth(sideWidth, sideHeightPx, "First change"); !ok || author.Bounds.W <= 0 || author.Bounds.X < natural {
+	if natural := testutil.NaturalTextWidth("First change"); !ok || author.Bounds.W <= 0 || author.Bounds.X < natural {
 		t.Errorf("author = %+v, want it shown after the %.0f px subject", author.Bounds, natural)
 	}
 }
@@ -99,7 +99,7 @@ func TestGraphKeepsAShortSubjectBesideItsAuthor(t *testing.T) {
 func TestCommitPlaceholderIsOneLineWithAnEllipsis(t *testing.T) {
 	for _, width := range []int{sideWidth, tightSideWidth} {
 		tt := fitGraph(t, width)
-		in, ok := tt.Access("Commit Message")
+		in, ok := tt.AccessNamed("Commit Message")
 		if !ok {
 			t.Fatalf("%d px: no commit message field", width)
 		}

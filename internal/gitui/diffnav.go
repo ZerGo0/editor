@@ -78,11 +78,11 @@ func (t *diffTab) goToChange(delta int) {
 	t.state.Focus()
 }
 
-func (t *diffTab) changeButton(c *ui.Context, id, label string, icon *ui.SVG, delta int) {
+func (t *diffTab) changeButton(id, label string, icon *ui.SVG, delta int) {
 	info, _ := action.Lookup(id)
 	target := t.changeTarget(delta)
 	disabled := target < 0 || target >= len(t.state.Hunks())
-	if action.IconButton(c, icon, label, action.IconOptions{Keys: info.Keys, Disabled: disabled, ID: id}).Clicked() && !disabled {
+	if action.IconButton(icon, label, action.IconOptions{Keys: info.Keys, Disabled: disabled, ID: id}).Clicked() && !disabled {
 		t.goToChange(delta)
 	}
 }

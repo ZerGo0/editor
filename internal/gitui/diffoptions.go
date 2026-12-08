@@ -37,46 +37,50 @@ func (o diffOptions) apply(d *editor.DiffState) {
 	d.NoLineNumbers = o.hideNumbers
 }
 
-func (g *Git) diffOptionsButton(c *ui.Context) {
-	action.MenuIconButton(c, icons.More, "Diff Options", action.IconOptions{}, func(m *ui.Menu) {
+func (g *Git) diffOptionsButton() {
+	action.MenuIconButton(icons.More, "Diff Options", action.IconOptions{}, func(m *ui.Menu) {
 		o := &g.diffOpts
 		for _, im := range inlineModes {
-			if m.Item(im.label).Radio(o.inline == im.mode).Chosen() {
+			// TODO(mygo 1.0): this handler changes o.inline, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item(im.label).Radio(o.inline == im.mode).OnClick(func() {
 				o.inline = im.mode
 				g.saveDiffPrefs()
-			}
+			})
 		}
 		m.Separator()
-		if m.Item("Collapse Unchanged Fragments").Checked(!o.expandAll).Chosen() {
+		// TODO(mygo 1.0): this handler changes o.expandAll, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item("Collapse Unchanged Fragments").Checked(!o.expandAll).OnClick(func() {
 			o.expandAll = !o.expandAll
 			g.saveDiffPrefs()
-		}
+		})
 		var configured editor.DiffState
 		g.h.ConfigureDiff(&configured, "")
-		if m.Item("Wrap Lines").Checked(configured.Wrap).Disabled(g.toggleWrap == nil).Chosen() {
+		m.Item("Wrap Lines").Checked(configured.Wrap).Disabled(g.toggleWrap == nil).OnClick(func() {
 			g.toggleWrap()
-		}
-		if m.Item("Show Line Numbers").Checked(!o.hideNumbers).Chosen() {
+		})
+		// TODO(mygo 1.0): this handler changes o.hideNumbers, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		m.Item("Show Line Numbers").Checked(!o.hideNumbers).OnClick(func() {
 			o.hideNumbers = !o.hideNumbers
 			g.saveDiffPrefs()
-		}
+		})
 	})
 }
 
-func diffModeControls(c *ui.Context, e *diffmode.Engine) {
+func diffModeControls(e *diffmode.Engine) {
 	options := make([]action.Option[git.WhitespaceMode], 0, len(diffmode.WhitespaceChoices))
 	for _, choice := range diffmode.WhitespaceChoices {
 		options = append(options, action.Option[git.WhitespaceMode]{Value: choice.Mode, Label: choice.Label})
 	}
-	action.Select(c, "Ignore Whitespace", &diffmode.Session.Whitespace, options, action.SelectOptions{ID: "diff-whitespace"})
-	action.Checkbox(c, "Show Moved Code", &diffmode.Session.ShowMoves, action.ChoiceOptions{ID: "diff-show-moves"}).MinHeight(token.HitTargetMin.Px())
+	action.Select("Ignore Whitespace", &diffmode.Session.Whitespace, options, action.SelectOptions{ID: "diff-whitespace"})
+	action.Checkbox("Show Moved Code", &diffmode.Session.ShowMoves, action.ChoiceOptions{ID: "diff-show-moves"}).MinHeight(token.HitTargetMin.Px())
 	if e == nil {
 		return
 	}
 	if e.Busy() {
-		feedback.Spinner(c, "Comparing")
+		feedback.Spinner("Comparing")
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if e.Notice() != "" {
-		token.TextLabel.Apply(ui.Text(c, e.Notice())).TextColor(token.Of(c).Severity.Warning).SingleLine().Shrink(1).MinWidth(0)
+		token.TextLabel.Apply(ui.Text(e.Notice())).TextColor(token.Of().Severity.Warning).SingleLine().Shrink(1).MinWidth(0)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/multidiff"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -155,9 +156,9 @@ func (t *patchTab) options() multidiff.Options {
 		Viewed:   g.viewed,
 		OpenFile: t.openFile,
 		Busy:     t.loading,
-		Toolbar: func(c *ui.Context) {
-			g.diffOptionsButton(c)
-			if iconButton(c, "Reload Changes", icons.Refresh, t.loading) {
+		Toolbar: func() {
+			g.diffOptionsButton()
+			if iconButton("Reload Changes", icons.Refresh, t.loading) {
 				t.reload()
 			}
 		},
@@ -172,26 +173,26 @@ func (t *patchTab) openFile(rel string) {
 	t.g.openSources([]sourceLine{{rel: rel, line: line}})
 }
 
-func (t *patchTab) render(c *ui.Context) {
+func (t *patchTab) render() {
 	g := t.g
-	if g.unavailable(c) {
+	if g.unavailable() {
 		return
 	}
-	if !t.loaded && !t.loading && t.err == nil && (t.load != nil || t.prepare != nil) && g.ready() && g.snap.status != nil {
+	if !t.loaded && !t.loading && t.err == nil && (t.load != nil || t.prepare != nil) && g.ready() && g.status() != nil {
 		t.reload()
 	}
-	ui.Column(c).Fill().Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		switch {
 		case t.err != nil:
-			errorState(c, "Cannot load the changes", t.err, t.reload)
+			errorState("Cannot load the changes", t.err, t.reload)
 		case !t.loaded:
-			t.skeleton(c)
+			t.skeleton()
 		case len(t.items) == 0:
-			emptyState(c, "No changes", "")
+			emptyState("No changes", "")
 		default:
 			before := currentDiffChoice(t.view.Layout())
 			width, shown := t.view.Tree()
-			t.view.Render(c, t.options())
+			t.view.Render(t.options())
 			g.noteDiffChoice(before, t.view.Layout())
 			g.noteTree(t.view, width, shown)
 		}
@@ -208,8 +209,8 @@ func (t *patchTab) entries(r repo) []multidiff.Entry {
 		switch {
 		case it.header:
 			e.Title = it.title
-			e.Section = func(c *ui.Context) {
-				list.Row(c, list.State{}, list.Item{Label: it.title, Strong: true, Description: it.detail, Icon: icons.Commit})
+			e.Section = func() {
+				list.Row(list.State{}, list.Item{Label: it.title, Strong: true, Description: it.detail, Icon: icons.Commit})
 			}
 		case it.commit != nil:
 			e.Title = it.commit.Subject
@@ -268,7 +269,7 @@ func (t *patchTab) fileEntry(r repo, it patchItem) multidiff.Entry {
 		d.RenderHunkActions = ops.render
 	}
 	e.Frame = func(d *editor.DiffState, eng *diffmode.Engine) { d.HunkActions = ops.enabled() && !eng.Filtered() }
-	e.Actions = func(c *ui.Context) { t.fileActions(c, it, src) }
+	e.Actions = func() { t.fileActions(it, src) }
 	return e
 }
 
@@ -279,23 +280,23 @@ func noteError(err error) error {
 	return err
 }
 
-func (t *patchTab) fileActions(c *ui.Context, it patchItem, src diffSource) {
+func (t *patchTab) fileActions(it patchItem, src diffSource) {
 	g := t.g
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	switch src.kind {
 	case diffWorkTree, diffUntracked, diffHead:
-		if iconButton(c, "Stage Changes", icons.Plus, busy) {
+		if iconButton("Stage Changes", icons.Plus, busy) {
 			g.stage(src.path)
 		}
-		if it.row != nil && iconButton(c, "Discard Changes", icons.Undo, busy) {
+		if it.row != nil && iconButton("Discard Changes", icons.Undo, busy) {
 			g.rollback([]changeRow{*it.row})
 		}
 	case diffStaged:
-		if iconButton(c, "Unstage Changes", icons.Minus, busy) {
+		if iconButton("Unstage Changes", icons.Minus, busy) {
 			g.unstage(src.path)
 		}
 	}
-	if iconButton(c, "Open Single File Diff", icons.Preview, false) {
+	if iconButton("Open Single File Diff", icons.Preview, false) {
 		g.openSingleDiff(src, false, true)
 	}
 }

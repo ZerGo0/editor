@@ -29,13 +29,13 @@ func TestNotificationsLoadAtConnectAndBadge(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	if hs.p.NotificationsBadge() != 1 {
 		t.Errorf("badge %d", hs.p.NotificationsBadge())
 	}
 	tt := notificationsTester(hs.p)
 	ghtest.MustHaveText(t, tt, "Add caching", "acme/widgets #3 · 1h ago", "Fix flaky test", "acme/widgets #4 · 2h ago")
-	if _, ok := tt.Access("Unread"); !ok {
+	if _, ok := tt.AccessNamed("Unread"); !ok {
 		t.Error("the unread marker has no name")
 	}
 }
@@ -44,7 +44,7 @@ func TestNotificationClickOpensAndMarksRead(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	tt := notificationsTester(hs.p)
 	ghtest.MustClick(t, tt, "Add caching")
 	if hs.h.Opened[len(hs.h.Opened)-1] != "pr/acme/widgets/3" {
@@ -66,7 +66,7 @@ func TestNotificationMenuMarkDoneAndOpen(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	tt := notificationsTester(hs.p)
 	if err := tt.RightClick("Fix flaky test"); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestNotificationMenuMarkDoneAndOpen(t *testing.T) {
 	if err := tt.ChooseMenuItem("Mark as Done"); err != nil {
 		t.Fatalf("%v (menu %q)", err, tt.Menu())
 	}
-	hs.h.Pump(t, func() bool { return len(hs.p.notifs.items) == 1 })
+	hs.h.Pump(t, func() bool { return len(hs.p.notifs.Peek().items) == 1 })
 	if hs.be.arg != "n2:true" {
 		t.Errorf("%q", hs.be.arg)
 	}
@@ -105,10 +105,10 @@ func TestNotificationMarkFailureReportsError(t *testing.T) {
 	hs.withNotifications()
 	hs.be.errs["MarkNotification"] = errors.New("github: nope")
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
-	hs.p.markNotification(hs.p.notifs.items[0], true)
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
+	hs.p.markNotification(hs.p.notifs.Peek().items[0], true)
 	hs.h.Pump(t, func() bool { return hs.h.LastError() != "" })
-	if len(hs.p.notifs.items) != 2 {
+	if len(hs.p.notifs.Peek().items) != 2 {
 		t.Error("the notification was removed after a failure")
 	}
 }
@@ -116,7 +116,7 @@ func TestNotificationMarkFailureReportsError(t *testing.T) {
 func TestNotificationsEmptyAndError(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	tt := notificationsTester(hs.p)
 	ghtest.MustHaveText(t, tt, "You are all caught up")
 
@@ -136,10 +136,10 @@ func TestNotificationsPollingObeysInterval(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	now := testNow
 	hs.p.env.Now = func() time.Time { return now }
-	hs.p.notifs.fetchedAt = now
+	hs.p.notifs.Peek().fetchedAt = now
 	tt := notificationsTester(hs.p)
 	hs.h.Drain()
 	base := hs.be.Count("Notifications")
@@ -152,11 +152,11 @@ func TestNotificationsPollingObeysInterval(t *testing.T) {
 	hs.be.notifs.NotModified = true
 	now = now.Add(11 * time.Second)
 	tt.Frame()
-	hs.h.Pump(t, func() bool { return hs.be.Count("Notifications") > base && !hs.p.notifs.loading })
+	hs.h.Pump(t, func() bool { return hs.be.Count("Notifications") > base && !hs.p.notifs.Peek().loading })
 	if hs.be.arg != "Thu, 26 Nov 2026 10:00:00 GMT" {
 		t.Errorf("If-Modified-Since %q", hs.be.arg)
 	}
-	if len(hs.p.notifs.items) != 2 {
+	if len(hs.p.notifs.Peek().items) != 2 {
 		t.Error("a 304 answer dropped the list")
 	}
 }
@@ -165,7 +165,7 @@ func TestNotificationsRefreshButton(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	tt := notificationsTester(hs.p)
 	hs.h.Drain()
 	base := hs.be.Count("Notifications")
@@ -191,7 +191,7 @@ func TestNotificationsEnterOpensSelected(t *testing.T) {
 	hs := newHarness(t)
 	hs.withNotifications()
 	hs.ready(t)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	tt := notificationsTester(hs.p)
 	ghtest.MustClick(t, tt, "Fix flaky test")
 	before := len(hs.h.Opened)

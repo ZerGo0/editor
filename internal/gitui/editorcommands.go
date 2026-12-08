@@ -27,10 +27,10 @@ func (g *Git) editorCommands(table map[string]func()) {
 	table["git.diff.stageHunk"] = g.diffStageHunk
 	table["git.diff.stageSelection"] = g.diffStageSelection
 	table["git.blame.toggleEditorDecoration"] = func() {
-		g.h.UpdateSetting(settings.GitBlameEditorDecoration, !g.settings.BlameDecoration)
+		g.h.UpdateSetting(settings.GitBlameEditorDecoration, !g.settings.Get().BlameDecoration)
 	}
 	table["git.blame.toggleStatusBarItem"] = func() {
-		g.h.UpdateSetting(settings.GitBlameStatusBarItem, !g.settings.BlameStatusBar)
+		g.h.UpdateSetting(settings.GitBlameStatusBarItem, !g.settings.Get().BlameStatusBar)
 	}
 	table[showNextChangeCommand] = func() { g.stepChange(1) }
 	table[showPreviousChangeCommand] = func() { g.stepChange(-1) }

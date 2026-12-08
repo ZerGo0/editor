@@ -19,12 +19,12 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 	file := !root && !w.tree.IsDir(p)
 	targets := w.tree.Targets(p)
 	if !file {
-		if m.Item(newFileLabel + "...").Chosen() {
+		m.Item(newFileLabel + "...").OnClick(func() {
 			w.startCreate(dir, false)
-		}
-		if m.Item(newFolderLabel + "...").Chosen() {
+		})
+		m.Item(newFolderLabel + "...").OnClick(func() {
 			w.startCreate(dir, true)
-		}
+		})
 	}
 	if file && commandItem(m, openToSideID).Chosen() {
 		w.openToSide(p)
@@ -32,16 +32,16 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 	if action.Item(m, revealInFinderLabel, w.commandOptions(revealInFinderID)).Chosen() {
 		w.revealInFinder(p)
 	}
-	if m.Item(openInTerminalLabel).Chosen() {
+	m.Item(openInTerminalLabel).OnClick(func() {
 		w.openInTerminal(dir)
-	}
+	})
 	m.Separator()
 	if file {
 		w.compareItems(m, p, targets)
 		m.Separator()
-		if m.Item(showHistoryLabel).Chosen() {
+		m.Item(showHistoryLabel).OnClick(func() {
 			w.showFileHistory(p)
-		}
+		})
 	} else if commandItem(m, findInFolderID).Chosen() {
 		w.findInFolder(dir)
 	}
@@ -53,12 +53,12 @@ func (w *Workspace) treeMenu(m *ui.Menu, p string) {
 		return
 	}
 	m.Separator()
-	if m.Item(renameLabel+"...").Shortcut(0, ui.KeyEnter).Disabled(len(targets) > 1).Chosen() {
+	m.Item(renameLabel+"...").Shortcut(0, ui.KeyEnter).Disabled(len(targets) > 1).OnClick(func() {
 		w.tree.StartRename(p)
-	}
-	if m.Item(deleteLabel).Shortcut(ui.Cmd, ui.KeyBackspace).Chosen() {
+	})
+	m.Item(deleteLabel).Shortcut(ui.Cmd, ui.KeyBackspace).OnClick(func() {
 		w.trash(targets)
-	}
+	})
 }
 
 func (w *Workspace) compareItems(m *ui.Menu, p string, targets []string) {
@@ -78,23 +78,23 @@ func (w *Workspace) compareItems(m *ui.Menu, p string, targets []string) {
 
 func (w *Workspace) clipboardItems(m *ui.Menu, targets []string, dir string, root, file bool) {
 	if !root {
-		if m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+		m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).OnClick(func() {
 			w.tree.SetClipboard(targets, true)
-		}
-		if m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		})
+		m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 			w.tree.SetClipboard(targets, false)
-		}
+		})
 	}
 	if file {
 		return
 	}
 	clip, cut := w.tree.Clipboard()
-	if m.Item(pasteLabel).Shortcut(ui.Cmd, ui.KeyV).Disabled(len(clip) == 0).Chosen() {
+	m.Item(pasteLabel).Shortcut(ui.Cmd, ui.KeyV).Disabled(len(clip) == 0).OnClick(func() {
 		w.pasteEntries(clip, dir, cut)
 		if cut {
 			w.tree.ClearClipboard()
 		}
-	}
+	})
 }
 
 func commandItem(m *ui.Menu, id string) *ui.MenuItem {

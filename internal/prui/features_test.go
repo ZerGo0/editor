@@ -217,7 +217,7 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.p.picker.busy })
-	if hs.p.picker.err == "" || !hs.p.picker.open {
+	if hs.p.picker.err == "" || !hs.pickerOpen() {
 		t.Error("an empty reviewer list was accepted")
 	}
 	hs.p.picker.selected["carol"] = true
@@ -510,7 +510,7 @@ func TestDiffCompareWithLocal(t *testing.T) {
 		t.Error("local compare offered inside a local compare")
 	}
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffNew})
-	if hs.p.dialog.open {
+	if hs.dialogOpen() {
 		t.Error("commenting offered in a local compare")
 	}
 }
@@ -620,7 +620,7 @@ func TestReplyCanResolveThread(t *testing.T) {
 	hs.p.dialog.body = "Fixed"
 	hs.p.dialog.checks[0].on = true
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && hs.be.Count("Resolve") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && hs.be.Count("Resolve") == 1 && !hs.dialogOpen() })
 	if !d.threads[0].Resolved || len(d.threads[0].Comments) != 2 {
 		t.Errorf("%+v", d.threads[0])
 	}
@@ -649,7 +649,7 @@ func TestApplySuggestion(t *testing.T) {
 	if len(hs.h.Notices) != 1 || !strings.Contains(hs.h.Notices[0], "Check out this pull request") {
 		t.Fatalf("notices %v", hs.h.Notices)
 	}
-	hs.p.branch.OID = "headsha"
+	hs.p.branch.Peek().OID = "headsha"
 	hs.p.applySuggestion(d, th, "func Renamed() {}")
 	hs.h.Pump(t, func() bool { return d.busy == "" && len(hs.h.Notices) == 2 })
 	data, err := os.ReadFile(target)
@@ -733,10 +733,10 @@ func TestLocalBranchesSection(t *testing.T) {
 		t.Fatal("loaded while collapsed")
 	}
 	ghtest.MustClick(t, tt, "Local Pull Request Branches")
-	hs.h.Pump(t, func() bool { return hs.p.side.local.loaded })
+	hs.h.Pump(t, func() bool { return hs.side().local.get().loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Topic work", "#61")
-	if hs.p.side.local.more {
+	if hs.side().local.get().more {
 		t.Error("the local section pages")
 	}
 	if len(hs.p.locals) != 1 || hs.p.locals[0] != "feature" {
@@ -748,7 +748,7 @@ func TestPRRowContextMenu(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.p.side.review.loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
 	tt.Frame()
 	if err := tt.RightClick("Review me please"); err != nil {
 		t.Fatal(err)
@@ -815,27 +815,27 @@ func TestSavedQueriesPersistAndLoad(t *testing.T) {
 	second.h.UserData = dir
 	second.be.lists["search:label:bug"] = []github.PullRequest{testPR(9, "Bug hunt")}
 	second.ready(t)
-	if len(second.p.side.custom) != 1 || second.p.side.custom[0].title != "Bugs" {
-		t.Fatalf("custom %+v", second.p.side.custom)
+	if len(second.side().custom.Peek()) != 1 || second.side().custom.Peek()[0].title != "Bugs" {
+		t.Fatalf("custom %+v", second.side().custom.Peek())
 	}
 	tt2 := sideTester(second.p)
 	ghtest.MustClick(t, tt2, "Bugs")
-	second.h.Pump(t, func() bool { return second.p.side.custom[0].loaded })
+	second.h.Pump(t, func() bool { return second.side().custom.Peek()[0].loaded })
 	tt2.Frame()
 	ghtest.MustHaveText(t, tt2, "Bug hunt")
 
-	sec := second.p.side.custom[0]
+	sec := second.side().custom.Peek()[0]
 	if err := second.p.editQuery(sec, ""); err == nil {
 		t.Error("an empty query was accepted")
 	}
 	if err := second.p.editQuery(sec, "label:docs"); err != nil {
 		t.Fatal(err)
 	}
-	if got := second.p.side.custom[0]; got.query != "label:docs" || got.opts.Query != "label:docs" || got == sec {
+	if got := second.side().custom.Peek()[0]; got.query != "label:docs" || got.opts.Query != "label:docs" || got == sec {
 		t.Errorf("%+v", got)
 	}
-	second.p.removeQuery(second.p.side.custom[0])
-	if len(second.p.side.custom) != 0 || len(second.p.queries) != 0 {
+	second.p.removeQuery(second.side().custom.Peek()[0])
+	if len(second.side().custom.Peek()) != 0 || len(second.p.queries) != 0 {
 		t.Error("query not removed")
 	}
 	second.h.WaitFor(t, func() bool { return savedQueryCount(t, dir) == 0 })
@@ -860,7 +860,7 @@ func TestSectionMenuOfSearch(t *testing.T) {
 	hs.ready(t)
 	hs.p.runSearch("is:open")
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.p.side.search.loaded })
+	hs.h.Pump(t, func() bool { return hs.side().search.get().loaded })
 	tt.Frame()
 	if err := tt.RightClick("Search Results"); err != nil {
 		t.Fatal(err)
@@ -868,7 +868,7 @@ func TestSectionMenuOfSearch(t *testing.T) {
 	if err := tt.ChooseMenuItem("Clear Search"); err != nil {
 		t.Fatalf("%v (menu %q)", err, tt.Menu())
 	}
-	if hs.p.side.search != nil {
+	if hs.side().search.Peek() != nil {
 		t.Error("search not cleared")
 	}
 }
@@ -883,7 +883,7 @@ func TestTitleAndBadge(t *testing.T) {
 		t.Error("badge before anything loaded")
 	}
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.p.side.review.loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
 	tt.Frame()
 	if hs.p.Badge() != 1 {
 		t.Errorf("badge %d", hs.p.Badge())
@@ -905,14 +905,14 @@ func TestNewActions(t *testing.T) {
 	}
 	hs.mu.Unlock()
 	hs.be.current = nil
-	hs.p.current.pr = nil
+	hs.p.current.Peek().pr = nil
 	hs.p.Run(ActionCopyLink)
 	hs.p.Run(ActionOpenOnGitHub)
 	if len(hs.h.Notices) != 3 {
 		t.Errorf("notices %v", hs.h.Notices)
 	}
 	hs.local.setCurrent("feature", "origin/feature")
-	hs.p.current.pr = prPtr(hs.be.pr)
+	hs.p.current.Peek().pr = prPtr(hs.be.pr)
 	hs.p.Run(ActionExitReview)
 	hs.h.Pump(t, func() bool { return hs.checkedOut("main") })
 }
@@ -950,22 +950,22 @@ func TestCreateExtras(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
 	hs.p.picker.selected["bob"] = true
 	hs.p.submitPicker()
-	hs.h.Pump(t, func() bool { return !hs.p.picker.open })
+	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormLabels(f)
 	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
 	hs.p.picker.selected["bug"] = true
 	hs.p.submitPicker()
-	hs.h.Pump(t, func() bool { return !hs.p.picker.open })
+	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormMilestone(f)
 	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
 	hs.p.picker.selected["v2"] = true
 	hs.p.submitPicker()
-	hs.h.Pump(t, func() bool { return !hs.p.picker.open })
+	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.viewer = "me"
 	f.assignMe = true
 	f.autoMergeLabel = autoMergeChoices[2]
 	hs.p.submitCreate(f)
-	hs.h.Pump(t, func() bool { return hs.p.createForm == nil })
+	hs.h.Pump(t, func() bool { return hs.p.createForm.Peek() == nil })
 	if hs.be.created.Body != "## What changed\n" {
 		t.Errorf("created %+v", hs.be.created)
 	}
@@ -989,7 +989,7 @@ func TestCreateReportsPartialFailures(t *testing.T) {
 	f, _ := hs.openCreateView(t)
 	f.reviewers = []string{"bob"}
 	hs.p.submitCreate(f)
-	hs.h.Pump(t, func() bool { return hs.p.createForm == nil && len(hs.h.Errs) == 1 })
+	hs.h.Pump(t, func() bool { return hs.p.createForm.Peek() == nil && len(hs.h.Errs) == 1 })
 	if !strings.Contains(hs.h.Errs[0], "#77 was created") || !strings.Contains(hs.h.Errs[0], "reviewers") {
 		t.Errorf("%q", hs.h.Errs[0])
 	}
@@ -1005,7 +1005,7 @@ func TestCreateUntypedBodyOnlyReceivesTemplate(t *testing.T) {
 	hs.be.current = nil
 	hs.ready(t)
 	hs.p.openCreate()
-	f := hs.p.createForm
+	f := hs.p.createForm.Peek()
 	f.typedBody, f.body = true, "mine"
 	hs.h.Pump(t, func() bool { return !f.loading })
 	hs.h.Drain()

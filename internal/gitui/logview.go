@@ -16,6 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,6 +41,7 @@ type logFilter struct {
 	path   string
 }
 
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type logState struct {
 	g          *Git
 	fixedPath  string
@@ -239,7 +241,7 @@ func (s *logState) applyFocus() {
 	for i, c := range s.commits {
 		if strings.HasPrefix(c.OID, s.focus) {
 			s.selected, s.focus = i, ""
-			s.list.ScrollTo(i, ui.Center)
+			s.list.ScrollTo(i, style.Center)
 			return
 		}
 	}
@@ -271,35 +273,38 @@ func commitCount(n int, complete bool) string {
 	return fmt.Sprintf("%d%s %s", n, more, noun)
 }
 
-func (g *Git) LogPanel(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		if g.gate(c) {
-			g.log.view(c)
+func (g *Git) LogPanel() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		if g.gate() {
+			g.log.view()
 		}
 	})
 }
 
-func (s *logState) view(c *ui.Context) {
+func (s *logState) view() {
 	if !s.started {
 		s.started = true
 		s.reload()
 	}
-	s.filterBar(c)
-	ui.SplitPercent(c, &s.split, func() { s.listView(c) }, func() { s.detailsView(c) }).SplitReset(defaultLogSplit).Grow(1).FillWidth().MinHeight(0)
+	s.filterBar()
+	// TODO(mygo 1.0): ui.SplitPercent takes a signal in 1.0, not a pointer: keep s.split in a *ui.Signal and pass it
+	// TODO(mygo 1.0): SplitReset is a split's .Reset in 1.0, called before Style
+	ui.SplitPercent(&s.split, func() { s.listView() }, func() { s.detailsView() }).SplitReset(defaultLogSplit).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0))
 }
 
-func (s *logState) filterBar(c *ui.Context) {
-	sizedToolbarRow(c, "Log Filters", token.ViewTitleHeight.Px()-token.BorderWidth.Px(), func() {
+func (s *logState) filterBar() {
+	sizedToolbarRow("Log Filters", token.ViewTitleHeight.Px()-token.BorderWidth.Px(), func() {
 		changed := false
 		filterField := func(label, placeholder, id string, value *string) {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Role(ui.RoleGroup).Label(label + " Field").Children(func() {
-				if field.TextInput(c, label, value, field.InputOptions{Placeholder: placeholder, ID: id}).Changed() {
+			// TODO(mygo 1.0): .MaxWidth(token.FieldWidthSmall.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(token.FieldWidthSmall.Px())).Role(ui.RoleGroup).Label(label + " Field").Children(func() {
+				if field.TextInput(label, value, field.InputOptions{Placeholder: placeholder, ID: id}).Changed() {
 					changed = true
 				}
 			})
 		}
 		filterField("Filter by Text", "Text or hash", "text", &s.filter.text)
-		if action.SelectButton(c, branchLabel, s.filter.branch, action.SelectOptions{ID: "branch"}).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Clicked() {
+		if action.SelectButton(branchLabel, s.filter.branch, action.SelectOptions{ID: "branch"}).Grow(1).Basis(0).MinWidth(0).MaxWidth(token.FieldWidthSmall.Px()).Clicked() {
 			s.g.openBranchPicker(branchLabel, s.filterBranch, allBranches, currentBranch)
 		}
 		filterField("Filter by User", "User", "author", &s.filter.author)
@@ -309,15 +314,15 @@ func (s *logState) filterBar(c *ui.Context) {
 		if changed {
 			s.scheduleApply()
 		}
-		if s.filter != (logFilter{branch: s.defaultBranch()}) && iconButton(c, "Reset Filters", icons.Close, false) {
+		if s.filter != (logFilter{branch: s.defaultBranch()}) && iconButton("Reset Filters", icons.Close, false) {
 			s.resetFilters()
 		}
-		design.Spacer(c)
+		design.Spacer()
 		if s.loading {
-			feedback.Spinner(c, "Loading commits")
+			feedback.Spinner("Loading commits")
 		}
-		secondary(c, commitCount(len(s.commits), s.done)).SingleLine().Shrink(0)
-		if iconButton(c, "Refresh Log", icons.Refresh, false) {
+		secondary(commitCount(len(s.commits), s.done)).Style(style.SingleLine(true), style.NoShrink(true))
+		if iconButton("Refresh Log", icons.Refresh, false) {
 			s.reload()
 		}
 	})
@@ -330,25 +335,26 @@ func (s *logState) filterBranch(ref string) {
 
 func (g *Git) remoteSet() map[string]bool {
 	set := map[string]bool{}
-	for _, r := range g.snap.remotes {
+	for _, r := range g.remoteList() {
 		set[r.Name] = true
 	}
 	return set
 }
 
-func (s *logState) listView(c *ui.Context) {
+func (s *logState) listView() {
+	c := ui.Current()
 	switch {
 	case len(s.commits) == 0 && s.err != nil:
-		errorState(c, "Cannot load the log", s.err, s.reload)
+		errorState("Cannot load the log", s.err, s.reload)
 		return
 	case len(s.commits) == 0 && (s.loading || !s.done):
-		s.skeleton(c, "Loading commits")
+		s.skeleton("Loading commits")
 		return
 	case len(s.commits) == 0 && s.filtered():
-		emptyState(c, "No matching results", "Change or reset the filters.")
+		emptyState("No matching results", "Change or reset the filters.")
 		return
 	case len(s.commits) == 0:
-		emptyState(c, "No commits yet", "Commit your changes to start the history.")
+		emptyState("No commits yet", "Commit your changes to start the history.")
 		return
 	}
 	commits := s.commits
@@ -363,32 +369,40 @@ func (s *logState) listView(c *ui.Context) {
 	if s.graph != nil {
 		lanes.width = graphWidth(s.graph)
 	}
-	ui.Column(c).Fill().Children(func() {
-		s.columnHeader(c, lanes.width)
-		l := ui.List(c.Key("log"), &s.list, len(commits)).Grow(1).FillWidth().MinHeight(0).Label("Commits").Background(ui.Transparent)
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		s.columnHeader(lanes.width)
+		// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
+		l := ui.List(&s.list, len(commits)).Key("log").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Transparent)).Label("Commits")
+		// TODO(mygo 1.0): .Rows is not in 1.0: see docs/ui/migration.md
 		l.Rows(func(row ui.ListRow) {
 			rc := row.Context
 			st := list.State{Selected: row.Selected(), Focused: row.ListFocused(), Hovered: row.Hovered()}
-			list.Row(rc, st, s.item(rc, row.Index, commits[row.Index], lanes, remotes, st.Selected && st.Focused))
+			// TODO(mygo 1.0): item reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+			list.Row(rc, st, s.item(row.Index, commits[row.Index], lanes, remotes, st.Selected && st.Focused))
 		})
 		if cm, ok := s.selectedCommit(); ok {
-			if l.Submitted() {
+			l.OnSubmit(func() {
 				s.open(cm)
-			}
-			copyRevisionShortcut(c, l, cm)
+			})
+			copyRevisionShortcut(l, cm)
 		}
 		if s.focusList {
+			// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
 			l.Focus()
 			s.focusList = false
 		}
 		if w := l.Bounds().W; w != s.listWidth || !s.measured {
 			s.listWidth, s.measured = w, true
+			// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 			c.Invalidate()
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.err != nil {
-			ui.Row(c).FillWidth().Padding(token.GapStack.Px(), token.PadView.Px()).Gap(token.GapControl.Px()).AlignItems(ui.Center).Children(func() {
-				errorText(c, s.err.Error()).Grow(1).Shrink(1).MinWidth(0)
-				if smallButton(c, "Retry", false) {
+			// TODO(mygo 1.0): .Padding(token.GapStack.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Width(style.Fill), style.Padding(token.GapStack.Px(), token.PadView.Px()), style.Gap(token.GapControl.Px()), style.Align(style.Center)).Children(func() {
+				errorText(s.err.Error()).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
+				if smallButton("Retry", false) {
 					s.err = nil
 					s.loadPage()
 				}
@@ -473,30 +487,33 @@ type logLanes struct {
 	width float32
 }
 
-func (s *logState) item(c *ui.Context, i int, cm git.Commit, lanes logLanes, remotes map[string]bool, active bool) list.Item {
+func (s *logState) item(i int, cm git.Commit, lanes logLanes, remotes map[string]bool, active bool) list.Item {
 	graph, gw := lanes.rows, lanes.width
 	merge := len(cm.Parents) > 1
-	p := token.Of(c)
+	p := token.Of()
 	return list.Item{
 		Label: cm.Subject,
-		Leading: func(c *ui.Context) {
+		Leading: func() {
 			if gw == 0 || i >= len(graph) {
 				return
 			}
 			gr := graph[i]
-			ui.Box(c).Width(gw).Height(token.RowHeight.Px()).Shrink(0).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+			// TODO(mygo 1.0): .Width(gw) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			// TODO(mygo 1.0): .Height(token.RowHeight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(gw), style.Height(token.RowHeight.Px()), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 				drawGraphRow(pt, r, p, p.Layer.Panel, gr, merge)
 			})
 		},
-		Content: func(c *ui.Context) {
-			s.rowContent(c, cm, gw, s.columns(gw, len(refBadges(cm.Refs, remotes))), active, remotes)
+		Content: func() {
+			s.rowContent(cm, gw, s.columns(gw, len(refBadges(cm.Refs, remotes))), active, remotes)
 		},
-		Menu: func(m *ui.Menu) { s.commitMenu(c, m, cm) },
+		Menu: func(m *ui.Menu) { s.commitMenu(m, cm) },
 	}
 }
 
-func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols logColumns, active bool, remotes map[string]bool) {
-	p := token.Of(c)
+func (s *logState) rowContent(cm git.Commit, gw float32, cols logColumns, active bool, remotes map[string]bool) {
+	c := ui.Current()
+	p := token.Of()
 	color, muted := p.Text.Primary, p.Text.Secondary
 	switch {
 	case active:
@@ -505,16 +522,18 @@ func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols log
 		color = p.Git.Ignored
 	}
 	cell := func(text string, col logColumn) {
-		token.TextLabel.Apply(ui.Text(c, text)).TextColor(muted).SingleLine().Width(s.widths().of(col)).Shrink(0)
+		token.TextLabel.Apply(ui.Text(text)).TextColor(muted).SingleLine().Width(s.widths().of(col)).Shrink(0)
 	}
-	row := ui.Row(c).Grow(1).MinWidth(0).Gap(columnGap()).AlignItems(ui.Center)
+	row := ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(columnGap()), style.Align(style.Center))
 	if room := s.rowRoom(gw); s.listWidth > 0 && room > 0 {
+		// TODO(mygo 1.0): .MaxWidth is an attribute now: put s.MaxWidth(…) in the element's Style, given a signal or a function of the state
 		row.MaxWidth(float32(math.Floor(float64(room))))
 	}
 	row.Children(func() {
-		token.TextBody.Apply(ui.Text(c, cm.Subject)).TextColor(color).SingleLine().Grow(1).Shrink(1).MinWidth(0).AccessHidden(true)
+		token.TextBody.Apply(ui.Text(cm.Subject)).TextColor(color).SingleLine().Grow(1).Shrink(1).MinWidth(0).AccessHidden(true)
 		if cols.tags > 0 {
-			ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { refTags(c, cm.Refs, remotes, cols.tags) })
+			// TODO(mygo 1.0): .Gap(token.GapInline.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.NoShrink(true)).Children(func() { refTags(cm.Refs, remotes, cols.tags) })
 		}
 		if cols.author {
 			cell(cm.Author, colAuthor)
@@ -528,13 +547,15 @@ func (s *logState) rowContent(c *ui.Context, cm git.Commit, gw float32, cols log
 	})
 }
 
-func (s *logState) skeleton(c *ui.Context, label string) {
+func (s *logState) skeleton(label string) {
+	c := ui.Current()
 	commits := placeholderCommits(c.Now())
 	graph := git.Lanes(commits)
 	lanes := logLanes{rows: graph, width: graphWidth(graph)}
-	el := list.Skeleton(c, label, len(commits), func(i int) list.Item { return s.item(c, i, commits[i], lanes, nil, false) })
+	el := list.Skeleton(label, len(commits), func(i int) list.Item { return s.item(i, commits[i], lanes, nil, false) })
 	if w := el.Bounds().W; w != s.listWidth {
 		s.listWidth = w
+		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 		c.Invalidate()
 	}
 }

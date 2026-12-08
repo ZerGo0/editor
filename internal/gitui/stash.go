@@ -32,7 +32,7 @@ type stashRequest struct {
 }
 
 func (g *Git) stashChanges(req stashRequest, done func()) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
@@ -45,7 +45,7 @@ func (g *Git) stashChanges(req stashRequest, done func()) {
 		g.h.Notify(noChangesMessage)
 		return
 	}
-	g.promptToSaveFiles(g.settings.SaveBeforeStash, stashSavePrompt, func(bool, []string) {
+	g.promptToSaveFiles(g.settings.Get().SaveBeforeStash, stashSavePrompt, func(bool, []string) {
 		g.h.Ask(stashMessagePrompt, stashLabel, "", func(message string) error {
 			g.runStash(req, message, done)
 			return nil

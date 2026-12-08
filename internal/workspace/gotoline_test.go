@@ -351,7 +351,7 @@ func TestGoToLineKeyInADiffEditorDoesNotOpenTheBuiltInBar(t *testing.T) {
 	b := newGoToLineBed(t)
 	d := &editor.DiffState{Old: editor.NewBuffer("a\nb\nc\n"), New: editor.NewBuffer("a\nB\nc\nd\n")}
 	b.w.ConfigureDiff(d, "x.txt")
-	tt := ui.NewTester(func(c *ui.Context) { editor.DiffView(c, d).Fill() }, testWideW, testViewH)
+	tt := ui.NewTester(func() { editor.DiffView(d).Fill() }, testWideW, testViewH)
 	tt.Frame()
 	d.Focus()
 	tt.Frame()

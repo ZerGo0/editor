@@ -13,6 +13,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,48 +53,49 @@ func sideState(present bool) string {
 }
 
 func (g *Git) rebasing() bool {
-	return g.snap.op.Kind == git.StateRebasing || g.snap.op.Kind == git.StateRebaseInteractive
+	return g.opState().Kind == git.StateRebasing || g.opState().Kind == git.StateRebaseInteractive
 }
 
-func (g *Git) conflictsDialog(c *ui.Context) {
+func (g *Git) conflictsDialog() {
 	s := &g.conflicts
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Conflicts", token.DialogWidthWide, func() {
+	modal(&s.open, "Conflicts", token.DialogWidthWide, func() {
 		if g.rebasing() {
-			feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneInfo, Text: "During a rebase, Yours is the branch you rebase onto and Theirs is your commit."})
+			feedback.Notice(feedback.NoticeOptions{Tone: token.ToneInfo, Text: "During a rebase, Yours is the branch you rebase onto and Theirs is your commit."})
 		}
 		switch {
 		case s.err != nil:
-			errorState(c, "Cannot load the conflicts", s.err, g.loadConflicts)
+			errorState("Cannot load the conflicts", s.err, g.loadConflicts)
 		case s.loading && s.items == nil:
-			conflictHeader(c)
-			boxedSkeleton(c, "Loading conflicts", func(i int) list.Item {
+			conflictHeader()
+			boxedSkeleton("Loading conflicts", func(i int) list.Item {
 				return conflictItem(git.ConflictFile{Path: placeholderPath(i), Ours: true, Theirs: true}, nil)
 			})
 		case len(s.items) == 0:
-			emptyState(c, "No conflicts", "All conflicts are resolved.")
+			emptyState("No conflicts", "All conflicts are resolved.")
 		default:
-			g.conflictList(c)
+			g.conflictList()
 		}
 		f, ok := s.selectedFile()
-		busy := g.busy != ""
-		ui.Row(c).FillWidth().Gap(token.GapControl.Px()).Wrap().Children(func() {
-			if button(c, "Accept Yours", !ok || busy) {
+		busy := g.busy.Get() != ""
+		// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapControl.Px()), style.Wrap(true)).Children(func() {
+			if button("Accept Yours", !ok || busy) {
 				g.acceptSide(f.Path, true, true)
 			}
-			if button(c, "Accept Theirs", !ok || busy) {
+			if button("Accept Theirs", !ok || busy) {
 				g.acceptSide(f.Path, false, true)
 			}
-			if button(c, "Resolve Simple Conflicts", len(s.items) == 0 || busy) {
+			if button("Resolve Simple Conflicts", len(s.items) == 0 || busy) {
 				g.resolveSimple(s.items)
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
+			design.Spacer()
+			if button("Close", false) {
 				s.open = false
 			}
-			if primaryButton(c, "Merge...", !ok || !f.Ours || !f.Theirs) {
+			if primaryButton("Merge...", !ok || !f.Ours || !f.Theirs) {
 				s.open = false
 				g.openMergeTool(f.Path)
 			}
@@ -101,34 +103,40 @@ func (g *Git) conflictsDialog(c *ui.Context) {
 	})
 }
 
-func (g *Git) conflictList(c *ui.Context) {
+func (g *Git) conflictList() {
 	s := &g.conflicts
 	items := s.items
 	s.list.Key = func(i int) any { return items[i].Path }
 	s.list.Selected = &s.selected
-	conflictHeader(c)
+	conflictHeader()
 	merge := func(f git.ConflictFile) {
 		s.open = false
 		g.openMergeTool(f.Path)
 	}
-	l := boxedList(c, list.ViewOptions{Label: "Conflicted Files", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item {
+	l := boxedList(list.ViewOptions{Label: "Conflicted Files", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item {
 		f := items[i]
 		return conflictItem(f, func() { merge(f) })
 	})
 	if s.focusList {
+		// TODO(mygo 1.0): .Focus() gives the focus once and returns nothing in 1.0 (called every frame, it kept it): in a view, .AutoFocus(); from a handler, el.Focus()
 		l.Focus()
 		s.focusList = false
 	}
+	// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
 	if f, ok := s.selectedFile(); ok && l.Submitted() && f.Ours && f.Theirs {
 		merge(f)
 	}
 }
 
-func conflictHeader(c *ui.Context) {
-	ui.Row(c).FillWidth().Padding(token.Space0.Px(), token.PadRow.Px()).Gap(token.GapControl.Px()).Children(func() {
-		secondary(c, "Name").Grow(1)
-		secondary(c, "Yours").Width(token.ColumnMedium.Px())
-		secondary(c, "Theirs").Width(token.ColumnMedium.Px())
+func conflictHeader() {
+	// TODO(mygo 1.0): .Padding(token.Space0.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Padding(token.Space0.Px(), token.PadRow.Px()), style.Gap(token.GapControl.Px())).Children(func() {
+		secondary("Name").Style(style.Grow(1))
+		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		secondary("Yours").Style(style.Width(token.ColumnMedium.Px()))
+		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		secondary("Theirs").Style(style.Width(token.ColumnMedium.Px()))
 	})
 }
 
@@ -140,9 +148,11 @@ func conflictItem(f git.ConflictFile, merge func()) list.Item {
 			merge()
 		}
 	}
-	it.Trailing = func(c *ui.Context) {
-		secondary(c, sideState(f.Ours)).Width(token.ColumnMedium.Px()).Shrink(0)
-		secondary(c, sideState(f.Theirs)).Width(token.ColumnMedium.Px()).Shrink(0)
+	it.Trailing = func() {
+		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		secondary(sideState(f.Ours)).Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true))
+		// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		secondary(sideState(f.Theirs)).Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true))
 	}
 	return it
 }

@@ -73,7 +73,7 @@ func (b *mouseBed) tabs() string {
 	return strings.Join(out, ",")
 }
 
-func (b *mouseBed) bounds(role ui.Role, name string) ui.Rect {
+func (b *mouseBed) bounds(role ui.AccessRole, name string) ui.Rect {
 	for _, a := range b.tt.AccessAll() {
 		if a.Role == role && a.Name == name {
 			return a.Bounds
@@ -339,6 +339,7 @@ func TestAltWheelScrollsFasterThanTheWheel(t *testing.T) {
 	b := newMouseBed(t, map[string]string{"a.txt": strings.Repeat("line\n", mouseLongLines)})
 	b.open("a.txt")
 	st := b.w.active.ActiveTab().Editor
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	plain := ui.InputEvent{Kind: ui.InputScroll, DY: mouseScrollStep}
 	if b.w.editorPointer(st, plain); st.ScrollY() != 0 {
 		t.Fatalf("a plain wheel turn scrolled %v before the editor", st.ScrollY())

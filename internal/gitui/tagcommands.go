@@ -25,7 +25,7 @@ func (g *Git) openDeleteTag() {
 }
 
 func (g *Git) openDeleteRemoteTag() {
-	remotes := g.snap.remotes
+	remotes := g.remoteList()
 	switch len(remotes) {
 	case 0:
 		g.showError(deleteRemoteTagTitle, errors.New(noRemotesPushMsg))

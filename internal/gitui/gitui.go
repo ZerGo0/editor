@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/multidiff"
+	"github.com/egoist/mygo/ui"
 )
 
 type phase int
@@ -28,17 +29,17 @@ type Git struct {
 	cancel context.CancelFunc
 	closed bool
 
-	phase   phase
-	openErr error
+	phase   *ui.Signal[phase]
+	openErr *ui.Signal[error]
 	repo    repo
 	paths   pathMap
 
-	snap    snapshot
+	snap    *ui.Signal[snapshot]
 	refresh refresher
 
 	writeMu sync.Mutex
-	busy    string
-	tasks   []*task
+	busy    *ui.Signal[string]
+	tasks   *ui.Signal[[]*task]
 
 	commit     commitState
 	changes    changesState
@@ -70,12 +71,12 @@ type Git struct {
 	reviews    []*patchTab
 	histories  map[string]*logState
 	mergeTools map[string]*mergeTool
-	clipboard  string
+	clipboard  *ui.Signal[string]
 	wantsPanel bool
 
-	settings   Settings
+	settings   *ui.Signal[Settings]
 	autoFetch  *time.Timer
-	template   func() string
+	template   *ui.Signal[func() string]
 	headHook   func()
 	statusHook func([]git.FileStatus)
 	toggleWrap func()
@@ -89,13 +90,20 @@ func newGit(h Host, d deps) *Git {
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Git{
 		h: h, deps: d, ctx: ctx, cancel: cancel,
+		phase:      ui.NewSignal(phaseLoading),
+		openErr:    ui.NewSignalFunc[error](nil, nil),
+		snap:       ui.NewSignalFunc(snapshot{}, nil),
+		busy:       ui.NewSignal(""),
+		tasks:      ui.NewSignalFunc[[]*task](nil, nil),
+		clipboard:  ui.NewSignal(""),
+		settings:   ui.NewSignal(DefaultSettings()),
+		template:   ui.NewSignalFunc[func() string](nil, nil),
 		bases:      map[string]*baseEntry{},
 		blames:     map[string]*blameState{},
 		tabs:       map[string]*diffTab{},
 		patchTabs:  map[string]*patchTab{},
 		histories:  map[string]*logState{},
 		mergeTools: map[string]*mergeTool{},
-		settings:   DefaultSettings(),
 	}
 	g.initViews()
 	g.open()
@@ -103,31 +111,33 @@ func newGit(h Host, d deps) *Git {
 }
 
 func (g *Git) initViews() {
+	g.commit = newCommitState()
+	g.changes = newChangesState(g.changeEntries)
+	g.graph = newGraphState()
 	g.log = newLogState(g, "")
-	g.changes.cursor = -1
-	g.graph.cursor = -1
-	g.changes.stack.Weights = map[string]float32{paneChanges: changesPaneWeight, paneGraph: graphPaneWeight}
 	g.restoreState()
 	g.registerRestorers()
 }
 
 func (g *Git) open() {
-	g.phase, g.openErr = phaseLoading, nil
+	g.openErr.Set(nil)
+	g.phase.Set(phaseLoading)
 	root, data := g.h.RootDir(), g.h.UserDataDir()
 	applog.Go(func() {
 		if !g.deps.available() {
-			g.post(func() { g.phase = phaseNoGit })
+			g.post(func() { g.phase.Set(phaseNoGit) })
 			return
 		}
 		r, err := g.deps.open(g.ctx, root, data)
 		g.post(func() {
 			switch {
 			case errors.Is(err, git.ErrNotRepo):
-				g.phase = phaseNoRepo
+				g.phase.Set(phaseNoRepo)
 			case errors.Is(err, git.ErrUnavailable):
-				g.phase = phaseNoGit
+				g.phase.Set(phaseNoGit)
 			case err != nil:
-				g.phase, g.openErr = phaseError, err
+				g.openErr.Set(err)
+				g.phase.Set(phaseError)
 			default:
 				g.setRepo(r)
 			}
@@ -138,7 +148,7 @@ func (g *Git) open() {
 func (g *Git) setRepo(r repo) {
 	g.repo = r
 	g.paths = newPathMap(g.h.RootDir(), r.WorkDir())
-	g.phase = phaseReady
+	g.phase.Set(phaseReady)
 	g.refreshNow()
 	g.scheduleAutoFetch()
 	applog.Go(func() { g.deps.watch(g.ctx, r.MetaDir(), func() { g.post(g.scheduleRefresh) }) })
@@ -175,7 +185,7 @@ func (g *Git) post(fn func()) {
 }
 
 func (g *Git) ready() bool {
-	return g.phase == phaseReady && g.repo != nil
+	return g.phase.Get() == phaseReady && g.repo != nil
 }
 
 func (g *Git) Ready() bool {
@@ -183,11 +193,12 @@ func (g *Git) Ready() bool {
 }
 
 func (g *Git) ChangeCount() int {
-	if g.snap.status == nil {
+	st := g.status()
+	if st == nil {
 		return 0
 	}
 	n := 0
-	for _, f := range g.snap.status.Files {
+	for _, f := range st.Files {
 		if f.Index != statusIgnored {
 			n++
 		}
@@ -202,16 +213,18 @@ func (g *Git) WantsPanel() bool {
 }
 
 func (g *Git) initRepository() {
-	if g.phase == phaseReady {
+	if g.phase.Peek() == phaseReady {
 		return
 	}
 	root := g.h.RootDir()
-	g.phase = phaseLoading
+	g.phase.Set(phaseLoading)
+	branch := g.settings.Peek().DefaultBranchName
 	applog.Go(func() {
-		err := g.deps.initRepo(g.ctx, root, g.settings.DefaultBranchName)
+		err := g.deps.initRepo(g.ctx, root, branch)
 		g.post(func() {
 			if err != nil {
-				g.phase, g.openErr = phaseError, err
+				g.openErr.Set(err)
+				g.phase.Set(phaseError)
 				g.h.ShowError("Cannot initialize the repository", err)
 				return
 			}

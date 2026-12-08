@@ -124,7 +124,7 @@ func TestConflictsDialogOpensTheMergeToolOnEnter(t *testing.T) {
 	}
 	g, h := newFakeGit(t, r)
 	g.openConflicts()
-	tt := newTester(g, func(*ui.Context) {})
+	tt := newTester(g, func() {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("m.txt") })
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)

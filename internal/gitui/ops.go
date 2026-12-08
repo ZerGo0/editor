@@ -81,8 +81,8 @@ func (g *Git) blocked(o op) string {
 	switch {
 	case !o.banner:
 		return ""
-	case g.busy != "":
-		return g.busy + " is still running."
+	case g.busy.Get() != "":
+		return g.busy.Get() + " is still running."
 	}
 	if t := g.remoteTask(); t != nil && o.cancelable() {
 		return t.title + " is still running."

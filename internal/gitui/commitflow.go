@@ -61,11 +61,11 @@ func workingChanges(st *git.Status) int {
 }
 
 func (g *Git) merging() bool {
-	return g.snap.op.Kind == git.StateMerging
+	return g.opState().Kind == git.StateMerging
 }
 
 func (g *Git) startCommit(o commitOpts) {
-	st := g.snap.status
+	st := g.status()
 	if !g.ready() || st == nil {
 		return
 	}
@@ -73,12 +73,12 @@ func (g *Git) startCommit(o commitOpts) {
 		g.h.Notify(reason)
 		return
 	}
-	c := &commitRun{commitOpts: o, smart: g.settings.SmartCommit, noStaged: len(st.Staged()) == 0, noUnstaged: workingChanges(st) == 0}
+	c := &commitRun{commitOpts: o, smart: g.settings.Get().SmartCommit, noStaged: len(st.Staged()) == 0, noUnstaged: workingChanges(st) == 0}
 	if o.empty {
 		g.checkNoVerify(c)
 		return
 	}
-	g.promptToSaveFiles(g.settings.SaveBeforeCommit, commitSavePrompt, func(saved bool, restage []string) {
+	g.promptToSaveFiles(g.settings.Get().SaveBeforeCommit, commitSavePrompt, func(saved bool, restage []string) {
 		if saved {
 			c.restage = restage
 			c.noUnstaged = c.noUnstaged && !c.noStaged
@@ -88,7 +88,7 @@ func (g *Git) startCommit(o commitOpts) {
 }
 
 func (g *Git) suggestSmartCommit(c *commitRun) {
-	st := g.snap.status
+	st := g.status()
 	canContinue := (g.merging() || g.rebasing()) && len(st.Unstaged()) == 0
 	mergeReady := g.merging() && len(st.Conflicted()) == 0
 	apply := func() {
@@ -101,7 +101,7 @@ func (g *Git) suggestSmartCommit(c *commitRun) {
 		apply()
 		return
 	}
-	if !g.settings.SuggestSmartCommit {
+	if !g.settings.Get().SuggestSmartCommit {
 		return
 	}
 	g.choose(question{
@@ -122,9 +122,9 @@ func (g *Git) suggestSmartCommit(c *commitRun) {
 }
 
 func (g *Git) checkNoChanges(c *commitRun) {
-	st := g.snap.status
+	st := g.status()
 	onlyUntracked := len(st.Unstaged()) == 0
-	none := c.noStaged && (c.noUnstaged || !c.all || g.settings.SmartCommitTracked && onlyUntracked)
+	none := c.noStaged && (c.noUnstaged || !c.all || g.settings.Get().SmartCommitTracked && onlyUntracked)
 	if none && !c.amend && !c.empty && !g.merging() && !g.rebasing() {
 		g.h.NotifyAction(noChangesToCommit, "", createEmptyCommitLabel, func() {
 			c.empty = true
@@ -138,10 +138,10 @@ func (g *Git) checkNoChanges(c *commitRun) {
 func (g *Git) checkNoVerify(c *commitRun) {
 	switch {
 	case !c.noVerify:
-	case !g.settings.AllowNoVerifyCommit:
+	case !g.settings.Get().AllowNoVerifyCommit:
 		g.h.ShowError(noVerifyNotAllowed, errNoVerifyNotAllowed)
 		return
-	case g.settings.ConfirmNoVerify:
+	case g.settings.Get().ConfirmNoVerify:
 		g.choose(question{
 			message: "You are about to commit your changes without verification, this skips pre-commit hooks and can be undesirable.",
 			detail:  "Are you sure to continue?",
@@ -158,11 +158,11 @@ func (g *Git) checkNoVerify(c *commitRun) {
 }
 
 func (g *Git) withMessage(c *commitRun) {
-	msg := g.commit.message
+	msg := g.commit.message.Get()
 	if strings.TrimSpace(msg) == "" {
 		msg = ""
 	}
-	if msg != "" || c.amend || g.settings.EditorCommitInput {
+	if msg != "" || c.amend || g.settings.Get().EditorCommitInput {
 		g.runCommit(c, msg)
 		return
 	}
@@ -175,7 +175,7 @@ func (g *Git) withMessage(c *commitRun) {
 }
 
 func (g *Git) runCommit(c *commitRun, msg string) {
-	s := g.settings
+	s := g.settings.Get()
 	o := git.CommitOptions{
 		Message:    msg,
 		Amend:      c.amend,
@@ -189,7 +189,7 @@ func (g *Git) runCommit(c *commitRun, msg string) {
 	}
 	all, tracked, restage, rebase := c.all, s.SmartCommitTracked, c.restage, g.rebasing()
 	if !rebase && c.post != postDefault {
-		g.commit.post = c.post
+		g.commit.post.Set(c.post)
 	}
 	var aborted bool
 	g.do(op{
@@ -228,7 +228,8 @@ func (g *Git) runCommit(c *commitRun, msg string) {
 			default:
 				if msg != "" {
 					g.rememberMessage(msg)
-					g.commit.message, g.commit.templateUsed = "", ""
+					g.commit.message.Set("")
+					g.commit.templateUsed = ""
 				}
 				g.runPostCommit(c.post)
 			}
@@ -248,10 +249,10 @@ func (g *Git) editMessage(path string) bool {
 }
 
 func (g *Git) primaryPost() postCommand {
-	if g.commit.post != postDefault {
-		return g.commit.post
+	if post := g.commit.post.Get(); post != postDefault {
+		return post
 	}
-	switch g.settings.PostCommit {
+	switch g.settings.Get().PostCommit {
 	case PostCommitPush:
 		return postPush
 	case PostCommitSync:
@@ -264,8 +265,8 @@ func (g *Git) runPostCommit(post postCommand) {
 	if post == postDefault {
 		post = g.primaryPost()
 	}
-	if !g.settings.RememberPostCommit {
-		g.commit.post = postDefault
+	if !g.settings.Get().RememberPostCommit {
+		g.commit.post.Set(postDefault)
 	}
 	switch post {
 	case postPush:
@@ -277,7 +278,7 @@ func (g *Git) runPostCommit(post postCommand) {
 
 func (g *Git) commitEmpty() {
 	run := func() { g.startCommit(commitOpts{empty: true}) }
-	if !g.settings.ConfirmEmptyCommits {
+	if !g.settings.Get().ConfirmEmptyCommits {
 		run()
 		return
 	}

@@ -4,7 +4,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/workspace"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type commandSource struct {
@@ -33,10 +32,10 @@ func (s commandSource) Run(id string) {
 	a.commands.Run(id, win)
 }
 
-func (a *App) projectView(ws *workspace.Workspace) func(c *ui.Context) {
-	return func(c *ui.Context) {
+func (a *App) projectView(ws *workspace.Workspace) func() {
+	return func() {
 		a.drawing = ws
 		defer func() { a.drawing = nil }()
-		ws.View(c)
+		ws.View()
 	}
 }

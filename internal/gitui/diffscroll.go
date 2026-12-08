@@ -3,6 +3,7 @@ package gitui
 import (
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -35,15 +36,21 @@ func (t *diffTab) oldSideBar(room ui.Rect, style ui.ScrollbarStyle) (ui.Scrollba
 	}, true
 }
 
-func (t *diffTab) diffWithBars(c *ui.Context) {
+func (t *diffTab) diffWithBars() {
+	c := ui.Current()
 	d := t.state
-	pal := token.Of(c)
+	pal := token.Of()
 	style := token.ScrollbarStyle(pal)
-	wrap := ui.Column(c.Key("diff-bars")).Grow(1).FillWidth().MinHeight(0)
+	wrap := ui.Column().Key("diff-bars").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
 	wrap.Children(func() {
+		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		editor.DiffView(c.Key("diff"), d).Grow(1).FillWidth()
-		ui.Box(c.Key("diff-old-bar")).Absolute().Top(0).Bottom(0).Left(0).Right(0).AccessHidden(true).
-			Draw(func(p *ui.Painter, r ui.Rect) { t.paintOldBar(p, r, style, wrap.Hovered()) }).
+		// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
+		ui.Box().Key("diff-old-bar").Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(0)).AccessHidden(true).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+				t.paintOldBar(p, r, style, wrap.Hovered())
+			}).
 			HitTest(t.hitOldBar).HandleInput(t.inputOldBar)
 	})
 }
@@ -83,6 +90,7 @@ func (t *diffTab) inputOldBar(ev ui.InputEvent) bool {
 	if !ok {
 		return false
 	}
+	// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if offset, jumped := t.bar.Press(bar, ev.Y); jumped {

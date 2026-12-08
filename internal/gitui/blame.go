@@ -170,36 +170,36 @@ func (g *Git) blameMenu(m *ui.Menu, b *blameState) {
 	line := b.st.CursorPos().Line
 	bl, ok := b.at(line)
 	committed := ok && !bl.IsUncommitted()
-	if m.Item("Show Commit in Log").Disabled(!committed).Chosen() {
+	m.Item("Show Commit in Log").Disabled(!committed).OnClick(func() {
 		g.showCommit(bl.OID)
-	}
-	if m.Item("Show Commit Changes").Disabled(!committed).Chosen() {
+	})
+	m.Item("Show Commit Changes").Disabled(!committed).OnClick(func() {
 		g.openCommitOID(bl.OID)
-	}
-	if m.Item("Copy Revision Number").Disabled(!committed).Chosen() {
-		g.clipboard = bl.OID
-	}
+	})
+	m.Item("Copy Revision Number").Disabled(!committed).OnClick(func() {
+		g.clipboard.Set(bl.OID)
+	})
 	m.Submenu("Annotation Options", func(m *ui.Menu) {
 		o := &g.blameOpts
 		toggle := func(label string, on bool, flip func()) {
-			if m.Item(label).Checked(on).Chosen() {
+			m.Item(label).Checked(on).OnClick(func() {
 				flip()
 				for _, other := range g.blames {
 					g.paintBlame(other)
 				}
-			}
+			})
 		}
 		toggle("Show Author", !o.hideAuthor, func() { o.hideAuthor = !o.hideAuthor })
 		toggle("Show Date", !o.hideDate, func() { o.hideDate = !o.hideDate })
 		toggle("Show Commit Hash", o.showHash, func() { o.showHash = !o.showHash })
 		toggle("Show Commit Message", !o.hideSummary, func() { o.hideSummary = !o.hideSummary })
 	})
-	if m.Item("Refresh Annotations").Chosen() {
+	m.Item("Refresh Annotations").OnClick(func() {
 		g.runBlame(b)
-	}
-	if m.Item("Close Annotations").Chosen() {
+	})
+	m.Item("Close Annotations").OnClick(func() {
 		g.closeBlame(b)
-	}
+	})
 }
 
 func (g *Git) openCommitOID(oid string) {

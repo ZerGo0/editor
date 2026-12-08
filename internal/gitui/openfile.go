@@ -80,11 +80,11 @@ func (g *Git) selectedFiles() []string {
 	if f, ok := g.h.(sourceControlFocus); !ok || !f.SourceControlFocused() {
 		return nil
 	}
-	s := &g.changes
-	if s.cursor < 0 || s.cursor >= len(s.entries) || s.entries[s.cursor].kind != entryFile {
+	e, ok := g.changes.cursorEntry()
+	if !ok || e.kind != entryFile {
 		return nil
 	}
-	return rowFilePaths(g.targets(s.entries[s.cursor]))
+	return rowFilePaths(g.targets(e))
 }
 
 func rowFilePaths(rows []changeRow) []string {

@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,6 +26,7 @@ func displayRev(rev string) string {
 	return rev
 }
 
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type rebaseState struct {
 	open     bool
 	onto     string
@@ -42,7 +44,7 @@ func (g *Git) startRebase() {
 	if !g.ready() {
 		return
 	}
-	if st := g.snap.status; st != nil && st.Upstream != "" {
+	if st := g.status(); st != nil && st.Upstream != "" {
 		g.openRebase(st.Upstream)
 		return
 	}
@@ -80,43 +82,44 @@ func (g *Git) loadTodo() {
 	})
 }
 
-func (g *Git) rebaseDialog(c *ui.Context) {
+func (g *Git) rebaseDialog() {
 	s := &g.rebase
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Rebase Commits onto "+displayRev(s.onto), token.DialogWidthWide, func() {
+	modal(&s.open, "Rebase Commits onto "+displayRev(s.onto), token.DialogWidthWide, func() {
 		switch {
 		case s.err != nil:
-			errorState(c, "Cannot list the commits to rebase", s.err, g.loadTodo)
+			errorState("Cannot list the commits to rebase", s.err, g.loadTodo)
 			return
 		case s.loading:
-			todoSkeleton(c, "Loading commits")
+			todoSkeleton("Loading commits")
 			return
 		case len(s.items) == 0:
-			emptyState(c, "No commits to rebase", "The current branch has no commits after "+displayRev(s.onto)+".")
-			dialogButtons(c, func() { s.open = false }, "Start Rebasing", true, func() {})
+			emptyState("No commits to rebase", "The current branch has no commits after "+displayRev(s.onto)+".")
+			dialogButtons(func() { s.open = false }, "Start Rebasing", true, func() {})
 			return
 		}
-		g.todoList(c)
-		g.rewordEditor(c)
+		g.todoList()
+		g.rewordEditor()
 		_, problem := buildTodo(s.items, s.actions)
 		if problem != nil {
-			errorText(c, problem.Error())
+			errorText(problem.Error())
 		}
-		dialogButtons(c, func() { s.open = false }, "Start Rebasing", problem != nil || g.busy != "", g.runRebase)
+		dialogButtons(func() { s.open = false }, "Start Rebasing", problem != nil || g.busy.Get() != "", g.runRebase)
 	})
 }
 
-func (g *Git) todoList(c *ui.Context) {
+func (g *Git) todoList() {
 	s := &g.rebase
 	items := s.items
-	ui.Row(c).FillWidth().Gap(token.GapTight.Px()).AlignItems(ui.Center).Children(func() {
-		secondary(c, "Commits are applied from top to bottom.").Grow(1)
-		if iconButton(c, "Move Up", icons.ChevronUp, s.selected <= 0) {
+	// TODO(mygo 1.0): .Gap(token.GapTight.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapTight.Px()), style.Align(style.Center)).Children(func() {
+		secondary("Commits are applied from top to bottom.").Style(style.Grow(1))
+		if iconButton("Move Up", icons.ChevronUp, s.selected <= 0) {
 			s.selected = moveTodo(s.items, s.actions, s.selected, -1)
 		}
-		if iconButton(c, "Move Down", icons.ChevronDown, s.selected < 0 || s.selected >= len(items)-1) {
+		if iconButton("Move Down", icons.ChevronDown, s.selected < 0 || s.selected >= len(items)-1) {
 			s.selected = moveTodo(s.items, s.actions, s.selected, 1)
 		}
 	})
@@ -124,25 +127,35 @@ func (g *Git) todoList(c *ui.Context) {
 	s.list.Label = func(i int) string { return items[i].Subject }
 	s.list.Selected = &s.selected
 	options := todoOptions()
-	p := token.Of(c)
+	p := token.Of()
 	var list ui.Element
-	boxFrame(c, func() {
-		list = ui.List(c.Key("todo"), &s.list, len(items)).Fill().Label("Rebase Commits").Background(ui.Transparent)
+	boxFrame(func() {
+		// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
+		list = ui.List(&s.list, len(items)).Key("todo").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Label("Rebase Commits")
+		// TODO(mygo 1.0): .Rows is not in 1.0: see docs/ui/migration.md
 		list.Rows(func(row ui.ListRow) {
 			i := row.Index
 			rc := row.Context
-			el := todoRow(rc)
+			// TODO(mygo 1.0): todoRow reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+			el := todoRow()
 			switch {
 			case row.Selected() && row.ListFocused():
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 				el.Background(p.List.ActiveSelection)
 			case row.Selected():
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 				el.Background(p.List.InactiveSelection)
 			case row.Hovered():
+				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 				el.Background(p.List.Hover)
 			}
-			el.Children(func() { todoRowContent(rc, items[i].OID, s.subject(i), &s.actions[i], options) })
+			el.Children(func() {
+				// TODO(mygo 1.0): todoRowContent reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+				todoRowContent(items[i].OID, s.subject(i), &s.actions[i], options)
+			})
 		})
 	})
+	// TODO(mygo 1.0): an element's shortcuts are .OnShortcut(mods, key, fn) in 1.0, or .OnKey(func(ev ui.KeyEvent) bool { … }) returning whether it took the key; window-wide, ui.Shortcut(mods, key, fn)
 	if list.Shortcut(ui.Alt, ui.KeyUp) {
 		s.selected = moveTodo(s.items, s.actions, s.selected, -1)
 	}
@@ -158,7 +171,7 @@ func (s *rebaseState) subject(i int) string {
 	return s.items[i].Subject
 }
 
-func (g *Git) rewordEditor(c *ui.Context) {
+func (g *Git) rewordEditor() {
 	s := &g.rebase
 	if s.selected < 0 || s.selected >= len(s.items) || s.actions[s.selected] != string(git.ActionReword) {
 		return
@@ -168,8 +181,8 @@ func (g *Git) rewordEditor(c *ui.Context) {
 	if !ok {
 		msg = it.Subject
 	}
-	secondary(c, "New message for "+shortHash(it.OID))
-	in := field.TextArea(c, "New Commit Message", &msg, field.AreaOptions{MinLines: rewordMinLines, MaxLines: rewordMaxLines, ID: "reword-" + it.OID})
+	secondary("New message for " + shortHash(it.OID))
+	in := field.TextArea("New Commit Message", &msg, field.AreaOptions{MinLines: rewordMinLines, MaxLines: rewordMaxLines, ID: "reword-" + it.OID})
 	if in.Changed() || !ok {
 		s.messages[it.OID] = msg
 	}
@@ -212,18 +225,21 @@ func todoOptions() []action.Option[string] {
 	return options
 }
 
-func todoRow(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().Padding(token.Space2.Px(), token.PadRow.Px()).Gap(token.GapControl.Px()).AlignItems(ui.Center)
+func todoRow() ui.Element {
+	// TODO(mygo 1.0): .Padding(token.Space2.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	return ui.Row().Style(style.Width(style.Fill), style.Padding(token.Space2.Px(), token.PadRow.Px()), style.Gap(token.GapControl.Px()), style.Align(style.Center))
 }
 
-func todoRowContent(c *ui.Context, oid, subject string, choice *string, options []action.Option[string]) {
-	p := token.Of(c)
-	ui.Row(c).Width(token.ColumnMedium.Px()).Shrink(0).Children(func() {
-		action.Select(c, "Action for "+shortHash(oid), choice, options, action.SelectOptions{ID: "action"})
+func todoRowContent(oid, subject string, choice *string, options []action.Option[string]) {
+	p := token.Of()
+	// TODO(mygo 1.0): .Width(token.ColumnMedium.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true)).Children(func() {
+		action.Select("Action for "+shortHash(oid), choice, options, action.SelectOptions{ID: "action"})
 	})
-	text := token.TextBody.Apply(ui.Text(c, subject)).TextColor(p.Text.Primary).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+	text := token.TextBody.Apply(ui.Text(subject)).TextColor(p.Text.Primary).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 	if *choice == string(git.ActionDrop) {
 		text.Strikethrough().TextColor(p.Text.Muted)
 	}
-	secondary(c, shortHash(oid)).SingleLine().Shrink(0)
+	secondary(shortHash(oid)).Style(style.SingleLine(true), style.NoShrink(true))
 }

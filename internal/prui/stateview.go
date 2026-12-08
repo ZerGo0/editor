@@ -2,6 +2,7 @@ package prui
 
 import (
 	"github.com/ZerGo0/editor/internal/ghshared"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,20 +11,22 @@ var stateWording = ghshared.StateWording{
 	ErrorTitle:   "Cannot load pull requests",
 }
 
+func (p *PRs) ready() bool {
+	return p.Phase() == ghshared.PhaseReady
+}
+
 func (p *PRs) Ready() bool {
-	return !p.Closed && p.Phase == ghshared.PhaseReady
+	return !p.Closed() && p.ready()
 }
 
-func (p *PRs) StateView(c *ui.Context) bool {
-	if p.Ready() {
-		return false
-	}
-	if !p.Closed {
-		p.stateView(c)
-	}
-	return true
+func (p *PRs) StateView() {
+	ui.DynamicOn(func() bool { return !p.Closed() && !p.ready() }, func(show bool) {
+		if show {
+			p.stateView()
+		}
+	})
 }
 
-func (p *PRs) stateView(c *ui.Context) {
-	ghshared.StateView(c, p.StateMessage(p.repo.Host), p.Connect).Grow(1)
+func (p *PRs) stateView() {
+	ghshared.StateView(func() ghshared.StateMessage { return p.StateMessage(p.repo.Host) }, p.Connect).Style(style.Grow(1))
 }

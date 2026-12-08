@@ -42,13 +42,15 @@ func (w *Workspace) focusClaimed() bool {
 	return w.focusTab != nil || w.focus.want != partNone || w.inPart()
 }
 
-func (w *Workspace) releaseFocus(c *ui.Context) {
+func (w *Workspace) releaseFocus() {
+	c := ui.Current()
 	b := &w.back
 	if !b.held || w.surfaceOpen() {
 		return
 	}
 	if !w.focusClaimed() && !b.closed {
 		b.closed = true
+		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 		c.Invalidate()
 		return
 	}

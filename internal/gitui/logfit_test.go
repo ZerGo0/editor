@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -87,7 +88,7 @@ func TestLogRowsKeepTheSubjectAndTruncateAuthor(t *testing.T) {
 	if !ok {
 		t.Fatalf("no subject row: %v", tt.Texts())
 	}
-	text, _ := ui.ShapeText(longSubject, ui.Font{Size: token.TextBody.Px()}, 0).Size()
+	text, _ := ui.ShapeText(longSubject, style.FontSize(token.TextBody.Px()), 0).Size()
 	if subject.W < text*subjectShare {
 		t.Errorf("the subject keeps %.1f px of %.1f", subject.W, text)
 	}

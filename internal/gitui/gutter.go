@@ -31,7 +31,7 @@ type untrackedCache struct {
 }
 
 func (g *Git) statusFacts() *untrackedCache {
-	st := g.snap.status
+	st := g.status()
 	if g.untracked.status != st {
 		set, conflicted := map[string]bool{}, map[string]bool{}
 		for _, f := range st.Files {
@@ -56,14 +56,14 @@ func indexStamp(gitDir string) string {
 }
 
 func (g *Git) isUntracked(rel string) bool {
-	if g.snap.status == nil {
+	if g.status() == nil {
 		return false
 	}
 	return g.statusFacts().set[rel]
 }
 
 func (g *Git) Base(path string) *editor.Buffer {
-	if !g.ready() || g.snap.status == nil {
+	if !g.ready() || g.status() == nil {
 		return nil
 	}
 	rel, ok := g.paths.rel(path)
@@ -74,7 +74,7 @@ func (g *Git) Base(path string) *editor.Buffer {
 	if facts.set[rel] || facts.conflicted[rel] {
 		return nil
 	}
-	key := g.snap.status.OID + ":" + facts.index
+	key := g.status().OID + ":" + facts.index
 	prev, ok := g.bases[rel]
 	if ok && prev.key == key {
 		return prev.buf

@@ -65,7 +65,7 @@ func TestActivityBarSearchIsActiveWhileTheDialogShowsTheTextTab(t *testing.T) {
 
 func TestActivityBarSearchOpensTheTextTabOnClick(t *testing.T) {
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
-	tt := ui.NewTester(func(c *ui.Context) { w.activityBar(c, nil, false) }, activityTestWidth, activityTestHeight)
+	tt := ui.NewTester(func() { w.activityBar(nil, false) }, activityTestWidth, activityTestHeight)
 	tt.Frame()
 	tab, ok := tt.AccessByRole(ui.RoleTab, searchActivityLabel)
 	if !ok {

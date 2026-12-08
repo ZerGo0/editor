@@ -25,7 +25,8 @@ func (w *Workspace) initPeek() {
 	})
 }
 
-func (w *Workspace) peekView(c *ui.Context) {
+func (w *Workspace) peekView() {
+	c := ui.Current()
 	pk := &w.peek
 	if !pk.view.Visible() {
 		return
@@ -37,9 +38,10 @@ func (w *Workspace) peekView(c *ui.Context) {
 	}
 	st := t.Editor
 	line := min(pk.line, st.Buffer.LineCount()-1)
+	// TODO(mygo 1.0): c.Resolve(h) is gone: keep the ui.Element itself (.Ref(&el))
 	area := c.Resolve(t.Handle).Bounds()
 	shift := area.Y - float32(st.ScrollY())
-	pk.view.View(c, symbolnav.Anchor{Area: area, Top: shift + float32(st.LineTop(line)), Bottom: shift + float32(st.LineTop(line+1))})
+	pk.view.View(symbolnav.Anchor{Area: area, Top: shift + float32(st.LineTop(line)), Bottom: shift + float32(st.LineTop(line+1))})
 }
 
 func (w *Workspace) isShown(t *layout.Tab) bool {

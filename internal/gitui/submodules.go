@@ -11,7 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 type submoduleState struct {
@@ -50,34 +50,34 @@ func (g *Git) loadSubmodules() {
 	})
 }
 
-func (g *Git) submodulesDialog(c *ui.Context) {
+func (g *Git) submodulesDialog() {
 	s := &g.submodules
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Submodules", token.DialogWidth, func() {
+	modal(&s.open, "Submodules", token.DialogWidth, func() {
 		switch {
 		case s.err != nil:
-			errorState(c, "Cannot list the submodules", s.err, g.loadSubmodules)
+			errorState("Cannot list the submodules", s.err, g.loadSubmodules)
 		case s.loading && s.items == nil:
-			boxedSkeleton(c, "Loading submodules", func(i int) list.Item {
+			boxedSkeleton("Loading submodules", func(i int) list.Item {
 				return submoduleItem(git.Submodule{Path: placeholderPath(i), OID: placeholderOID(i), Status: submoduleClean})
 			})
 		case len(s.items) == 0:
-			emptyState(c, "No submodules", "This repository has no submodules.")
+			emptyState("No submodules", "This repository has no submodules.")
 		default:
 			items := s.items
 			s.list.Key = func(i int) any { return items[i].Path }
 			s.list.Selected = &s.selected
-			boxedList(c, list.ViewOptions{Label: "Submodules", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
+			boxedList(list.ViewOptions{Label: "Submodules", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
 		}
-		busy := g.busy != ""
-		dialog.Actions(c, func() {
-			if button(c, "Update", len(s.items) == 0 || busy) {
+		busy := g.busy.Get() != ""
+		dialog.Actions(func() {
+			if button("Update", len(s.items) == 0 || busy) {
 				g.updateSubmodules()
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
+			design.Spacer()
+			if button("Close", false) {
 				s.open = false
 			}
 		})
@@ -102,12 +102,12 @@ func (g *Git) updateSubmodules() {
 func submoduleItem(m git.Submodule) list.Item {
 	it := list.Item{Label: m.Path, Icon: icons.Folder, Description: shortHash(m.OID)}
 	status := submoduleStatus(m.Status)
-	it.Trailing = func(c *ui.Context) {
+	it.Trailing = func() {
 		if m.Status != submoduleClean && m.Status != 0 {
-			badge.Tag(c, status, badge.TagOptions{Tone: token.ToneWarning})
+			badge.Tag(status, badge.TagOptions{Tone: token.ToneWarning})
 			return
 		}
-		secondary(c, status).SingleLine()
+		secondary(status).Style(style.SingleLine(true))
 	}
 	return it
 }

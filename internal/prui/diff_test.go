@@ -128,7 +128,7 @@ func TestDiffTabReplies(t *testing.T) {
 	}
 	hs.p.dialog.body = "Done, thanks"
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("Reply") == 1 && !hs.dialogOpen() })
 	if hs.be.replied != "t-open:Done, thanks" || len(d.threads[0].Comments) != 2 {
 		t.Errorf("replied %q comments %d", hs.be.replied, len(d.threads[0].Comments))
 	}
@@ -147,7 +147,7 @@ func TestDiffTabCommentStartsPendingReview(t *testing.T) {
 	}
 	hs.p.dialog.body = "Why?"
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return !hs.p.dialog.open && d.pendingReview != "" })
+	hs.h.Pump(t, func() bool { return !hs.dialogOpen() && d.pendingReview != "" })
 	want := github.ReviewCommentOptions{Body: "Why?", Path: diffPath, Line: 3, StartLine: 2, Side: github.SideRight}
 	if hs.be.lineOpts != want || hs.be.Count("StartReview") != 1 || hs.be.Count("AddReviewComment:review-1") != 1 {
 		t.Errorf("opts %+v calls %v", hs.be.lineOpts, hs.be.Names())
@@ -158,7 +158,7 @@ func TestDiffTabCommentStartsPendingReview(t *testing.T) {
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffOld, Start: 0, End: 0})
 	hs.p.dialog.body = "Second"
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return !hs.p.dialog.open && len(d.threads) == 5 })
+	hs.h.Pump(t, func() bool { return !hs.dialogOpen() && len(d.threads) == 5 })
 	if hs.be.Count("StartReview") != 1 || hs.be.lineOpts.Side != github.SideLeft {
 		t.Errorf("review restarted: calls %v opts %+v", hs.be.Names(), hs.be.lineOpts)
 	}
@@ -169,7 +169,7 @@ func TestDiffTabCommentRefusedOnClosedPR(t *testing.T) {
 	hs.be.pr.State = github.StateClosed
 	_, tab, _ := hs.openDiffTab(t)
 	tab.state.OnGutterButton(editor.DiffLineRange{Side: editor.DiffNew, End: 0})
-	if hs.p.dialog.open || len(hs.h.Notices) == 0 {
+	if hs.dialogOpen() || len(hs.h.Notices) == 0 {
 		t.Error("comment dialog opened on a closed pull request")
 	}
 }

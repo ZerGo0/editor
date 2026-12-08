@@ -120,8 +120,8 @@ func loadSnapshot(ctx context.Context, r repo) snapshot {
 }
 
 func (g *Git) applySnapshot(s snapshot) {
-	old := g.snap.status
-	g.snap = s
+	old := g.snap.Peek().status
+	g.snap.Set(s)
 	g.reloadGroupTabs()
 	if g.statusHook != nil {
 		var files []git.FileStatus
@@ -161,15 +161,24 @@ func (g *Git) headChanged() {
 	g.reloadGraphIfStarted()
 }
 
+func (g *Git) status() *git.Status { return g.snap.Get().status }
+
+func (g *Git) opState() git.RepoState { return g.snap.Get().op }
+
+func (g *Git) branchList() []git.Branch { return g.snap.Get().branches }
+
+func (g *Git) remoteList() []git.Remote { return g.snap.Get().remotes }
+
 func (g *Git) currentBranch() string {
-	if g.snap.status == nil {
+	st := g.status()
+	if st == nil {
 		return ""
 	}
-	return g.snap.status.Branch
+	return st.Branch
 }
 
 func (g *Git) headLabel() string {
-	st := g.snap.status
+	st := g.status()
 	switch {
 	case st == nil:
 		return ""

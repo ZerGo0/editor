@@ -16,11 +16,11 @@ func TestWelcomeShowsStaleProjectsAndTakesTheKeyboard(t *testing.T) {
 	a.checkRecent()
 	a.home.notice = &unopened{message: "The folder gone-project no longer exists", recent: gone}
 	focus := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.welcomeView(c)
+	tt := ui.NewTester(func() {
+		a.welcomeView()
 		if focus {
 			focus = false
-			a.home.list.Focus(c)
+			a.home.list.Focus()
 		}
 	}, welcomeWidth, welcomeHeight)
 	tt.Frame()

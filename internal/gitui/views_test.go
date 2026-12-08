@@ -17,10 +17,18 @@ const (
 	testHeight = 700
 )
 
-func newTester(g *Git, view func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		view(c)
-		g.Overlay(c)
+func setStatusFiles(g *Git, files []git.FileStatus) {
+	snap := g.snap.Peek()
+	st := *snap.status
+	st.Files = files
+	snap.status = &st
+	g.snap.Set(snap)
+}
+
+func newTester(g *Git, view func()) *ui.Tester {
+	return ui.NewTester(func() {
+		view()
+		g.Overlay()
 	}, testWidth, testHeight)
 }
 
@@ -35,7 +43,7 @@ func TestNoRepoShowsInit(t *testing.T) {
 		ask:       func(*mygo.Window, question) int { return 0 },
 	})
 	defer g.Close()
-	h.drain(t, func() bool { return g.phase == phaseNoRepo })
+	h.drain(t, func() bool { return g.phase.Get() == phaseNoRepo })
 	tt := newTester(g, g.SideView)
 	if !tt.HasText("This folder is not a Git repository") {
 		t.Fatalf("texts = %v", tt.Texts())
@@ -57,7 +65,7 @@ func TestNoGit(t *testing.T) {
 	h := newFakeHost(tempDir(t))
 	g := newGit(h, deps{available: func() bool { return false }})
 	defer g.Close()
-	h.drain(t, func() bool { return g.phase == phaseNoGit })
+	h.drain(t, func() bool { return g.phase.Get() == phaseNoGit })
 	tt := newTester(g, g.SideView)
 	if !tt.HasText("Git is not installed") {
 		t.Fatalf("texts = %v", tt.Texts())
@@ -75,19 +83,19 @@ func TestCommitWindow(t *testing.T) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}
 	}
-	if _, ok := tt.Access("Commit Message"); !ok {
+	if _, ok := tt.AccessNamed("Commit Message"); !ok {
 		t.Fatal("no commit message field")
 	}
 	if g.ChangeCount() != 4 {
 		t.Fatalf("ChangeCount = %d", g.ChangeCount())
 	}
-	g.commit.message = "Fix the bug"
+	g.commit.message.Set("Fix the bug")
 	tt.Frame()
 	if err := tt.Click("Commit"); err != nil {
 		t.Fatal(err)
 	}
 	h.drain(t, func() bool { return r.called("commit") })
-	h.drain(t, func() bool { return g.commit.message == "" })
+	h.drain(t, func() bool { return g.commit.message.Get() == "" })
 	if r.commitOK.Message != "Fix the bug" || r.called("stage all tracked false") {
 		t.Fatalf("commit options = %+v", r.commitOK)
 	}
@@ -121,7 +129,7 @@ func hover(t *testing.T, tt *ui.Tester, label string) {
 		}
 		t.Fatalf("no row %q in %v", label, roles)
 	}
-	tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Frame()
 }
 
@@ -170,7 +178,7 @@ func TestPrimaryActionSync(t *testing.T) {
 	if !tt.HasText("Sync Changes 1\u2193 2\u2191") {
 		t.Fatalf("texts = %v", tt.Texts())
 	}
-	g.snap.status.Files = []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}}
+	setStatusFiles(g, []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}})
 	tt.Frame()
 	if !tt.HasText(commitLabel) {
 		t.Fatalf("texts = %v", tt.Texts())
@@ -183,7 +191,7 @@ func TestBranchesPopup(t *testing.T) {
 	}}
 	g, h := newFakeGit(t, r)
 	g.openBranches()
-	tt := newTester(g, func(*ui.Context) {})
+	tt := newTester(g, func() {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("feature") })
 	if !tt.HasText("Create new branch...") || !tt.HasText("Checkout detached...") {
 		t.Fatalf("commands = %v", tt.Texts())
@@ -235,7 +243,7 @@ func TestLogBranchFilterPicksFromAQuickPick(t *testing.T) {
 	if !ok || trigger.Value != allBranches {
 		t.Fatalf("branch filter = %+v, %v", trigger, ok)
 	}
-	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: trigger.Bounds.X + trigger.Bounds.W/2, Y: trigger.Bounds.Y + trigger.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText(currentBranch) || !tt.HasText("origin/feature") {
 		t.Fatalf("picker = %v", tt.Texts())

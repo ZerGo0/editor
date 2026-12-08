@@ -17,7 +17,7 @@ const (
 
 type virtualTab struct {
 	title      string
-	view       func(c *ui.Context)
+	view       func()
 	persistent bool
 	icon       *ui.SVG
 	close      func()
@@ -30,12 +30,12 @@ func isVirtual(p string) bool {
 
 func (w *Workspace) initVirtual() {
 	w.virtual = map[string]*virtualTab{
-		SettingsTab:    {title: "Settings", view: func(c *ui.Context) { w.settingsView.View(c) }, persistent: true, focus: func() { w.settingsView.Focus() }},
-		KeybindingsTab: {title: "Keyboard Shortcuts", view: func(c *ui.Context) { w.keysView.View(c) }, persistent: true, focus: func() { w.keysView.Focus() }},
+		SettingsTab:    {title: "Settings", view: func() { w.settingsView.View() }, persistent: true, focus: func() { w.settingsView.Focus() }},
+		KeybindingsTab: {title: "Keyboard Shortcuts", view: func() { w.keysView.View() }, persistent: true, focus: func() { w.keysView.Focus() }},
 	}
 }
 
-func (w *Workspace) OpenView(id, title string, view func(c *ui.Context)) {
+func (w *Workspace) OpenView(id, title string, view func()) {
 	p := virtualPrefix + id
 	w.virtual[p] = &virtualTab{title: title, view: view}
 	w.OpenFile(p, false, true)
@@ -65,7 +65,7 @@ func (w *Workspace) restorable(p string) bool {
 	return ok && (v.persistent || w.restorerFor(p) != nil)
 }
 
-type viewRestorer func(id, title string) (func(c *ui.Context), bool)
+type viewRestorer func(id, title string) (func(), bool)
 
 func (w *Workspace) restorerFor(p string) viewRestorer {
 	id := strings.TrimPrefix(p, virtualPrefix)
@@ -77,7 +77,7 @@ func (w *Workspace) restorerFor(p string) viewRestorer {
 	return nil
 }
 
-func (w *Workspace) RestoreViews(prefix string, restore func(id, title string) (func(c *ui.Context), bool)) {
+func (w *Workspace) RestoreViews(prefix string, restore func(id, title string) (func(), bool)) {
 	w.restorers[prefix] = restore
 	for p, title := range w.pendingViews {
 		id := strings.TrimPrefix(p, virtualPrefix)

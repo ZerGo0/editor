@@ -12,7 +12,6 @@ import (
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/viewer"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -76,7 +75,7 @@ func loadFile(path string, asText bool) (*document.Document, viewer.Kind, fileSt
 	return d, viewer.None, fileStamp{}, err
 }
 
-func (w *Workspace) viewerContent(c *ui.Context, g *layout.Group, tab *layout.Tab, e *docEntry) {
+func (w *Workspace) viewerContent(g *layout.Group, tab *layout.Tab, e *docEntry) {
 	v := w.viewers.open[tab]
 	if v == nil {
 		path := tab.Path
@@ -84,15 +83,16 @@ func (w *Workspace) viewerContent(c *ui.Context, g *layout.Group, tab *layout.Ta
 		opts.OpenAsText = func() { w.openAsText(path) }
 		opened, err := viewer.Open(w, path, e.kind, opts)
 		if err != nil {
-			w.openFailed(c, path, err)
+			w.openFailed(path, err)
 			return
 		}
 		v = opened
 		w.viewers.open[tab] = v
 	}
 	w.viewers.drawn[tab] = true
-	v.View(c.Key(tab.ID)).Grow(1).FillWidth()
-	w.focusContent(c, g, tab, v.Handle())
+	// TODO(mygo 1.0): View no longer takes a context: give the key to the element it makes with .Key
+	v.View().Grow(1).FillWidth()
+	w.focusContent(g, tab, v.Handle())
 }
 
 func (w *Workspace) openAsText(path string) {
@@ -198,7 +198,7 @@ func (w *Workspace) openPreview(g *layout.Group) {
 			w.setNotice(noPreviewNotice)
 			return
 		}
-		w.virtual[p] = &virtualTab{title: previewTitlePrefix + filepath.Base(path), view: func(c *ui.Context) { pv.View(c).Grow(1).FillWidth() }, close: pv.Close}
+		w.virtual[p] = &virtualTab{title: previewTitlePrefix + filepath.Base(path), view: func() { pv.View().Grow(1).FillWidth() }, close: pv.Close}
 	}
 	if g == nil {
 		g = w.sideGroup()

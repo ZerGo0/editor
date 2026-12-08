@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -87,8 +88,8 @@ func TestFindKeysStepMatchesInADiff(t *testing.T) {
 }
 
 func diffTester(d *editor.DiffState) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { editor.DiffView(c, d).Grow(1) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { editor.DiffView(d).Grow(1) })
 	}, findTestW, findTestH)
 	tt.Frame()
 	return tt

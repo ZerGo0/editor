@@ -12,6 +12,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,15 +34,19 @@ const (
 )
 
 type commitState struct {
-	message      string
+	message      *ui.Signal[string]
+	post         *ui.Signal[postCommand]
 	history      []string
 	recall       int
 	draft        string
-	post         postCommand
-	handle       ui.Handle
-	focus        bool
-	requested    bool
 	templateUsed string
+	field        ui.Element
+	mounted      bool
+	wantFocus    bool
+}
+
+func newCommitState() commitState {
+	return commitState{message: ui.NewSignal(""), post: ui.NewSignal(postDefault)}
 }
 
 func commitKeys() string {
@@ -52,41 +57,41 @@ func commitKeys() string {
 }
 
 func (g *Git) messagePlaceholder() string {
-	st := g.snap.status
+	st := g.status()
 	if st == nil || !st.Detached && st.Branch == "" {
 		return fmt.Sprintf("Message (%s to commit)", commitKeys())
 	}
 	return fmt.Sprintf("Message (%s to commit on \"%s\")", commitKeys(), g.headLabel())
 }
 
-func (g *Git) commitBox(c *ui.Context) {
-	g.applyTemplate()
-	design.ViewBody(c, func() {
-		in := field.TextArea(c, "Commit Message", &g.commit.message, field.AreaOptions{
-			Placeholder: g.messagePlaceholder(),
-			MinLines:    messageMinLines,
-			MaxLines:    messageMaxLines,
-			ID:          "message",
+func (g *Git) commitBox() {
+	skeleton := token.Of().IsSkeleton()
+	ui.Watch(g.templateText, func(string, string) { g.applyTemplate() })
+	design.ViewBody(func() {
+		ui.DynamicOn(g.messagePlaceholder, func(placeholder string) {
+			in := field.TextArea("Commit Message", g.commit.message, field.AreaOptions{
+				Placeholder: placeholder,
+				MinLines:    messageMinLines,
+				MaxLines:    messageMaxLines,
+				ID:          "message",
+			})
+			if !skeleton {
+				g.bindMessage(in)
+			}
 		})
-		if !token.Of(c).IsSkeleton() {
-			g.bindMessage(in)
-		}
-		g.actionButton(c, g.snap.status)
-	}).Shrink(0)
-	if g.commit.requested {
-		g.commit.requested = false
-		g.startCommit(commitOpts{})
-	}
+		ui.DynamicOn(g.commitAction, g.commitControl)
+	}).Style(style.Shrink(0))
 }
 
-func (g *Git) bindMessage(in ui.Element) {
-	start, end := in.TextSelection()
-	first := start == 0 && end == 0
-	last := start == end && end == len([]rune(g.commit.message))
-	in.Bind(&g.commit.handle).OnTextKey(func(k ui.TextKey) bool {
+func (g *Git) bindMessage(in *ui.TextAreaElement) {
+	s := &g.commit
+	in.OnTextKey(func(k ui.TextKey) bool {
+		start, end := in.TextSelection()
+		first := start == 0 && end == 0
+		last := start == end && end == len([]rune(k.Text()))
 		switch {
 		case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-			g.commit.requested = true
+			g.startCommit(commitOpts{})
 			return true
 		case k.Key == ui.KeyUp && (k.Mods == ui.Alt || k.Mods == 0 && first):
 			return g.recallMessage(k, 1)
@@ -94,10 +99,12 @@ func (g *Git) bindMessage(in ui.Element) {
 			return g.recallMessage(k, -1)
 		}
 		return false
-	})
-	if g.commit.focus {
-		g.commit.focus = false
-		g.commit.handle.Focus()
+	}).Ref(&s.field)
+	s.mounted = true
+	ui.OnCleanup(func() { s.mounted = false })
+	if s.wantFocus {
+		s.wantFocus = false
+		s.field.AutoFocus()
 	}
 }
 
@@ -119,7 +126,7 @@ func (g *Git) recallMessage(k ui.TextKey, step int) bool {
 }
 
 func (g *Git) hasChangesToCommit(st *git.Status) bool {
-	s := g.settings
+	s := g.settings.Get()
 	n := len(st.Staged())
 	switch {
 	case s.SmartCommit && s.SmartCommitTracked:
@@ -130,50 +137,104 @@ func (g *Git) hasChangesToCommit(st *git.Status) bool {
 	return n > 0
 }
 
-func (g *Git) actionButton(c *ui.Context, st *git.Status) {
+type commitKind int
+
+const (
+	commitHidden commitKind = iota
+	commitPlain
+	commitSplit
+	commitPublish
+	commitSync
+)
+
+type commitModel struct {
+	kind    commitKind
+	label   string
+	icon    *ui.SVG
+	tooltip string
+	post    postCommand
+}
+
+func (g *Git) commitAction() commitModel {
+	st := g.status()
 	if st == nil {
-		return
+		return commitModel{}
 	}
-	committing := g.busy == commitLabel
+	committing := g.busy.Get() == commitLabel
 	inOp := committing || g.merging() || g.rebasing()
 	switch {
 	case g.hasChangesToCommit(st):
-		g.commitButton(c, st, committing)
+		return g.commitModelOf(st, committing)
 	case !inOp && !st.Detached && st.Branch != "" && st.Upstream == "":
-		g.publishButton(c, st)
+		return g.publishModel(st)
 	case !inOp && st.Upstream != "" && (st.Ahead > 0 || st.Behind > 0):
-		g.syncButton(c, st)
-	default:
-		g.commitButton(c, st, committing)
+		return g.syncModel(st)
 	}
+	return g.commitModelOf(st, committing)
 }
 
-func (g *Git) commitButton(c *ui.Context, st *git.Status, committing bool) {
-	resolved := (g.merging() || g.rebasing()) && len(st.Conflicted()) == 0
-	enabled := (g.hasChangesToCommit(st) || resolved) && !committing && g.busy == ""
-	label, icon, tooltip := commitLabel, icons.Check, progressText(committing, "Commit Changes", "Committing Changes...")
-	opts := commitOpts{post: postNone}
+func (g *Git) commitModelOf(st *git.Status, committing bool) commitModel {
+	m := commitModel{kind: commitPlain, label: commitLabel, icon: icons.Check, tooltip: progressText(committing, "Commit Changes", "Committing Changes...")}
 	switch {
 	case g.merging() || g.rebasing():
 		kind := "Merge"
 		if g.rebasing() {
 			kind = "Rebase"
 		}
-		label, tooltip = continueLabel, progressText(committing, "Continue "+kind, "Continuing "+kind+"...")
+		m.label, m.tooltip = continueLabel, progressText(committing, "Continue "+kind, "Continuing "+kind+"...")
 	case st.Detached || st.Branch == "":
 	default:
-		opts.post = g.primaryPost()
-		label, icon, tooltip = g.postCommitButton(opts.post, st.Branch, committing)
-		o := action.SplitOptions{Variant: action.Primary, Wide: true, ID: "commit", Icon: icon, Tooltip: tooltip, Keys: commitKeys(),
-			Disabled: !enabled, MenuLabel: commitActionsLabel, Menu: g.commitButtonMenu}
-		if action.SplitButton(c, label, o).Clicked() && enabled {
-			g.startCommit(opts)
-		}
-		return
+		m.kind, m.post = commitSplit, g.primaryPost()
+		m.label, m.icon, m.tooltip = g.postCommitButton(m.post, st.Branch, committing)
 	}
-	o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: icon, Tooltip: tooltip, Keys: commitKeys(), Disabled: !enabled}
-	if action.Button(c, label, o).FillWidth().Clicked() && enabled {
-		g.startCommit(opts)
+	return m
+}
+
+func (g *Git) publishModel(st *git.Status) commitModel {
+	tooltip := fmt.Sprintf("Publish Branch \"%s\"", st.Branch)
+	if g.syncRunning() {
+		tooltip = fmt.Sprintf("Publishing Branch \"%s\"...", st.Branch)
+	}
+	return commitModel{kind: commitPublish, label: publishLabel, icon: icons.CloudUpload, tooltip: tooltip}
+}
+
+func (g *Git) syncModel(st *git.Status) commitModel {
+	tooltip := g.syncTooltip()
+	if g.syncRunning() {
+		tooltip = syncingHint
+	}
+	return commitModel{kind: commitSync, label: syncChangesTitle + " " + syncLabel(st.Ahead, st.Behind), icon: icons.Refresh, tooltip: tooltip}
+}
+
+func (g *Git) commitEnabled() bool {
+	st := g.status()
+	if st == nil || g.busy.Get() != "" {
+		return false
+	}
+	resolved := (g.merging() || g.rebasing()) && len(st.Conflicted()) == 0
+	return g.hasChangesToCommit(st) || resolved
+}
+
+func (g *Git) commitDisabled() bool {
+	return !g.commitEnabled()
+}
+
+func (g *Git) commitControl(m commitModel) {
+	fill := style.Width(style.Fill)
+	switch m.kind {
+	case commitSplit:
+		o := action.SplitOptions{Variant: action.Primary, Wide: true, ID: "commit", Icon: m.icon, Tooltip: m.tooltip, Keys: commitKeys(),
+			Disabled: g.commitDisabled, MenuLabel: commitActionsLabel, Menu: g.commitButtonMenu}
+		action.SplitButton(m.label, o).OnClick(func() { g.startCommit(commitOpts{post: m.post}) })
+	case commitPlain:
+		o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: m.icon, Tooltip: m.tooltip, Keys: commitKeys(), Disabled: g.commitDisabled}
+		action.Button(m.label, o).Style(fill).OnClick(func() { g.startCommit(commitOpts{post: postNone}) })
+	case commitPublish:
+		o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: m.icon, Disabled: g.isBusy, Tooltip: m.tooltip}
+		action.Button(m.label, o).Style(fill).OnClick(g.publish)
+	case commitSync:
+		o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: m.icon, Disabled: g.isBusy, Tooltip: m.tooltip}
+		action.Button(m.label, o).Style(fill).OnClick(g.syncChanges)
 	}
 }
 
@@ -207,41 +268,24 @@ func (g *Git) commitButtonMenu(m *ui.Menu) {
 			m.Separator()
 		}
 		for _, it := range group {
-			if m.Item(it.label).Chosen() {
+			m.Item(it.label).OnClick(func() {
 				g.startCommit(it.opts)
-			}
+			})
 		}
 	}
 }
 
-func (g *Git) publishButton(c *ui.Context, st *git.Status) {
-	tooltip := fmt.Sprintf("Publish Branch \"%s\"", st.Branch)
-	if g.syncRunning() {
-		tooltip = fmt.Sprintf("Publishing Branch \"%s\"...", st.Branch)
-	}
-	o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: icons.CloudUpload, Disabled: g.busy != "", Tooltip: tooltip}
-	if action.Button(c, publishLabel, o).FillWidth().Clicked() && !o.Disabled {
-		g.publish()
-	}
-}
-
-func (g *Git) syncButton(c *ui.Context, st *git.Status) {
-	tooltip := g.syncTooltip()
-	if g.syncRunning() {
-		tooltip = syncingHint
-	}
-	o := action.ButtonOptions{Variant: action.Primary, ID: "commit", Icon: icons.Refresh, Disabled: g.busy != "", Tooltip: tooltip}
-	if action.Button(c, syncChangesTitle+" "+syncLabel(st.Ahead, st.Behind), o).FillWidth().Clicked() && !o.Disabled {
-		g.syncChanges()
-	}
-}
-
 func (g *Git) focusCommit() {
-	g.commit.focus = true
+	s := &g.commit
+	if s.mounted {
+		s.field.Focus()
+		return
+	}
+	s.wantFocus = true
 }
 
 func (g *Git) FocusCommitMessage() bool {
-	if !g.ready() || g.snap.status == nil {
+	if !g.ready() || g.status() == nil {
 		return false
 	}
 	g.focusCommit()
@@ -249,10 +293,11 @@ func (g *Git) FocusCommitMessage() bool {
 }
 
 func (g *Git) conflictCount() int {
-	if g.snap.status == nil {
+	st := g.status()
+	if st == nil {
 		return 0
 	}
-	return len(g.snap.status.Conflicted())
+	return len(st.Conflicted())
 }
 
 func (g *Git) rememberMessage(msg string) {
@@ -295,54 +340,69 @@ func opTitle(st git.RepoState) string {
 	return b.String()
 }
 
-func (g *Git) operationBanner(c *ui.Context) {
-	st := g.snap.op
-	if st.Kind == git.StateNone {
-		return
-	}
-	inset := token.PadView.Px() - token.PadNoticeX.Px()
-	ui.Column(c).FillWidth().Shrink(0).Padding(token.GapStack.Px(), inset, token.Space0.Px(), inset).Children(func() {
-		g.operationCard(c, st)
+func (g *Git) operationBanner() {
+	ui.DynamicOn(g.opState, func(st git.RepoState) {
+		if st.Kind == git.StateNone {
+			return
+		}
+		inset := token.PadView.Px() - token.PadNoticeX.Px()
+		ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(token.GapStack.Px(), inset, token.Space0.Px(), inset)).Children(func() {
+			g.operationCard(st)
+		})
 	})
 }
 
-func (g *Git) operationCard(c *ui.Context, st git.RepoState) {
-	p := token.Of(c)
-	conflicts := g.conflictCount()
-	busy := g.busy != ""
+type operationStep int
+
+const (
+	stepNone operationStep = iota
+	stepResolve
+	stepContinue
+)
+
+func (g *Git) operationStep(st git.RepoState) func() operationStep {
+	return func() operationStep {
+		switch {
+		case g.conflictCount() > 0:
+			return stepResolve
+		case st.Kind != git.StateBisecting:
+			return stepContinue
+		}
+		return stepNone
+	}
+}
+
+func (g *Git) operationCard(st git.RepoState) {
+	p := token.Of()
 	title := opTitle(st)
-	ui.Column(c).FillWidth().Padding(token.PadNoticeY.Px(), token.PadNoticeX.Px()).Gap(token.GapStack.Px()).Radius(token.RadiusCard.Px()).
-		Background(p.Severity.WarningBackground).Border(token.BorderWidth.Px(), p.Severity.WarningBorder).
+	ui.Column().Style(style.Width(style.Fill), style.Padding(token.PadNoticeY.Px(), token.PadNoticeX.Px()), style.Gap(token.GapStack.Px()), style.Radius(token.RadiusCard.Px()), style.Background(p.Severity.WarningBackground), style.BorderWidth(token.BorderWidth.Px()), style.BorderColor(p.Severity.WarningBorder)).
 		Role(ui.RoleStatus).Label(title).Children(func() {
-		ui.Row(c).FillWidth().Gap(token.GapInline.Px()).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Warning).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Severity.Warning).Shrink(0).AccessHidden(true)
-			token.TextStrong.Apply(ui.Text(c, title)).TextColor(p.Text.Primary).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(title).AccessHidden(true)
-			action.MenuIconButton(c, icons.More, "Operation Actions", action.IconOptions{}, func(m *ui.Menu) {
-				if st.Kind != git.StateBisecting && m.Item("Continue").Disabled(conflicts > 0 || busy).Chosen() {
-					g.continueOp()
+		ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapInline.Px()), style.Align(style.Center)).Children(func() {
+			ui.Icon(icons.Warning).Style(style.Width(token.IconSize.Px()), style.Height(token.IconSize.Px()), style.TextColor(p.Severity.Warning), style.NoShrink(true)).AccessHidden(true)
+			action.Tooltip(token.TextStrong.Apply(ui.Text(title)).Style(style.TextColor(p.Text.Primary), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).AccessHidden(true), title)
+			action.MenuIconButton(icons.More, "Operation Actions", action.IconOptions{}, func(m *ui.Menu) {
+				conflicts, busy := g.conflictCount(), g.isBusy()
+				if st.Kind != git.StateBisecting {
+					m.Item("Continue").Disabled(conflicts > 0 || busy).OnClick(g.continueOp)
 				}
-				if st.Kind != git.StateMerging && st.Kind != git.StateBisecting && m.Item("Skip").Disabled(busy).Chosen() {
-					g.skipOp()
+				if st.Kind != git.StateMerging && st.Kind != git.StateBisecting {
+					m.Item("Skip").Disabled(busy).OnClick(g.skipOp)
 				}
-				if m.Item("Abort").Danger().Disabled(busy).Chosen() {
-					g.abortOp()
-				}
+				m.Item("Abort").Danger().Disabled(busy).OnClick(g.abortOp)
 			})
 		})
-		if conflicts > 0 {
-			ui.Row(c).FillWidth().Height(token.IconSize.Px()).AlignItems(ui.Center).Children(func() {
-				secondary(c, plural.Count(conflicts, "conflicted file", "conflicted files"))
+		ui.Show(func() bool { return g.conflictCount() > 0 }, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(token.IconSize.Px()), style.Align(style.Center)).Children(func() {
+				secondary(func() string { return plural.Count(g.conflictCount(), "conflicted file", "conflicted files") })
 			})
-		}
-		switch {
-		case conflicts > 0:
-			if smallButton(c, "Resolve Conflicts", false) {
-				g.openConflicts()
+		})
+		ui.DynamicOn(g.operationStep(st), func(step operationStep) {
+			switch step {
+			case stepResolve:
+				smallButton("Resolve Conflicts", nil, g.openConflicts)
+			case stepContinue:
+				smallButton("Continue", g.isBusy, g.continueOp)
 			}
-		case st.Kind != git.StateBisecting:
-			if smallButton(c, "Continue", busy) {
-				g.continueOp()
-			}
-		}
+		})
 	})
 }

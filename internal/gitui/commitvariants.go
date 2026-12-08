@@ -65,9 +65,9 @@ func (g *Git) commitCommands(table map[string]func()) {
 }
 
 func (g *Git) commitMenu(m *ui.Menu) {
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	for i, group := range commitVariants {
-		if group[0].opts.noVerify && !g.settings.AllowNoVerifyCommit {
+		if group[0].opts.noVerify && !g.settings.Get().AllowNoVerifyCommit {
 			continue
 		}
 		if i > 0 {

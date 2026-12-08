@@ -2,6 +2,7 @@ package gitui
 
 import (
 	"context"
+	"maps"
 	"path"
 
 	"github.com/ZerGo0/editor/internal/design/action"
@@ -9,8 +10,8 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
-	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,201 +23,282 @@ const (
 )
 
 type changesState struct {
-	list    ui.ListState
-	sel     ui.Selection[string]
-	cursor  int
-	closed  map[string]bool
-	tree    bool
-	sort    sortKey
+	cursor  *ui.Signal[string]
+	sel     *ui.Set[string]
+	closed  *ui.Signal[map[string]bool]
+	tree    *ui.Signal[bool]
+	sort    *ui.Signal[sortKey]
 	stack   pane.StackState
-	entries []changeEntry
-	source  *git.Status
-	fresh   bool
+	entries func() []changeEntry
 }
 
-func (s *changesState) current(st *git.Status) []changeEntry {
-	if !s.fresh || s.source != st {
-		s.entries = flattenChanges(changeGroups(st), s.tree, s.sort, s.closed)
-		s.source, s.fresh = st, true
+type changesKind int
+
+const (
+	changesFailed changesKind = iota
+	changesLoading
+	changesShown
+)
+
+func newChangesState(entries func() []changeEntry) changesState {
+	s := changesState{
+		cursor:  ui.NewSignal(""),
+		sel:     ui.NewSet[string](),
+		closed:  ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool]),
+		tree:    ui.NewSignal(false),
+		sort:    ui.NewSignal(sortPath),
+		stack:   pane.NewStackState(),
+		entries: entries,
 	}
-	return s.entries
+	s.stack.Weights.Set(map[string]float32{paneChanges: changesPaneWeight, paneGraph: graphPaneWeight})
+	return s
+}
+
+func (g *Git) changeEntries() []changeEntry {
+	s := &g.changes
+	return flattenChanges(changeGroups(g.status()), s.tree.Get(), s.sort.Get(), s.closed.Get())
+}
+
+func (s *changesState) current() []changeEntry {
+	return s.entries()
+}
+
+func (s *changesState) cursorEntry() (changeEntry, bool) {
+	key := s.cursor.Peek()
+	if key == "" {
+		return changeEntry{}, false
+	}
+	for _, e := range s.entries() {
+		if e.key == key {
+			return e, true
+		}
+	}
+	return changeEntry{}, false
 }
 
 func (s *changesState) toggle(key string) {
-	if s.closed == nil {
-		s.closed = map[string]bool{}
-	}
-	s.closed[key] = !s.closed[key]
-	s.fresh = false
+	s.setOpen(key, s.closed.Peek()[key])
 }
 
 func (s *changesState) setOpen(key string, open bool) {
-	if s.closed == nil {
-		s.closed = map[string]bool{}
-	}
-	if s.closed[key] == !open {
+	closed := s.closed.Peek()
+	if closed[key] == !open {
 		return
 	}
-	s.closed[key] = !open
-	s.fresh = false
+	next := maps.Clone(closed)
+	if next == nil {
+		next = map[string]bool{}
+	}
+	next[key] = !open
+	s.closed.Set(next)
 }
 
 func (s *changesState) setTree(on bool) {
-	s.tree, s.fresh = on, false
+	s.tree.Set(on)
 }
 
 func (s *changesState) setSort(key sortKey) {
-	s.sort, s.fresh = key, false
+	s.sort.Set(key)
 }
 
 func (s *changesState) collapseGroup(gr group) {
-	for _, e := range s.entries {
+	for _, e := range s.entries() {
 		if e.group == gr && e.kind == entryDir {
 			s.setOpen(e.key, false)
 		}
 	}
 }
 
-func (g *Git) SideView(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		g.taskBars(c)
-		if g.gate(c) {
-			g.scmView(c)
+func (g *Git) SideView() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		g.taskBars()
+		g.gate(g.scmView)
+	})
+}
+
+func (g *Git) gate(ready func()) {
+	ui.DynamicOn(g.phase.Get, func(p phase) {
+		switch {
+		case p == phaseLoading:
+			g.changesSkeleton("Loading repository")
+		case p == phaseReady:
+			if g.repo != nil {
+				ready()
+			}
+		default:
+			g.unavailableState(p)
 		}
 	})
 }
 
-func (g *Git) gate(c *ui.Context) bool {
-	switch g.phase {
-	case phaseLoading:
-		g.changesSkeleton(c, "Loading repository")
+func (g *Git) unavailableState(p phase) {
+	switch p {
 	case phaseNoGit:
-		feedback.Empty(c, feedback.EmptyOptions{
+		feedback.Empty(feedback.EmptyOptions{
 			Title:    "Git is not installed",
 			Message:  "Install Git or the Xcode Command Line Tools (xcode-select --install), then check again.",
 			Action:   "Check Again",
 			OnAction: g.open,
 		})
 	case phaseNoRepo:
-		feedback.Empty(c, feedback.EmptyOptions{
+		feedback.Empty(feedback.EmptyOptions{
 			Title:    "This folder is not a Git repository",
 			Message:  "Initialize a repository to track changes, or open a folder that has one.",
 			Action:   "Initialize Repository",
 			OnAction: g.initRepository,
 		})
 	case phaseError:
-		errorState(c, "Cannot open the repository", g.openErr, g.open)
-	default:
-		return g.repo != nil
+		errorState("Cannot open the repository", g.openErr.Peek(), g.open)
 	}
-	return false
 }
 
-func (g *Git) unavailable(c *ui.Context) bool {
-	if g.phase == phaseLoading || g.ready() {
-		return false
-	}
-	return !g.gate(c)
+func (g *Git) unavailable() bool {
+	return g.phase.Get() != phaseLoading && !g.ready()
 }
 
-func (g *Git) taskBars(c *ui.Context) {
+func taskKey(t *task) *task { return t }
+
+func (g *Git) tasksWhere(keep func(*task) bool) func() []*task {
+	return func() []*task {
+		var out []*task
+		for _, t := range g.tasks.Get() {
+			if keep(t) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+}
+
+func (g *Git) taskBars() {
 	keys := ""
 	if info, ok := action.Lookup(cancelCommand); ok {
 		keys = info.Keys
 	}
-	for _, t := range g.tasks {
-		if t.cancelable {
-			feedback.Task(c.Key(t), t.label(), feedback.TaskOptions{Value: t.value, Cancel: t.cancelLabel(), Keys: keys, OnCancel: t.cancel})
-		}
-	}
+	ui.For(g.tasksWhere(func(t *task) bool { return t.cancelable }), taskKey, func(t *task) {
+		feedback.Task(t.label, feedback.TaskOptions{Value: t.fraction, Cancel: t.cancelLabel(), Keys: keys, OnCancel: t.cancel})
+	})
 }
 
-func (g *Git) scmView(c *ui.Context) {
-	for _, t := range g.tasks {
-		if !t.cancelable {
-			feedback.Progress(c.Key(t), t.label(), t.value).Absolute().Top(token.Space0.Px()).Left(token.Space0.Px()).Right(token.Space0.Px()).
-				ZIndex(token.LayerSticky.Z()).Tooltip(t.label())
-		}
-	}
-	g.operationBanner(c)
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		pane.Stack(c, &g.changes.stack, []pane.Pane{
+func (g *Git) scmView() {
+	ui.For(g.tasksWhere(func(t *task) bool { return !t.cancelable }), taskKey, func(t *task) {
+		bar := feedback.Progress(t.label, t.fraction).Style(style.Position(style.Absolute), style.Top(token.Space0.Px()), style.Left(token.Space0.Px()), style.Right(token.Space0.Px()),
+			style.ZIndex(token.LayerSticky.Z()))
+		action.Tooltip(bar, t.label)
+	})
+	g.operationBanner()
+	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+		pane.Stack(&g.changes.stack, []pane.Pane{
 			{ID: paneChanges, Title: "Changes", Body: g.changesPane},
-			{ID: paneGraph, Title: "Graph", Actions: g.graphActions, Busy: g.graph.loading, Body: g.graphPane},
+			{ID: paneGraph, Title: "Graph", Actions: g.graphActions, Busy: g.graph.loading.Get, Body: g.graphPane},
 		})
 	})
 }
 
-func (g *Git) changesPane(c *ui.Context) {
-	st := g.snap.status
+func (g *Git) changesKind() changesKind {
+	snap := g.snap.Get()
 	switch {
-	case st == nil && g.snap.err != nil:
-		errorState(c, "Cannot read the status", g.snap.err, g.refreshNow)
-		return
-	case st == nil:
-		g.changesSkeleton(c, "Loading changes")
-		return
+	case snap.status == nil && snap.err != nil:
+		return changesFailed
+	case snap.status == nil:
+		return changesLoading
 	}
-	g.commitBox(c)
-	if g.snap.err != nil {
-		errorText(c, describe(g.snap.err).Error()).Padding(token.Space0.Px(), token.PadView.Px())
-	}
-	g.changesList(c)
+	return changesShown
 }
 
-func (g *Git) changesList(c *ui.Context) {
-	s := &g.changes
-	entries := s.current(g.snap.status)
-	if len(entries) == 1 && len(entries[0].rows) == 0 {
-		emptyState(c, "No changes", "Edit files in this folder to see them here.")
-		return
-	}
-	s.list.Key = func(i int) any { return entries[i].key }
-	s.list.Selection = &s.sel
-	s.list.Selected = &s.cursor
-	l := list.View(c.Key("changes"), &s.list, len(entries), list.ViewOptions{Label: "Changes", Tree: true}, func(i int) list.Item {
-		return g.changeItem(c, entries[i])
+func (g *Git) changesPane() {
+	ui.DynamicOn(g.changesKind, func(k changesKind) {
+		switch k {
+		case changesFailed:
+			errorState("Cannot read the status", g.snap.Peek().err, g.refreshNow)
+		case changesLoading:
+			g.changesSkeleton("Loading changes")
+		default:
+			g.changesContent()
+		}
 	})
-	if s.cursor < 0 || s.cursor >= len(entries) {
-		return
-	}
-	e := entries[s.cursor]
-	switch {
-	case l.Submitted() && e.kind == entryFile:
-		g.openRowDiffWith(e.rows[0], false, true)
-	case l.Submitted():
-		s.toggle(e.key)
-	case e.kind != entryFile && l.Shortcut(0, ui.KeyLeft):
-		s.setOpen(e.key, false)
-	case e.kind != entryFile && l.Shortcut(0, ui.KeyRight):
-		s.setOpen(e.key, true)
-	case e.kind == entryFile && l.Shortcut(0, jumpToSourceKey):
-		g.jumpToSource(rowFilePaths(g.targets(e))...)
-	case e.kind == entryFile && l.Shortcut(showDiffMods, showDiffKey):
-		g.openRowDiffWith(e.rows[0], false, true)
-	}
 }
 
-func (g *Git) changeItem(c *ui.Context, e changeEntry) list.Item {
+func (g *Git) changesContent() {
+	g.commitBox()
+	ui.Show(func() bool { return g.snap.Get().err != nil }, func() {
+		errorText(func() string {
+			if err := g.snap.Get().err; err != nil {
+				return describe(err).Error()
+			}
+			return ""
+		}).Style(style.Padding(token.Space0.Px(), token.PadView.Px()))
+	})
+	g.changesList()
+}
+
+func (g *Git) noChanges() bool {
+	entries := g.changeEntries()
+	return len(entries) == 1 && len(entries[0].rows) == 0
+}
+
+func changeEntryKey(e changeEntry) string { return e.key }
+
+func (g *Git) changesList() {
 	s := &g.changes
-	it := list.Item{Label: e.label, Depth: e.depth, Menu: func(m *ui.Menu) { g.changeMenu(c, m, e) }}
+	ui.DynamicOn(g.noChanges, func(empty bool) {
+		if empty {
+			emptyState("No changes", "Edit files in this folder to see them here.")
+			return
+		}
+		l := list.View(g.changeEntries, changeEntryKey, list.ViewOptions[changeEntry, string]{
+			Label: "Changes", Tree: true, Select: s.cursor, SelectMany: s.sel,
+		}, g.changeItem)
+		l.OnKey(g.changeKey)
+	})
+}
+
+func (g *Git) changeKey(k ui.KeyEvent) bool {
+	s := &g.changes
+	e, ok := s.cursorEntry()
+	if !ok {
+		return false
+	}
+	file := e.kind == entryFile
+	switch {
+	case file && keyIs(k, 0, ui.KeyEnter):
+		g.openRowDiffWith(e.rows[0], false, true)
+	case keyIs(k, 0, ui.KeyEnter):
+		s.toggle(e.key)
+	case !file && keyIs(k, 0, ui.KeyLeft):
+		s.setOpen(e.key, false)
+	case !file && keyIs(k, 0, ui.KeyRight):
+		s.setOpen(e.key, true)
+	case file && keyIs(k, 0, jumpToSourceKey):
+		g.jumpToSource(rowFilePaths(g.targets(e))...)
+	case file && keyIs(k, showDiffMods, showDiffKey):
+		g.openRowDiffWith(e.rows[0], false, true)
+	default:
+		return false
+	}
+	return true
+}
+
+func (g *Git) changeItem(e changeEntry) list.Item {
+	s := &g.changes
+	it := list.Item{Label: e.label, Depth: e.depth, Menu: func(m *ui.Menu) { g.changeMenu(m, e) }}
 	switch e.kind {
 	case entryGroup:
 		it.Branch, it.Open, it.Strong, it.Count = true, e.open, true, len(e.rows)
-		it.Actions = func(c *ui.Context) { g.groupActions(c, e) }
+		it.Actions = func() { g.groupActions(e) }
 		it.OnClick = func() { s.toggle(e.key) }
 	case entryDir:
 		it.Branch, it.Open, it.Tooltip = true, e.open, e.path
-		it.Leading = func(c *ui.Context) { icons.FileIcon(c, path.Base(e.path), true, e.open, token.IconSize.Px()) }
-		it.Actions = func(c *ui.Context) { g.rowActions(c, e) }
+		it.Leading = func() { icons.FileIcon(path.Base(e.path), true, e.open, token.IconSize.Px()) }
+		it.Actions = func() { g.rowActions(e) }
 		it.OnClick = func() { s.toggle(e.key) }
 	default:
 		r := e.rows[0]
 		code := r.code()
 		it.Description, it.Git, it.Strike = e.path, gitStatus(code), code == codeDeleted
 		it.Tooltip = statusText(r)
-		it.Leading = func(c *ui.Context) { icons.FileIcon(c, e.label, false, false, token.IconSize.Px()) }
-		it.Actions = func(c *ui.Context) { g.rowActions(c, e) }
+		it.Leading = func() { icons.FileIcon(e.label, false, false, token.IconSize.Px()) }
+		it.Actions = func() { g.rowActions(e) }
 		it.OnClick = func() { g.openRowDiffWith(r, true, false) }
 		it.OnDoubleClick = func() { g.openRowDiffWith(r, false, true) }
 	}
@@ -226,69 +308,47 @@ func (g *Git) changeItem(c *ui.Context, e changeEntry) list.Item {
 func (g *Git) targets(e changeEntry) []changeRow {
 	s := &g.changes
 	if s.sel.Has(e.key) && s.sel.Len() > 1 {
-		return selectedRows(s.entries, s.sel.Has)
+		return selectedRows(s.entries(), s.sel.Has)
 	}
 	return e.rows
 }
 
-func (g *Git) rowActions(c *ui.Context, e changeEntry) {
-	busy := g.busy != ""
-	file := e.kind == entryFile
-	if file && g.settings.ShowInlineOpenFile {
-		if g.settings.OpenDiffOnClick {
-			if iconButton(c, "Open File", icons.File, false) {
-				g.openFiles(g.targets(e))
+func (g *Git) rowActions(e changeEntry) {
+	ui.Dynamic(func() {
+		cfg := g.settings.Get()
+		if e.kind == entryFile && cfg.ShowInlineOpenFile {
+			if cfg.OpenDiffOnClick {
+				iconButton("Open File", icons.File, nil, func() { g.openFiles(g.targets(e)) })
+			} else {
+				iconButton("Open Changes", icons.Preview, nil, func() { g.openRowChanges(g.targets(e)) })
 			}
-		} else if iconButton(c, "Open Changes", icons.Preview, false) {
-			g.openRowChanges(g.targets(e))
 		}
-	}
-	switch e.group {
-	case groupMerge:
-		if iconButton(c, "Stage Changes", icons.Plus, busy) {
-			g.stageRows(rowsIn(g.targets(e), groupMerge))
+		switch e.group {
+		case groupMerge:
+			iconButton("Stage Changes", icons.Plus, g.isBusy, func() { g.stageRows(rowsIn(g.targets(e), groupMerge)) })
+		case groupStaged:
+			iconButton("Unstage Changes", icons.Minus, g.isBusy, func() { g.unstage(rowPaths(rowsIn(g.targets(e), groupStaged))...) })
+		default:
+			iconButton("Discard Changes", icons.Undo, g.isBusy, func() { g.rollback(rowsIn(g.targets(e), groupChanges)) })
+			iconButton("Stage Changes", icons.Plus, g.isBusy, func() { g.stageRows(rowsIn(g.targets(e), groupChanges)) })
 		}
-	case groupStaged:
-		if iconButton(c, "Unstage Changes", icons.Minus, busy) {
-			g.unstage(rowPaths(rowsIn(g.targets(e), groupStaged))...)
-		}
-	default:
-		if iconButton(c, "Discard Changes", icons.Undo, busy) {
-			g.rollback(rowsIn(g.targets(e), groupChanges))
-		}
-		if iconButton(c, "Stage Changes", icons.Plus, busy) {
-			g.stageRows(rowsIn(g.targets(e), groupChanges))
-		}
-	}
+	})
 }
 
-func (g *Git) groupActions(c *ui.Context, e changeEntry) {
-	busy := g.busy != "" || len(e.rows) == 0
+func (g *Git) groupActions(e changeEntry) {
+	busy := func() bool { return g.isBusy() || len(e.rows) == 0 }
+	empty := func() bool { return len(e.rows) == 0 }
 	switch e.group {
 	case groupMerge:
-		if iconButton(c, "Resolve Conflicts...", icons.Merge, busy) {
-			g.openConflicts()
-		}
-		if iconButton(c, "Stage All Merge Changes", icons.Plus, busy) {
-			g.stageRows(e.rows)
-		}
+		iconButton("Resolve Conflicts...", icons.Merge, busy, g.openConflicts)
+		iconButton("Stage All Merge Changes", icons.Plus, busy, func() { g.stageRows(e.rows) })
 	case groupStaged:
-		if iconButton(c, "Open Staged Changes", icons.Preview, len(e.rows) == 0) {
-			g.openGroupChanges(groupStaged)
-		}
-		if iconButton(c, "Unstage All Changes", icons.Minus, busy) {
-			g.unstage(rowPaths(e.rows)...)
-		}
+		iconButton("Open Staged Changes", icons.Preview, empty, func() { g.openGroupChanges(groupStaged) })
+		iconButton("Unstage All Changes", icons.Minus, busy, func() { g.unstage(rowPaths(e.rows)...) })
 	default:
-		if iconButton(c, "Open Changes", icons.Preview, len(e.rows) == 0) {
-			g.openGroupChanges(groupChanges)
-		}
-		if iconButton(c, "Discard All Changes", icons.Undo, busy) {
-			g.rollback(e.rows)
-		}
-		if iconButton(c, "Stage All Changes", icons.Plus, busy) {
-			g.stageRows(e.rows)
-		}
+		iconButton("Open Changes", icons.Preview, empty, func() { g.openGroupChanges(groupChanges) })
+		iconButton("Discard All Changes", icons.Undo, busy, func() { g.rollback(e.rows) })
+		iconButton("Stage All Changes", icons.Plus, busy, func() { g.stageRows(e.rows) })
 	}
 }
 

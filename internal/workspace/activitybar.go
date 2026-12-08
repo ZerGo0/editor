@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,16 +60,18 @@ func (w *Workspace) searchEntry() activityEntry {
 	return activityEntry{item: chrome.Activity{Icon: icons.Search, Label: searchActivityLabel, Keys: w.keyLabel(searchActivityCommand)}}
 }
 
-func (w *Workspace) activityBar(c *ui.Context, v *toolView, showActions bool) {
+func (w *Workspace) activityBar(v *toolView, showActions bool) {
 	entries, selected := w.activityEntries()
 	items := make([]chrome.Activity, len(entries))
 	for i, e := range entries {
 		items[i] = e.item
 	}
-	row := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Padding(0, token.PadRow.Px(), 0, 0).
-		BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(token.Of(c).Border.Section)
+	// TODO(mygo 1.0): .Padding(token.PadRow.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderWidth(token.BorderWidth.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .BorderColor(token.Of().Border.Section) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	row := ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, token.PadRow.Px(), 0, 0), s.BorderColor(token.Of().Border.Section), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
 	row.Children(func() {
-		bar := chrome.ActivityBar(c, activityLabel, &selected, items).Shrink(1).MinWidth(0)
+		bar := chrome.ActivityBar(activityLabel, &selected, items).Shrink(1).MinWidth(0)
 		w.takeFocus(partSide, bar)
 		if bar.Changed() && selected >= 0 && selected < len(entries) {
 			if entries[selected].view == "" {
@@ -77,15 +80,15 @@ func (w *Workspace) activityBar(c *ui.Context, v *toolView, showActions bool) {
 				w.ShowSideView(entries[selected].view)
 			}
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(s.Grow(1))
 		if v != nil && v.actions != nil {
-			actions := action.Toolbar(c, v.title)
+			actions := action.Toolbar(v.title)
 			if !showActions {
-				actions.Opacity(token.OpacityHidden.Value())
+				actions.Style(ui.LiveOpacity(token.OpacityHidden.Value()))
 			}
-			actions.Children(func() { v.actions(c) })
+			actions.Children(func() { v.actions() })
 		}
-		action.MenuIconButton(c, icons.Settings, manageLabel, action.IconOptions{}, w.manageMenu)
+		action.MenuIconButton(icons.Settings, manageLabel, action.IconOptions{}, w.manageMenu)
 	})
 	row.ContextMenu(w.activityMenu)
 }
@@ -101,9 +104,9 @@ func (w *Workspace) activityMenu(m *ui.Menu) {
 	visible := len(w.visibleViews())
 	for _, v := range w.tools.sideViews {
 		shown := !w.tools.hiddenViews[v.id]
-		if m.Item(v.title).Checked(shown).Disabled(shown && visible == 1).Chosen() {
+		m.Item(v.title).Checked(shown).Disabled(shown && visible == 1).OnClick(func() {
 			w.setViewHidden(v.id, shown)
-		}
+		})
 	}
 }
 

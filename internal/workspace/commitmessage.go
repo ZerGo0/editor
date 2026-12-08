@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/search/finder"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,15 +32,18 @@ func (w *Workspace) finishCommitMessages(open map[string]bool) {
 	}
 }
 
-func (w *Workspace) commitMessageActions(c *ui.Context, tab *layout.Tab) {
+func (w *Workspace) commitMessageActions(tab *layout.Tab) {
 	if _, ok := w.commitMessages[tab.Path]; !ok {
 		return
 	}
-	ui.Row(c).Absolute().Right(token.PadPanel.Px()).Bottom(token.PadPanel.Px()).Gap(token.GapControl.Px()).Children(func() {
-		if action.Button(c, discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).Clicked() {
+	// TODO(mygo 1.0): .Right(token.PadPanel.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Right(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Bottom(token.PadPanel.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Bottom(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .Gap(token.GapControl.Px()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Row().Style(s.Position(s.Absolute), s.Right(token.PadPanel.Px()), s.Bottom(token.PadPanel.Px()), s.Gap(token.GapControl.Px())).Children(func() {
+		if action.Button(discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).Clicked() {
 			w.closeCommitMessage(tab.Path, true)
 		}
-		if action.Button(c, acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).Clicked() {
+		if action.Button(acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).Clicked() {
 			w.closeCommitMessage(tab.Path, false)
 		}
 	})

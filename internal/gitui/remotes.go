@@ -22,6 +22,7 @@ const (
 	remoteNamePrompt = "Please provide a remote name"
 )
 
+// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type remotesState struct {
 	open     bool
 	list     ui.ListState
@@ -40,32 +41,32 @@ func (g *Git) openRemotes() {
 	g.refreshNow()
 }
 
-func (g *Git) remotesDialog(c *ui.Context) {
+func (g *Git) remotesDialog() {
 	s := &g.remotes
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Manage Remotes", token.DialogWidth, func() {
+	modal(&s.open, "Manage Remotes", token.DialogWidth, func() {
 		if s.editing {
-			g.remoteForm(c)
+			g.remoteForm()
 			return
 		}
-		remotes := g.snap.remotes
+		remotes := g.remoteList()
 		if len(remotes) == 0 {
-			feedback.Empty(c, feedback.EmptyOptions{Title: "No remotes", Message: "Add a remote to fetch and push.", Action: "Add Remote...", OnAction: func() {
+			feedback.Empty(feedback.EmptyOptions{Title: "No remotes", Message: "Add a remote to fetch and push.", Action: "Add Remote...", OnAction: func() {
 				s.editing, s.original, s.name, s.url = true, "", "", ""
 			}})
 		} else {
 			s.list.Key = func(i int) any { return remotes[i].Name }
 			s.list.Selected = &s.selected
-			boxedList(c, list.ViewOptions{Label: "Remotes", RowLabel: func(i int) string { return remotes[i].Name }}, &s.list, len(remotes), func(i int) list.Item { return g.remoteItem(remotes[i]) })
+			boxedList(list.ViewOptions{Label: "Remotes", RowLabel: func(i int) string { return remotes[i].Name }}, &s.list, len(remotes), func(i int) list.Item { return g.remoteItem(remotes[i]) })
 		}
-		dialog.Actions(c, func() {
-			if button(c, "Add Remote...", false) {
+		dialog.Actions(func() {
+			if button("Add Remote...", false) {
 				s.editing, s.original, s.name, s.url = true, "", "", ""
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
+			design.Spacer()
+			if button("Close", false) {
 				s.open = false
 			}
 		})
@@ -80,36 +81,37 @@ func (g *Git) remoteItem(rm git.Remote) list.Item {
 		Icon:        icons.Github,
 		Description: rm.FetchURL,
 		Tooltip:     rm.FetchURL,
-		Actions: func(c *ui.Context) {
-			if iconButton(c, "Edit Remote "+rm.Name, icons.Edit, false) {
+		Actions: func() {
+			if iconButton("Edit Remote "+rm.Name, icons.Edit, false) {
 				s.editing, s.original, s.name, s.url = true, rm.Name, rm.Name, rm.FetchURL
 			}
-			if iconButton(c, "Remove Remote "+rm.Name, icons.Close, g.busy != "") {
+			if iconButton("Remove Remote "+rm.Name, icons.Close, g.busy.Get() != "") {
 				g.removeRemote(rm.Name)
 			}
 		},
 		Menu: func(m *ui.Menu) {
-			if m.Item("Edit Remote...").Chosen() {
+			// TODO(mygo 1.0): this handler changes s.editing, s.original, s.name, s.url, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			m.Item("Edit Remote...").OnClick(func() {
 				s.editing, s.original, s.name, s.url = true, rm.Name, rm.Name, rm.FetchURL
-			}
-			if m.Item("Remove Remote").Danger().Disabled(g.busy != "").Chosen() {
+			})
+			m.Item("Remove Remote").Danger().Disabled(g.busy.Get() != "").OnClick(func() {
 				g.removeRemote(rm.Name)
-			}
+			})
 		},
 	}
 }
 
-func (g *Git) remoteForm(c *ui.Context) {
+func (g *Git) remoteForm() {
 	s := &g.remotes
-	field.TextInput(c, "Remote Name", &s.name, field.InputOptions{Placeholder: "Name", ID: "remote-form-name"})
-	field.TextInput(c, "Remote URL", &s.url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-form-url"})
+	field.TextInput("Remote Name", &s.name, field.InputOptions{Placeholder: "Name", ID: "remote-form-name"})
+	field.TextInput("Remote URL", &s.url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-form-url"})
 	name, url := strings.TrimSpace(s.name), strings.TrimSpace(s.url)
 	disabled := checkName(name) != nil || checkURL(url) != nil
 	action := "Add"
 	if s.original != "" {
 		action = "Save"
 	}
-	dialogButtons(c, func() { s.editing = false }, action, disabled, func() {
+	dialogButtons(func() { s.editing = false }, action, disabled, func() {
 		s.editing = false
 		original := s.original
 		if original == "" {
@@ -171,7 +173,7 @@ func (g *Git) askRemoteName(url string) {
 			}
 			return errors.New("Remote name format invalid")
 		}
-		for _, rm := range g.snap.remotes {
+		for _, rm := range g.remoteList() {
 			if rm.Name == input {
 				return fmt.Errorf("Remote \"%s\" already exists.", input)
 			}
@@ -182,15 +184,15 @@ func (g *Git) askRemoteName(url string) {
 }
 
 func (g *Git) pickRemote(title, placeholder string, then func(name string)) {
-	items := make([]pickItem, len(g.snap.remotes))
-	for i, rm := range g.snap.remotes {
+	items := make([]pickItem, len(g.remoteList()))
+	for i, rm := range g.remoteList() {
 		items[i] = pickItem{label: rm.Name, description: rm.FetchURL, icon: icons.Github, run: func() { then(rm.Name) }}
 	}
 	g.openItems(title, placeholder, items)
 }
 
 func (g *Git) removeRemoteFromPicker() {
-	if len(g.snap.remotes) == 0 {
+	if len(g.remoteList()) == 0 {
 		g.showError(removeRemoteTitle, errors.New("Your repository has no remotes."))
 		return
 	}

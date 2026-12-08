@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/review"
+	"github.com/egoist/mygo/ui"
 )
 
 type AgentReview struct {
@@ -20,9 +21,9 @@ type AgentReview struct {
 	view     *multidiff.View
 	viewed   *multidiff.Memory
 	pr       github.PullRequest
-	loaded   bool
-	loading  bool
-	err      error
+	loaded   *ui.Signal[bool]
+	loading  *ui.Signal[bool]
+	err      *ui.Signal[error]
 	gen      int
 	mu       sync.Mutex
 	base     string
@@ -30,7 +31,8 @@ type AgentReview struct {
 
 func (p *PRs) AgentReview(ref review.PRRef, decorate func([]multidiff.Entry) []multidiff.Entry) *AgentReview {
 	ar := &AgentReview{p: p, repo: github.Remote{Host: ref.Host, Owner: ref.Owner, Name: ref.Repo}, number: ref.Number,
-		decorate: decorate, view: multidiff.New(), viewed: multidiff.NewMemory()}
+		decorate: decorate, view: multidiff.New(), viewed: multidiff.NewMemory(),
+		loaded: ui.NewSignal(false), loading: ui.NewSignal(false), err: ui.NewSignalFunc[error](nil, nil)}
 	ar.Reload()
 	return ar
 }
@@ -39,7 +41,8 @@ func (ar *AgentReview) Reload() {
 	p := ar.p
 	ar.gen++
 	gen, repo, number := ar.gen, ar.repo, ar.number
-	ar.loading, ar.err = true, nil
+	ar.loading.Set(true)
+	ar.err.Set(nil)
 	var local Local
 	if p.local != nil && p.repo == repo {
 		local = p.local
@@ -50,7 +53,9 @@ func (ar *AgentReview) Reload() {
 			if gen != ar.gen {
 				return
 			}
-			ar.loading, ar.loaded, ar.err = false, true, err
+			ar.loading.Set(false)
+			ar.loaded.Set(true)
+			ar.err.Set(err)
 			if err != nil {
 				return
 			}
@@ -113,7 +118,7 @@ func (ar *AgentReview) View() *multidiff.View { return ar.view }
 
 func (ar *AgentReview) Options() multidiff.Options {
 	o := ar.p.diffOptions(ar.Title(), "agent-review:"+ar.Title())
-	o.Viewed, o.Busy = ar.viewed, ar.loading
+	o.Viewed, o.Busy = ar.viewed, ar.loading.Get
 	return o
 }
 
@@ -128,7 +133,7 @@ func (ar *AgentReview) PR() review.PR {
 }
 
 func (ar *AgentReview) Status() (loaded, loading bool, err error) {
-	return ar.loaded, ar.loading, ar.err
+	return ar.loaded.Get(), ar.loading.Get(), ar.err.Get()
 }
 
 func (ar *AgentReview) Close() {

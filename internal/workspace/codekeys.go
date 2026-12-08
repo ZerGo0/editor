@@ -72,7 +72,7 @@ func typesCharacter(s keymap.Stroke) bool {
 func (w *Workspace) modalKeys() focus.Keys {
 	return focus.Keys{
 		Observe: func(ev ui.InputEvent) { w.observeScope(scopeModal, ev) },
-		Handle:  func(c *ui.Context) { w.shortcuts(c, scopeModal) },
+		Handle:  func() { w.shortcuts(scopeModal) },
 	}
 }
 
@@ -118,7 +118,8 @@ func (w *Workspace) takesKey(s keymap.Stroke) bool {
 	if len(w.keys.pending) > 0 {
 		return true
 	}
-	active := w.activeKeys(nil)
+	// TODO(mygo 1.0): activeKeys reads ui.Current() itself in 1.0, where this call gave it a context taken elsewhere: call it while that window's view, handlers or effects run, or keep the context in a parameter of another type
+	active := w.activeKeys()
 	if slices.Contains(active.Prefixes(), s) {
 		return true
 	}
@@ -126,8 +127,10 @@ func (w *Workspace) takesKey(s keymap.Stroke) bool {
 	return ok
 }
 
-func (w *Workspace) pressed(c *ui.Context, call keyScope, s keymap.Stroke) bool {
+func (w *Workspace) pressed(call keyScope, s keymap.Stroke) bool {
+	c := ui.Current()
 	code := &w.keys.code
+	// TODO(mygo 1.0): c.Shortcut is gone: use ui.Shortcut(mods, key, func() { … })
 	fired := !s.ByCode() && c.Shortcut(s.Mods, s.Key)
 	if !code.active() || code.stroke != s {
 		return fired && !code.active()

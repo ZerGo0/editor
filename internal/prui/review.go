@@ -31,7 +31,7 @@ type diffTab struct {
 	review   *reviewTab
 	state    *editor.DiffState
 	engine   *diffmode.Engine
-	expanded map[string]bool
+	expanded *ui.Set[string]
 	oldSHA   string
 }
 
@@ -42,7 +42,7 @@ type reviewTab struct {
 	only         *github.PRFile
 	view         *multidiff.View
 	files        map[string]*diffTab
-	hideComments bool
+	hideComments *ui.Signal[bool]
 	mu           sync.Mutex
 	base         string
 }
@@ -74,7 +74,7 @@ func (p *PRs) openDiff(d *prData, f github.PRFile, spec diffSpec) {
 	id := reviewID(p.repo, d.number, spec, f.Path)
 	rt := p.diffs[id]
 	if rt == nil {
-		rt = &reviewTab{data: d, spec: spec, id: id, view: multidiff.New(), files: map[string]*diffTab{}}
+		rt = &reviewTab{data: d, spec: spec, id: id, view: multidiff.New(), files: map[string]*diffTab{}, hideComments: ui.NewSignal(false)}
 		p.diffs[id] = rt
 	}
 	rt.only = nil
@@ -84,7 +84,7 @@ func (p *PRs) openDiff(d *prData, f github.PRFile, spec diffSpec) {
 	rt.base = d.baseSHA
 	rt.view.SetEntries(p.reviewEntries(rt))
 	rt.view.RevealPath(f.Path)
-	p.Host.OpenView(id, reviewTitle(d.number, spec, f.Path), func(c *ui.Context) { p.reviewView(c, rt) })
+	p.Host.OpenView(id, reviewTitle(d.number, spec, f.Path), func() { p.reviewView(rt) })
 }
 
 func (p *PRs) reviewFiles(rt *reviewTab) []github.PRFile {
@@ -115,7 +115,7 @@ func (p *PRs) reviewEntries(rt *reviewTab) []multidiff.Entry {
 	for _, f := range files {
 		t := rt.files[f.Path]
 		if t == nil {
-			t = &diffTab{data: rt.data, spec: rt.spec, review: rt, expanded: map[string]bool{}}
+			t = &diffTab{data: rt.data, spec: rt.spec, review: rt, expanded: ui.NewSet[string]()}
 			rt.files[f.Path] = t
 		}
 		t.file = f
@@ -134,15 +134,19 @@ func (p *PRs) reviewEntry(rt *reviewTab, t *diffTab) multidiff.Entry {
 			t.state, t.engine = st, eng
 			st.LineSelection = true
 			st.OnGutterButton = func(r editor.DiffLineRange) { p.commentAt(t, r) }
-			eng.Install(func(c *ui.Context, a editor.DiffAnnotation) { p.threadView(c, t, a) })
+			eng.Install(func(a editor.DiffAnnotation) { p.threadView(t, a) })
 		},
 		Annotations: func(st *editor.DiffState) []editor.DiffAnnotation {
-			if rt.spec.mode != modePR || rt.hideComments {
+			if rt.spec.mode != modePR || rt.hideComments.Get() {
 				return nil
 			}
-			return buildAnnotations(d.threads, f.Path, t.expanded, st.Old.LineCount(), st.New.LineCount())
+			expanded := map[string]bool{}
+			for _, id := range t.expanded.Keys() {
+				expanded[id] = true
+			}
+			return buildAnnotations(d.track().threads, f.Path, expanded, st.Old.LineCount(), st.New.LineCount())
 		},
-		Actions: func(c *ui.Context) { p.reviewActions(c, rt, t) },
+		Actions: func() { p.reviewActions(rt, t) },
 	}
 }
 
@@ -177,14 +181,14 @@ func (p *PRs) loadReviewFile(ctx context.Context, rt *reviewTab, t *diffTab) (st
 	return v.old, v.new, err
 }
 
-func (p *PRs) reviewActions(c *ui.Context, rt *reviewTab, t *diffTab) {
+func (p *PRs) reviewActions(rt *reviewTab, t *diffTab) {
 	d := rt.data
 	if rt.spec.mode != modePR {
 		return
 	}
-	action.IconButton(c, icons.Comment, "Comment on File", action.IconOptions{Disabled: !d.isOpen(), ID: "comment-file"}).OnClick(func() { p.commentOnFile(t) })
-	action.IconButton(c, icons.Split, "Compare with Local", action.IconOptions{ID: "compare-local"}).OnClick(func() { p.openDiff(d, t.file, diffSpec{mode: modeLocal}) })
-	action.MenuIconButton(c, icons.More, "Copy or open a link", action.IconOptions{ID: "link"}, func(m *ui.Menu) { p.linkMenu(c, m, t) })
+	action.IconButton(icons.Comment, "Comment on File", action.IconOptions{Disabled: func() bool { return !d.track().isOpen() }, ID: "comment-file"}).OnClick(func() { p.commentOnFile(t) })
+	action.IconButton(icons.Split, "Compare with Local", action.IconOptions{ID: "compare-local"}).OnClick(func() { p.openDiff(d, t.file, diffSpec{mode: modeLocal}) })
+	action.MenuIconButton(icons.More, "Copy or open a link", action.IconOptions{ID: "link"}, func(m *ui.Menu) { p.linkMenu(m, t) })
 }
 
 type serverViewed struct {
@@ -192,7 +196,7 @@ type serverViewed struct {
 	d *prData
 }
 
-func (s serverViewed) IsViewed(_ string, e *multidiff.Entry) bool { return s.d.viewed[e.Path] }
+func (s serverViewed) IsViewed(_ string, e *multidiff.Entry) bool { return s.d.track().viewed[e.Path] }
 
 func (s serverViewed) SetViewed(_ string, e *multidiff.Entry, on bool) {
 	s.p.setViewed(s.d, e.Path, on)
@@ -216,12 +220,12 @@ func (p *PRs) reviewOptions(rt *reviewTab) multidiff.Options {
 	d := rt.data
 	o := p.diffOptions(reviewTitle(d.number, rt.spec, ""), rt.id)
 	o.OpenFile = func(rel string) { p.Host.OpenAt(filepath.Join(p.Host.RootDir(), rel), -1, -1) }
-	o.Busy = d.loading
-	o.Toolbar = func(c *ui.Context) {
+	o.Busy = func() bool { return d.track().loading }
+	o.Toolbar = func() {
 		if rt.spec.mode == modePR {
-			action.Checkbox(c, "Hide Comments", &rt.hideComments, action.ChoiceOptions{ID: "hide-comments"})
+			action.Checkbox("Hide Comments", rt.hideComments, action.ChoiceOptions{ID: "hide-comments"})
 		}
-		ghshared.SmallButton(c, "Open Pull Request", false).OnClick(func() { p.openPR(d.number, nil) })
+		ghshared.SmallButton("Open Pull Request", nil).OnClick(func() { p.openPR(d.number, nil) })
 	}
 	if rt.spec.mode == modePR && d.pr.NodeID != "" {
 		o.Viewed = serverViewed{p: p, d: d}
@@ -229,15 +233,24 @@ func (p *PRs) reviewOptions(rt *reviewTab) multidiff.Options {
 	return o
 }
 
-func (p *PRs) reviewView(c *ui.Context, rt *reviewTab) {
-	if p.Closed {
-		return
-	}
-	detail.Page(c, func() {
-		if len(p.reviewFiles(rt)) == 0 {
-			detail.Centered(c, func() { feedback.Empty(c, feedback.EmptyOptions{Icon: icons.File, Title: "No changes"}) })
-			return
-		}
-		rt.view.Render(c, p.reviewOptions(rt))
+type reviewKey struct {
+	empty  bool
+	server bool
+}
+
+func (p *PRs) reviewView(rt *reviewTab) {
+	ui.Show(func() bool { return !p.Closed() }, func() {
+		detail.Page(func() {
+			ui.DynamicOn(func() reviewKey {
+				d := rt.data.track()
+				return reviewKey{empty: len(p.reviewFiles(rt)) == 0, server: d.pr.NodeID != ""}
+			}, func(k reviewKey) {
+				if k.empty {
+					detail.Centered(func() { feedback.Empty(feedback.EmptyOptions{Icon: icons.File, Title: "No changes"}) })
+					return
+				}
+				rt.view.Render(p.reviewOptions(rt))
+			})
+		})
 	})
 }

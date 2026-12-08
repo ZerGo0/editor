@@ -16,6 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -60,7 +61,7 @@ func estimateShelf(root pathMap, paths []string) int64 {
 }
 
 func (g *Git) changedTrackedPaths() []string {
-	if g.snap.status == nil {
+	if g.status() == nil {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -73,8 +74,8 @@ func (g *Git) changedTrackedPaths() []string {
 			}
 		}
 	}
-	add(g.snap.status.Staged())
-	add(g.snap.status.Unstaged())
+	add(g.status().Staged())
+	add(g.status().Unstaged())
 	return paths
 }
 
@@ -138,46 +139,47 @@ func (g *Git) loadShelf() {
 	})
 }
 
-func (g *Git) shelfDialog(c *ui.Context) {
+func (g *Git) shelfDialog() {
+	c := ui.Current()
 	s := &g.shelf
 	if s.open && !g.ready() {
 		s.open = false
 	}
-	modal(c, &s.open, "Shelf", token.DialogWidthWide, func() {
-		paragraph(c, "The shelf keeps patches of chosen files in the editor. They are not stored in Git.")
+	modal(&s.open, "Shelf", token.DialogWidthWide, func() {
+		paragraph("The shelf keeps patches of chosen files in the editor. They are not stored in Git.")
 		switch {
 		case s.err != nil:
-			errorState(c, "Cannot load the shelf", s.err, g.loadShelf)
+			errorState("Cannot load the shelf", s.err, g.loadShelf)
 		case s.loading && s.items == nil:
-			boxedSkeleton(c, "Loading the shelf", func(i int) list.Item {
+			boxedSkeleton("Loading the shelf", func(i int) list.Item {
 				return shelfItem(git.ShelfEntry{Name: placeholderSubject(i), Created: placeholderTime(c.Now(), i)}, nil)
 			})
 		case len(s.items) == 0:
-			emptyState(c, "The shelf is empty", "Shelve changes from the Source Control view to see them here.")
+			emptyState("The shelf is empty", "Shelve changes from the Source Control view to see them here.")
 		default:
 			items := s.items
 			s.list.Key = func(i int) any { return items[i].ID }
 			s.list.Selected = &s.selected
-			l := boxedList(c, list.ViewOptions{Label: "Shelved Changes", RowLabel: func(i int) string { return items[i].Name }}, &s.list, len(items), func(i int) list.Item { return shelfItem(items[i], g.showShelf) })
-			if l.Submitted() {
+			l := boxedList(list.ViewOptions{Label: "Shelved Changes", RowLabel: func(i int) string { return items[i].Name }}, &s.list, len(items), func(i int) list.Item { return shelfItem(items[i], g.showShelf) })
+			l.OnSubmit(func() {
 				g.showShelf(s.selectedEntry())
-			}
+			})
 		}
 		e, ok := s.selectedEntry(), s.selected >= 0 && s.selected < len(s.items)
-		busy := g.busy != ""
-		action.Checkbox(c, "Remove from the shelf after unshelve", &s.remove, action.ChoiceOptions{})
-		dialog.Actions(c, func() {
-			if button(c, "Show Diff", !ok) {
+		busy := g.busy.Get() != ""
+		action.Checkbox("Remove from the shelf after unshelve", &s.remove, action.ChoiceOptions{})
+		dialog.Actions(func() {
+			if button("Show Diff", !ok) {
 				g.showShelf(e)
 			}
-			if button(c, "Delete", !ok || busy) {
+			if button("Delete", !ok || busy) {
 				g.deleteShelf(e)
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
+			design.Spacer()
+			if button("Close", false) {
 				s.open = false
 			}
-			if primaryButton(c, "Unshelve", !ok || busy) {
+			if primaryButton("Unshelve", !ok || busy) {
 				g.unshelve(e, s.remove)
 			}
 		})
@@ -258,6 +260,6 @@ func (g *Git) deleteShelf(e git.ShelfEntry) {
 }
 
 func shelfItem(e git.ShelfEntry, show func(git.ShelfEntry)) list.Item {
-	return list.Item{Label: e.Name, Icon: icons.Stash, Trailing: func(c *ui.Context) { secondary(c, formatTime(e.Created, c.Now())).SingleLine() },
+	return list.Item{Label: e.Name, Icon: icons.Stash, Trailing: func() { c := ui.Current(); secondary(formatTime(e.Created, c.Now())).Style(style.SingleLine(true)) },
 		OnDoubleClick: func() { show(e) }}
 }

@@ -13,17 +13,26 @@ const (
 	copyRevisionKey  = ui.KeyC
 )
 
-func (g *Git) commitFileKeys(l ui.Element, cm git.Commit, f git.ChangedFile) {
-	switch {
-	case l.Shortcut(0, jumpToSourceKey):
-		g.jumpToSource(f.Path)
-	case l.Shortcut(showDiffMods, showDiffKey):
-		g.openDiffWith(commitSource(cm, f), false, true)
-	}
+func keyIs(k ui.KeyEvent, mods ui.Modifiers, key ui.Key) bool {
+	return k.Key == key && k.Mods == mods
 }
 
-func copyRevisionShortcut(c *ui.Context, l ui.Element, cm git.Commit) {
-	if l.Shortcut(copyRevisionMods, copyRevisionKey) {
-		c.WriteClipboard(cm.OID)
+func (g *Git) commitFileKeys(k ui.KeyEvent, cm git.Commit, f git.ChangedFile) bool {
+	switch {
+	case keyIs(k, 0, jumpToSourceKey):
+		g.jumpToSource(f.Path)
+	case keyIs(k, showDiffMods, showDiffKey):
+		g.openDiffWith(commitSource(cm, f), false, true)
+	default:
+		return false
 	}
+	return true
+}
+
+func copyRevisionShortcut(k ui.KeyEvent, cm git.Commit) bool {
+	if !keyIs(k, copyRevisionMods, copyRevisionKey) {
+		return false
+	}
+	ui.Current().WriteClipboard(cm.OID)
+	return true
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,12 +23,12 @@ func refLabel(name string) string {
 	return string(runes[:refNameMax-1]) + refNameEllipsis
 }
 
-func wholeTag(c *ui.Context, text string, o badge.TagOptions) ui.Element {
-	textW, _ := c.MeasureText(0, ui.Span{Text: text, Size: token.TextCaption.Px(), Weight: token.TextCaption.Weight()})
-	width := float32(textW) + tagSides*(token.PadChipX.Px()+token.BorderWidth.Px())
+func wholeTag(text string, o badge.TagOptions) ui.Element {
+	textW := ui.ShapeText(text, token.TextCaption.Attr(), 0).Width
+	width := textW + tagSides*(token.PadChipX.Px()+token.BorderWidth.Px())
 	if o.Icon != nil {
 		width += token.IconSizeGlyph.Px() + token.GapInline.Px()
 	}
 	whole := float32(math.Ceil(float64(width)))
-	return badge.Tag(c, text, o).Width(whole)
+	return badge.Tag(text, o).Style(s.Width(whole))
 }

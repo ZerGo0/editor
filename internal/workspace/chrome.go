@@ -5,8 +5,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (w *Workspace) iconButton(c *ui.Context, icon *ui.SVG, label, command string, active bool, fn func()) ui.Element {
-	b := action.IconButton(c, icon, label, action.IconOptions{Keys: w.keyLabel(command), Active: active})
+func (w *Workspace) iconButton(icon *ui.SVG, label, command string, active bool, fn func()) ui.Element {
+	b := action.IconButton(icon, label, action.IconOptions{Keys: w.keyLabel(command), Active: active})
 	if b.Clicked() {
 		fn()
 	}

@@ -3,6 +3,7 @@ package prui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ func enrichChecks(checks []github.Check, runs []CheckRun) []checkRow {
 
 type prData struct {
 	number        int
+	ver           *ui.Signal[int]
 	pr            github.PullRequest
 	loaded        bool
 	loading       bool
@@ -74,26 +76,54 @@ type prData struct {
 	sinceSHA      string
 	pendingReview string
 	baseSHA       string
-	busy          string
-	draft         string
 	openedTitle   string
-	hideViewed    bool
-	editingTitle  bool
-	titleDraft    string
 	loadedAt      time.Time
-	tickAt        time.Time
-	fileList      ui.ListState
-	fileRow       int
-	sinceList     ui.ListState
-	sinceRow      int
 	md            markdown.Options
+	busy          *ui.Signal[string]
+	draft         *ui.Signal[string]
+	titleDraft    *ui.Signal[string]
+	editingTitle  *ui.Signal[bool]
+	hideViewed    *ui.Signal[bool]
+	fileSel       *ui.Signal[string]
+	sinceSel      *ui.Signal[string]
 }
 
 func newPRData(number int) *prData {
-	d := &prData{number: number, fileRow: -1, sinceRow: -1, viewed: map[string]bool{}}
-	d.fileList.Selected = &d.fileRow
-	d.sinceList.Selected = &d.sinceRow
+	return &prData{
+		number:       number,
+		ver:          ui.NewSignal(0),
+		viewed:       map[string]bool{},
+		busy:         ui.NewSignal(""),
+		draft:        ui.NewSignal(""),
+		titleDraft:   ui.NewSignal(""),
+		editingTitle: ui.NewSignal(false),
+		hideViewed:   ui.NewSignal(false),
+		fileSel:      ui.NewSignal(""),
+		sinceSel:     ui.NewSignal(""),
+	}
+}
+
+func (d *prData) touch() {
+	d.ver.Set(d.ver.Peek() + 1)
+}
+
+func (d *prData) track() *prData {
+	d.ver.Get()
 	return d
+}
+
+func (d *prData) editThreads(fn func(threads []github.Thread) []github.Thread) {
+	threads := slices.Clone(d.threads)
+	for i := range threads {
+		threads[i].Comments = slices.Clone(threads[i].Comments)
+	}
+	d.threads = fn(threads)
+	d.touch()
+}
+
+func (d *prData) editTimeline(fn func(events []TimelineEvent) []TimelineEvent) {
+	d.timeline = fn(slices.Clone(d.timeline))
+	d.touch()
 }
 
 type detailResult struct {
@@ -180,16 +210,17 @@ func lastReviewedSHA(reviews []github.Review, viewer, head string) string {
 	return latest.CommitID
 }
 
-func (p *PRs) showRestored(c *ui.Context, number int) {
+func (p *PRs) showRestored(number int) {
 	d := p.dataFor(number)
 	if !d.loaded && !d.loading && d.err == nil {
 		p.loadDetail(d)
 	}
-	p.detailView(c, d)
+	p.detailView(d)
 }
 
 func (p *PRs) loadDetail(d *prData) {
 	d.loading, d.stale = true, false
+	d.touch()
 	be, repo, number := p.be, p.repo, d.number
 	ghshared.Latest(&p.Session, &d.gen, func(ctx context.Context) detailResult {
 		return fetchDetail(ctx, be, repo, number)
@@ -201,6 +232,7 @@ func (p *PRs) applyDetail(d *prData, res detailResult) {
 	d.loadedAt = p.env.Now()
 	if res.err != nil {
 		d.err = res.err
+		d.touch()
 		p.AuthFailure(res.err)
 		return
 	}
@@ -224,20 +256,23 @@ func (p *PRs) applyDetail(d *prData, res detailResult) {
 	for _, c := range res.checks {
 		plain = append(plain, c.Check)
 	}
-	p.checks[d.number] = summarizeChecks(plain)
-	if p.current.pr != nil && p.current.pr.Number == d.number {
-		pr := res.pr
-		p.current.pr = &pr
-	}
+	d.touch()
+	p.setCheck(d.number, summarizeChecks(plain))
+	p.updateCurrent(func(c *currentPR) {
+		if c.pr != nil && c.pr.Number == d.number {
+			pr := res.pr
+			c.pr = &pr
+		}
+	})
 	if d.openedTitle == "" && d.pr.Title != "" {
 		d.openedTitle = d.pr.Title
-		p.Host.OpenView(detailID(p.repo, d.number), detailTitle(d.number, d.pr.Title), func(c *ui.Context) { p.detailView(c, d) })
+		p.Host.OpenView(detailID(p.repo, d.number), detailTitle(d.number, d.pr.Title), func() { p.detailView(d) })
 	}
 }
 
 func (p *PRs) mutate(d *prData, status, failure string, work func(ctx context.Context, be Backend) error) {
 	be := p.be
-	p.Act(&d.busy, status, failure, func(ctx context.Context) (func(), error) {
+	p.Act(d.busy, status, failure, func(ctx context.Context) (func(), error) {
 		if err := work(ctx, be); err != nil {
 			return nil, err
 		}
@@ -247,11 +282,13 @@ func (p *PRs) mutate(d *prData, status, failure string, work func(ctx context.Co
 
 func (p *PRs) postComment(d *prData) {
 	be, repo, number := p.be, p.repo, d.number
-	p.PostComment(&d.busy, d.draft, func(ctx context.Context, body string) (github.Comment, error) {
+	p.PostComment(d.busy, d.draft.Peek(), func(ctx context.Context, body string) (github.Comment, error) {
 		return be.AddComment(ctx, repo, number, body)
 	}, func(comment github.Comment) {
-		d.timeline = append(d.timeline, TimelineEvent{Kind: "IssueComment", ID: comment.ID, DatabaseID: comment.DatabaseID, Actor: comment.Author, Time: comment.Created, Body: comment.Body, URL: comment.URL, CanEdit: true, CanDelete: true})
-		d.draft = ""
+		d.editTimeline(func(events []TimelineEvent) []TimelineEvent {
+			return append(events, TimelineEvent{Kind: "IssueComment", ID: comment.ID, DatabaseID: comment.DatabaseID, Actor: comment.Author, Time: comment.Created, Body: comment.Body, URL: comment.URL, CanEdit: true, CanDelete: true})
+		})
+		d.draft.Set("")
 	})
 }
 
@@ -284,11 +321,11 @@ func (p *PRs) setState(d *prData, state string) {
 func (p *PRs) saveTitle(d *prData, title string) {
 	title = trimmed(title)
 	if title == "" || title == d.pr.Title {
-		d.editingTitle = false
+		d.editingTitle.Set(false)
 		return
 	}
 	repo, number := p.repo, d.number
-	d.editingTitle = false
+	d.editingTitle.Set(false)
 	p.mutate(d, "Saving title", "Cannot change the title", func(ctx context.Context, be Backend) error {
 		_, err := be.EditIssue(ctx, repo, number, github.IssueEdit{Title: &title})
 		return err
@@ -317,7 +354,7 @@ func (p *PRs) revert(d *prData) {
 	number := d.number
 	p.confirmThen(fmt.Sprintf("Revert #%d?", number), "GitHub opens a new pull request that reverts the changes.", "Revert", func() {
 		be := p.be
-		p.Act(&d.busy, "Reverting", "Cannot revert the pull request", func(ctx context.Context) (func(), error) {
+		p.Act(d.busy, "Reverting", "Cannot revert the pull request", func(ctx context.Context) (func(), error) {
 			n, err := be.Revert(ctx, id)
 			if err != nil {
 				return nil, err
@@ -338,14 +375,20 @@ func (p *PRs) discardReview(d *prData) {
 }
 
 func (p *PRs) setViewed(d *prData, path string, viewed bool) {
-	d.viewed[path] = viewed
+	d.setViewedLocal(path, viewed)
 	id, be := d.pr.NodeID, p.be
-	p.Act(&d.busy, "Saving viewed state", "Cannot save the viewed state", func(ctx context.Context) (func(), error) {
+	p.Act(d.busy, "Saving viewed state", "Cannot save the viewed state", func(ctx context.Context) (func(), error) {
 		if err := be.SetViewed(ctx, id, path, viewed); err != nil {
-			return func() { d.viewed[path] = !viewed }, err
+			return func() { d.setViewedLocal(path, !viewed) }, err
 		}
 		return nil, nil
 	})
+}
+
+func (d *prData) setViewedLocal(path string, viewed bool) {
+	d.viewed = maps.Clone(d.viewed)
+	d.viewed[path] = viewed
+	d.touch()
 }
 
 func (p *PRs) react(d *prData, e TimelineEvent, content string) {
@@ -372,11 +415,14 @@ func (p *PRs) editComment(d *prData, e TimelineEvent) {
 				return nil, err
 			}
 			return func() {
-				for i := range d.timeline {
-					if d.timeline[i].ID == e.ID {
-						d.timeline[i].Body = in.body
+				d.editTimeline(func(events []TimelineEvent) []TimelineEvent {
+					for i := range events {
+						if events[i].ID == e.ID {
+							events[i].Body = in.body
+						}
 					}
-				}
+					return events
+				})
 			}, nil
 		},
 	})
@@ -386,34 +432,55 @@ func (p *PRs) deleteComment(d *prData, e TimelineEvent) {
 	p.confirmThen("Delete this comment?", "This cannot be undone.", "Delete", func() {
 		id := e.ID
 		be := p.be
-		p.Act(&d.busy, "Deleting comment", "Cannot delete the comment", func(ctx context.Context) (func(), error) {
+		p.Act(d.busy, "Deleting comment", "Cannot delete the comment", func(ctx context.Context) (func(), error) {
 			if err := be.DeleteComment(ctx, commentIssue, id); err != nil {
 				return nil, err
 			}
 			return func() {
-				d.timeline = slices.DeleteFunc(d.timeline, func(x TimelineEvent) bool { return x.ID == id })
+				d.editTimeline(func(events []TimelineEvent) []TimelineEvent {
+					return slices.DeleteFunc(events, func(x TimelineEvent) bool { return x.ID == id })
+				})
 			}, nil
 		})
 	})
 }
 
-func (p *PRs) detailTick(c *ui.Context, d *prData) {
-	if d.loading {
-		return
-	}
-	now := p.env.Now()
-	if d.stale || d.loaded && now.Sub(d.loadedAt) >= autoRefreshInterval {
-		p.loadDetail(d)
-		return
-	}
-	if !d.loaded {
-		return
-	}
-	due := d.loadedAt.Add(autoRefreshInterval)
-	if !d.tickAt.Equal(due) {
-		d.tickAt = due
-		c.After(due.Sub(now))
-	}
+type detailPoll struct {
+	loadedAt time.Time
+	loaded   bool
+	loading  bool
+	stale    bool
+}
+
+func (p *PRs) detailRefresh(d *prData) {
+	c := ui.Current()
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Watch(func() detailPoll {
+		d.track()
+		return detailPoll{loadedAt: d.loadedAt, loaded: d.loaded, loading: d.loading, stale: d.stale}
+	}, func(poll, _ detailPoll) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		switch {
+		case poll.loading:
+		case poll.stale:
+			p.loadDetail(d)
+		case poll.loaded:
+			wait := poll.loadedAt.Add(autoRefreshInterval).Sub(p.env.Now())
+			if wait <= 0 {
+				p.loadDetail(d)
+				return
+			}
+			cancel = c.After(wait, func() { p.loadDetail(d) })
+		}
+	})
 }
 
 func (d *prData) isOpen() bool {
@@ -431,7 +498,7 @@ func (d *prData) commentCount(path string) int {
 }
 
 func (d *prData) visibleFiles() []github.PRFile {
-	if !d.hideViewed {
+	if !d.hideViewed.Get() {
 		return d.files
 	}
 	var out []github.PRFile
