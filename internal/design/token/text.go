@@ -3,6 +3,7 @@ package token
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,6 +42,8 @@ var (
 	TextMono       = TextStyle{size: 12, weight: WeightRegular, line: 16, mono: true}
 )
 
+var CodeFontSize = Size{13}
+
 func (t TextStyle) Px() float32 { return t.size }
 
 func (t TextStyle) Weight() int { return t.weight }
@@ -56,10 +59,13 @@ func (t TextStyle) Format(s string) string {
 	return s
 }
 
-func (t TextStyle) Apply(el ui.Element) ui.Element {
-	el.FontSize(t.size).FontWeight(t.weight).FixedLineHeight(t.line)
+func (t TextStyle) Attr() s.Attr {
 	if t.mono {
-		el.Font(FontMono)
+		return s.Of(s.FontSize(t.size), s.FontWeight(s.Weight(t.weight)), s.FixedLineHeight(t.line), s.Font(FontMono))
 	}
-	return el
+	return s.Of(s.FontSize(t.size), s.FontWeight(s.Weight(t.weight)), s.FixedLineHeight(t.line))
+}
+
+func (t TextStyle) Apply(el ui.Element) ui.Element {
+	return el.Style(t.Attr())
 }

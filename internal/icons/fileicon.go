@@ -3,16 +3,17 @@ package icons
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/fileicons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func FileIcon(c *ui.Context, name string, dir, open bool, size float32) ui.Element {
-	if token.Of(c).IsSkeleton() {
-		return Placeholder(c, size)
+func FileIcon(name string, dir, open bool, size float32) ui.Element {
+	if token.Of().IsSkeleton() {
+		return Placeholder(size)
 	}
 	icon := fileicons.For(name)
 	if dir {
 		icon = fileicons.Folder(name, open)
 	}
-	return icon.ViewSize(c, float64(size)).Shrink(0).AccessHidden(true)
+	return icon.ViewSize(float64(size)).Style(s.NoShrink(true)).AccessHidden(true)
 }

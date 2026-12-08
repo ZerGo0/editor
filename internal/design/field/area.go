@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,13 +17,13 @@ const (
 
 type AreaOptions struct {
 	Placeholder string
-	Error       string
+	Error       func() string
 	Icon        *ui.SVG
 	MinLines    int
 	MaxLines    int
 	Toggles     []Toggle
 	Actions     []Action
-	Disabled    bool
+	Disabled    func() bool
 	ReadOnly    bool
 	AutoFocus   bool
 	FontSize    float32
@@ -30,8 +31,7 @@ type AreaOptions struct {
 	ID          string
 }
 
-func TextArea(c *ui.Context, label string, value *string, o AreaOptions) ui.Element {
-	p := token.Of(c)
+func TextArea(label string, value *ui.Signal[string], o AreaOptions) *ui.TextAreaElement {
 	lo, hi := o.MinLines, o.MaxLines
 	if lo <= 0 {
 		lo = defaultMinLines
@@ -40,24 +40,32 @@ func TextArea(c *ui.Context, label string, value *string, o AreaOptions) ui.Elem
 		hi = max(lo, defaultMaxLines)
 	}
 	f := frame{label: label, error: o.Error, leading: o.Icon, toggles: o.Toggles, actions: o.Actions, disabled: o.Disabled}
-	in := f.build(c, p, true, func() ui.Element {
-		in := ui.TextAreaBase(c.Key(keyOf(o.ID, label)), value).ReadOnly(o.ReadOnly).Lines(lo, hi)
+	var in *ui.TextAreaElement
+	f.build(token.Of(), true, func() ui.Element {
+		in = ui.TextAreaBase(value).Lines(lo, hi).ReadOnly(o.ReadOnly)
+		in.Key(keyOf(o.ID, label))
 		dropSwallowed(in, value)
-		placeholder, cut := oneLinePlaceholder(c, o.Placeholder, in.Bounds().W-2*token.PadInputX.Px())
+		size := in.Size()
+		placeholder := ui.NewMemo(func() string {
+			return oneLinePlaceholder(o.Placeholder, size.Get().Width-2*token.PadInputX.Px())
+		})
 		in.Placeholder(placeholder)
-		if cut && *value == "" {
-			action.Tooltip(c, in, o.Placeholder)
-		}
+		action.Tooltip(in.Element, func() string {
+			if value.Get() == "" && placeholder.Get() != o.Placeholder {
+				return o.Placeholder
+			}
+			return ""
+		})
 		if o.AutoFocus {
 			in.AutoFocus()
 		}
-		return in
+		return in.Element
 	})
 	if o.Mono {
-		token.TextMono.Apply(in)
+		token.TextMono.Apply(in.Element)
 	}
 	if o.FontSize > 0 {
-		in.FontSize(o.FontSize).FixedLineHeight(float32(math.Round(float64(o.FontSize * fontLineRatio))))
+		in.Style(s.FontSize(o.FontSize), s.FixedLineHeight(float32(math.Round(float64(o.FontSize*fontLineRatio)))))
 	}
 	return in
 }

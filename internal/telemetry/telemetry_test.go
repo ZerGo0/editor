@@ -70,11 +70,11 @@ func TestSpansReachTheTraceFileOnlyWhenSlowOrOverBudget(t *testing.T) {
 func TestCollectWritesOneMetricsLineWithFramesAndProcess(t *testing.T) {
 	dir := setupTest(t)
 	var f FrameClock
-	f.BuildStarted()
-	f.Input(ui.InputEvent{Kind: ui.InputKeyDown, Time: time.Now()})
+	f.FrameStarted()
+	f.Input(ui.InputEvent{Kind: ui.InputKeyDown})
 	f.Painted()
-	f.BuildStarted()
-	f.Input(ui.InputEvent{Kind: ui.InputPointerMove, Time: time.Now()})
+	f.FrameStarted()
+	f.Input(ui.InputEvent{Kind: ui.InputKeyUp})
 	f.Painted()
 	Collect()
 
@@ -96,9 +96,9 @@ func TestCollectWritesOneMetricsLineWithFramesAndProcess(t *testing.T) {
 func TestFrameClockDropsInputWhenItsBuildPaintsNothing(t *testing.T) {
 	dir := setupTest(t)
 	var f FrameClock
-	f.BuildStarted()
-	f.Input(ui.InputEvent{Kind: ui.InputText, Time: time.Now()})
-	f.BuildStarted()
+	f.FrameStarted()
+	f.Input(ui.InputEvent{Kind: ui.InputText})
+	f.FrameStarted()
 	f.Painted()
 	Collect()
 	counts := histogramCounts(t, readLines(t, filepath.Join(dir, MetricsFile))[0])

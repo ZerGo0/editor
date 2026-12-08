@@ -4,36 +4,33 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	skeletonKey         = "skeleton"
 	placeholderInk      = "x"
 	placeholderCapStart = "\uE000"
 	placeholderCapEnd   = "\uE001"
 )
 
-var placeholderWords = []int{7, 4, 9, 3, 6, 11, 5, 8, 2, 6, 10, 4}
+var (
+	placeholderWords = []int{7, 4, 9, 3, 6, 11, 5, 8, 2, 6, 10, 4}
+	skeletonWrap     = s.Of(s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip))
+	skeletonInner    = s.Of(s.Background(s.Transparent), s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Font(token.FontSkeleton))
+)
 
-func Skeleton(c *ui.Context, label string, body func()) ui.Element {
-	p := token.Of(c)
-	wrap := ui.Column(c).FillWidth().MinHeight(0).Clip()
+func Skeleton(label string, body func()) ui.Element {
+	p := token.Of()
+	wrap := ui.Column().Style(skeletonWrap)
 	if p.IsSkeleton() {
 		return wrap.Children(body)
 	}
-	sk := p.Skeleton()
-	wrap.Role(ui.RoleProgress).Busy(true).Label(label)
-	shown := pastDelay(c, wrap)
-	wrap.Children(func() {
-		inner := ui.Themed(c.Key(skeletonKey), sk.Theme()).Background(ui.Transparent).FillWidth().Grow(1).MinHeight(0).Font(token.FontSkeleton).
-			IgnoreInput(true).AccessHidden(true)
-		if !shown {
-			inner.Invisible()
-		}
-		inner.Children(body)
+	shown := pastDelay()
+	return wrap.Role(ui.RoleProgress).Busy(true).Label(label).Children(func() {
+		ui.Themed(p.Skeleton().Theme()).Style(skeletonInner, s.Invisible(func() bool { return !shown.Get() })).
+			IgnoreInput(true).AccessHidden(true).Children(body)
 	})
-	return wrap
 }
 
 func Placeholder(seed, words int) string { return placeholder(seed, words, placeholderInk) }

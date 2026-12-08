@@ -6,18 +6,20 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	testWidth  = 400
-	testHeight = 200
+	testWidth   = 400
+	testHeight  = 200
+	narrowWidth = 200
 )
 
 func TestTextInputError(t *testing.T) {
-	value := "main.go/"
-	tt := ui.NewTester(func(c *ui.Context) {
-		TextInput(c, "File name", &value, InputOptions{Error: "Name cannot end with a slash."})
+	value := ui.NewSignal("main.go/")
+	tt := ui.NewTester(func() {
+		TextInput("File name", value, InputOptions{Error: func() string { return "Name cannot end with a slash." }})
 	}, testWidth, testHeight)
 	info, ok := tt.AccessByRole(ui.RoleTextField, "File name")
 	if !ok || !info.Invalid {
@@ -26,30 +28,38 @@ func TestTextInputError(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleAlert, "Name cannot end with a slash."); !ok {
 		t.Fatal("error message is not announced")
 	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads %v", u)
+	}
 }
 
 func TestSearchInputEscapeClears(t *testing.T) {
-	query := "design"
-	tt := ui.NewTester(func(c *ui.Context) {
-		SearchInput(c, "Search", &query, SearchOptions{AutoFocus: true})
+	query := ui.NewSignal("design")
+	tt := ui.NewTester(func() {
+		SearchInput("Search", query, SearchOptions{AutoFocus: true})
 	}, testWidth, testHeight)
-	if _, ok := tt.Access("Clear Search"); !ok {
+	if _, ok := tt.AccessNamed("Clear Search"); !ok {
 		t.Fatal("search input has no clear button")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if query != "" {
-		t.Fatalf("query = %q after Escape, want empty", query)
+	if query.Peek() != "" {
+		t.Fatalf("query = %q after Escape, want empty", query.Peek())
+	}
+	if _, ok := tt.AccessNamed("Clear Search"); ok {
+		t.Fatal("empty search input shows a clear button")
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads %v", u)
 	}
 }
 
 func TestTextAreaFontSize(t *testing.T) {
 	const bigFont = 16
-	var small, big string
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			TextArea(c, "Small", &small, AreaOptions{})
-			TextArea(c, "Big", &big, AreaOptions{FontSize: bigFont})
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			TextArea("Small", ui.NewSignal(""), AreaOptions{})
+			TextArea("Big", ui.NewSignal(""), AreaOptions{FontSize: bigFont})
 		})
 	}, testWidth, testHeight)
 	s, okSmall := tt.AccessByRole(ui.RoleTextField, "Small")
@@ -60,10 +70,8 @@ func TestTextAreaFontSize(t *testing.T) {
 }
 
 func TestToggleMeetsHitTarget(t *testing.T) {
-	var q string
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		TextInput(c, "Find", &q, InputOptions{Toggles: []Toggle{{Icon: icons.CaseSensitive, Label: "Match Case", On: &on}}})
+	tt := ui.NewTester(func() {
+		TextInput("Find", ui.NewSignal(""), InputOptions{Toggles: []Toggle{{Icon: icons.CaseSensitive, Label: "Match Case", On: ui.NewSignal(false)}}})
 	}, testWidth, testHeight)
 	b, ok := tt.AccessByRole(ui.RoleToggleButton, "Match Case")
 	if !ok || b.Bounds.W < token.HitTargetMin.Px() || b.Bounds.H < token.HitTargetMin.Px() {
@@ -72,13 +80,11 @@ func TestToggleMeetsHitTarget(t *testing.T) {
 }
 
 func TestMultilineTrailingControlsCentreOnFirstLine(t *testing.T) {
-	var one, many string
-	on := false
-	toggles := []Toggle{{Icon: icons.CaseSensitive, Label: "Match Case", On: &on}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			TextInput(c, "One", &one, InputOptions{Toggles: toggles, ID: "one"})
-			TextArea(c, "Many", &many, AreaOptions{MinLines: 3, Toggles: toggles, Actions: []Action{{Icon: icons.Close, Label: "Clear"}}, ID: "many"})
+	tt := ui.NewTester(func() {
+		toggles := []Toggle{{Icon: icons.CaseSensitive, Label: "Match Case", On: ui.NewSignal(false)}}
+		ui.Column().Children(func() {
+			TextInput("One", ui.NewSignal(""), InputOptions{Toggles: toggles, ID: "one"})
+			TextArea("Many", ui.NewSignal(""), AreaOptions{MinLines: 3, Toggles: toggles, Actions: []Action{{Icon: icons.Close, Label: "Clear"}}, ID: "many"})
 		})
 	}, testWidth, testHeight)
 	var single, multi, clear ui.AccessInfo
@@ -109,20 +115,75 @@ func TestMultilineTrailingControlsCentreOnFirstLine(t *testing.T) {
 }
 
 func TestTrailingActionRunsUnlessDisabled(t *testing.T) {
-	var q string
 	runs := 0
-	disabled := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		TextInput(c, "Message", &q, InputOptions{Actions: []Action{{Icon: icons.Close, Label: "Send", Disabled: disabled, Run: func() { runs++ }}}})
+	disabled := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		TextInput("Message", ui.NewSignal(""), InputOptions{Actions: []Action{{Icon: icons.Close, Label: "Send", Disabled: disabled.Get, Run: func() { runs++ }}}})
 	}, testWidth, testHeight)
 	tt.Click("Send")
 	if runs != 0 {
 		t.Fatal("a disabled action ran")
 	}
-	disabled = false
-	tt.Advance(0)
+	disabled.Set(false)
+	tt.Frame()
 	tt.Click("Send")
 	if runs != 1 {
 		t.Fatalf("action ran %d times; want 1", runs)
+	}
+}
+
+func TestSwallowedTextIsDropped(t *testing.T) {
+	value := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		TextInput("Name", value, InputOptions{AutoFocus: true})
+	}, testWidth, testHeight)
+	Swallow("x")
+	tt.Type("ax")
+	if got := value.Peek(); got != "a" {
+		t.Fatalf("value = %q after a swallowed key; want %q", got, "a")
+	}
+	tt.Type("x")
+	if got := value.Peek(); got != "ax" {
+		t.Fatalf("value = %q after the swallowed text was dropped once; want %q", got, "ax")
+	}
+}
+
+func TestTextAreaTooltipShowsCutPlaceholder(t *testing.T) {
+	const long = "Describe the changes in a sentence that is far too long to show on one line of a narrow text area"
+	value := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(narrowWidth)).Children(func() {
+			TextArea("Notes", value, AreaOptions{Placeholder: long})
+		})
+	}, testWidth, testHeight)
+	tt.Frame()
+	if a, ok := tt.AccessByRole(ui.RoleTextField, "Notes"); !ok || a.Description != long {
+		t.Fatalf("cut placeholder description %q; want the full placeholder", a.Description)
+	}
+	value.Set("typed")
+	tt.Frame()
+	if a, _ := tt.AccessByRole(ui.RoleTextField, "Notes"); a.Description != "" {
+		t.Fatalf("description %q with text; want none", a.Description)
+	}
+}
+
+func TestErrorFollowsItsFunction(t *testing.T) {
+	problem := ui.NewSignal("")
+	tt := ui.NewTester(func() {
+		TextInput("Branch", ui.NewSignal(""), InputOptions{Error: problem.Get})
+	}, testWidth, testHeight)
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "Branch"); info.Invalid {
+		t.Fatal("input is invalid without an error")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleAlert, ""); ok {
+		t.Fatal("an empty error is announced")
+	}
+	problem.Set("Branch exists.")
+	tt.Frame()
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "Branch"); !info.Invalid {
+		t.Fatal("input is not invalid after the error is set")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleAlert, "Branch exists."); !ok {
+		t.Fatal("error message is not announced")
 	}
 }

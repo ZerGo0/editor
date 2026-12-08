@@ -3,7 +3,6 @@ package layout
 import (
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -22,7 +21,6 @@ type Tab struct {
 	Preview bool
 	Editor  *editor.State
 	Restore *Position
-	Handle  ui.Handle
 	Pinned  bool
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,60 +16,66 @@ const (
 	arrowText   = "\u2192"
 )
 
+var (
+	headerRow  = s.Of(s.Width(s.Fill), s.Height(token.HeaderHeight.Px()), s.NoShrink(true), s.Align(s.Center), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapRowIcon.Px()))
+	pathRow    = s.Of(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(0))
+	pathPart   = s.Of(token.TextLabel.Attr(), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	fixedLabel = s.Of(token.TextLabel.Attr(), s.SingleLine(true), s.NoShrink(true))
+)
+
 type HeaderOptions struct {
 	Path     string
 	OldPath  string
 	Status   token.GitStatus
 	Adds     int
 	Dels     int
-	Open     bool
+	Open     func() bool
 	OnToggle func()
-	Viewed   bool
+	Viewed   func() bool
 	OnViewed func(on bool)
-	Actions  func(c *ui.Context)
+	Actions  func()
 }
 
 func Height() float32 { return token.HeaderHeight.Px() + 2*token.BorderWidth.Px() }
 
-func Header(c *ui.Context, o HeaderOptions) ui.Element {
-	p := token.Of(c)
+func Header(o HeaderOptions) ui.Element {
+	p := token.Of()
 	dir, name := path.Split(o.Path)
 	bw := token.BorderWidth.Px()
-	gap, radius := float32(0), []float32{cardRadius, cardRadius, 0, 0}
-	if !o.Open {
-		gap, radius = CardGap, []float32{cardRadius}
+	closed := func() bool { return o.Open == nil || !o.Open() }
+	toggleLabel := func() string {
+		if closed() {
+			return "Expand " + o.Path
+		}
+		return "Collapse " + o.Path
 	}
-	slot := cardSlot(c.Key("file-header:"+o.Path), gap)
+	slot := cardSlot(0).Key("file-header:" + o.Path).Style(s.When(closed, cardPadding(CardGap)))
 	slot.Children(func() {
-		ui.Column(c).FillWidth().Background(p.Layer.SectionHeader).Role(ui.RoleGroup).Label(o.Path).
-			BorderWidth(bw).BorderColor(p.Border.Default).Radius(radius...).Children(func() {
-			ui.Row(c).FillWidth().Height(token.HeaderHeight.Px()).Shrink(0).AlignItems(ui.Center).Padding(0, token.PadRow.Px()).Gap(token.GapRowIcon.Px()).Children(func() {
-				label := "Collapse " + o.Path
-				if !o.Open {
-					label = "Expand " + o.Path
-				}
-				if action.ExpandButton(c, label, o.Open, action.IconOptions{ID: "toggle"}).Clicked() && o.OnToggle != nil {
-					o.OnToggle()
-				}
-				badge.Decoration(c, o.Status)
-				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(0).Tooltip(o.Path).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Background(p.Layer.SectionHeader), s.BorderWidth(bw), s.BorderColor(p.Border.Default),
+			s.Radius(cardRadius, cardRadius, 0, 0), s.When(closed, s.Radius(cardRadius))).Role(ui.RoleGroup).Label(o.Path).Children(func() {
+			ui.Row().Style(headerRow).Children(func() {
+				action.ExpandButton(ui.Untrack(toggleLabel), func() bool { return !closed() }, action.IconOptions{ID: "toggle"}).
+					Label(toggleLabel).Tooltip(toggleLabel).OnClick(func() {
+					if o.OnToggle != nil {
+						o.OnToggle()
+					}
+				})
+				badge.Decoration(o.Status)
+				ui.Row().Style(pathRow).Tooltip(o.Path).Children(func() {
 					if o.OldPath != "" && o.OldPath != o.Path {
-						token.TextLabel.Apply(ui.Text(c, o.OldPath+" "+arrowText+" ")).TextColor(p.Text.Secondary).SingleLine().Shrink(1).MinWidth(0).TruncateStart()
+						ui.Text(o.OldPath+" "+arrowText+" ").Style(pathPart, s.TextColor(p.Text.Secondary)).TruncateStart()
 					}
 					if dir != "" {
-						token.TextLabel.Apply(ui.Text(c, dir)).TextColor(p.Text.Secondary).SingleLine().Shrink(1).MinWidth(0).TruncateStart()
+						ui.Text(dir).Style(pathPart, s.TextColor(p.Text.Secondary)).TruncateStart()
 					}
-					token.TextStrong.Apply(ui.Text(c, name)).TextColor(p.Text.Primary).SingleLine().Shrink(0)
+					ui.Text(name).Style(token.TextStrong.Attr(), s.TextColor(p.Text.Primary), s.SingleLine(true), s.NoShrink(true))
 				})
-				Counts(c, o.Adds, o.Dels)
+				Counts(o.Adds, o.Dels)
 				if o.OnViewed != nil {
-					viewed := o.Viewed
-					if action.Checkbox(c, "Viewed", &viewed, action.ChoiceOptions{ID: "viewed:" + o.Path}).Changed() {
-						o.OnViewed(viewed)
-					}
+					viewedCheckbox(o)
 				}
 				if o.Actions != nil {
-					action.Toolbar(c, o.Path).Children(func() { o.Actions(c) })
+					action.Toolbar(o.Path).Children(o.Actions)
 				}
 			})
 		})
@@ -76,11 +83,19 @@ func Header(c *ui.Context, o HeaderOptions) ui.Element {
 	return slot
 }
 
-func Counts(c *ui.Context, adds, dels int) {
+func viewedCheckbox(o HeaderOptions) {
+	viewed := ui.NewSignal(false)
+	if o.Viewed != nil {
+		ui.Watch(o.Viewed, func(on, _ bool) { viewed.Set(on) })
+	}
+	action.Checkbox("Viewed", viewed, action.ChoiceOptions{ID: "viewed:" + o.Path}).OnChange(func() { o.OnViewed(viewed.Peek()) })
+}
+
+func Counts(adds, dels int) {
 	if adds == CountHidden || dels == CountHidden {
 		return
 	}
-	p := token.Of(c)
-	token.TextLabel.Apply(ui.Text(c, "+"+strconv.Itoa(adds))).TextColor(p.Tone(token.ToneSuccess)).SingleLine().Shrink(0)
-	token.TextLabel.Apply(ui.Text(c, "-"+strconv.Itoa(dels))).TextColor(p.Tone(token.ToneError)).SingleLine().Shrink(0)
+	p := token.Of()
+	ui.Text("+"+strconv.Itoa(adds)).Style(fixedLabel, s.TextColor(p.Tone(token.ToneSuccess)))
+	ui.Text("-"+strconv.Itoa(dels)).Style(fixedLabel, s.TextColor(p.Tone(token.ToneError)))
 }

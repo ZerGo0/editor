@@ -20,7 +20,8 @@ const (
 	allowlistPath  = "testdata/rules_allowlist.txt"
 	updateEnv      = "DESIGN_RULES_UPDATE"
 	allowDirective = "//design:allow"
-	uiPackage      = "ui"
+	uiPath         = "github.com/egoist/mygo/ui"
+	stylePath      = "github.com/egoist/mygo/style"
 )
 
 var ruleDirs = []string{
@@ -30,22 +31,27 @@ var ruleDirs = []string{
 }
 
 var visualSetters = map[string]bool{
-	"Padding": true, "Margin": true, "Gap": true, "FontSize": true, "FontWeight": true, "Radius": true,
+	"Padding": true, "PaddingX": true, "PaddingY": true, "PaddingTop": true, "PaddingRight": true, "PaddingBottom": true,
+	"PaddingLeft": true, "PaddingStart": true, "PaddingEnd": true,
+	"Margin": true, "MarginX": true, "MarginY": true, "MarginTop": true, "MarginRight": true, "MarginBottom": true,
+	"MarginLeft": true, "MarginStart": true, "MarginEnd": true,
+	"Gap": true, "GapX": true, "GapY": true, "FontSize": true, "FontWeight": true, "Radius": true,
 	"Height": true, "Width": true, "MinWidth": true, "MaxWidth": true, "MinHeight": true, "MaxHeight": true,
-	"Size": true, "Border": true, "BorderWidth": true, "LineHeight": true, "LetterSpacing": true, "Opacity": true,
-	"Shadow": true, "Top": true, "Left": true, "Right": true, "Bottom": true, "ZIndex": true,
-	"FocusRingWidth": true, "FocusRingOffset": true, "Indent": true,
+	"Size": true, "Border": true, "BorderWidth": true, "LineHeight": true, "FixedLineHeight": true, "LetterSpacing": true,
+	"Opacity": true, "Shadow": true, "Top": true, "Left": true, "Right": true, "Bottom": true, "InsetStart": true, "InsetEnd": true,
+	"ZIndex": true, "FocusRingWidth": true, "FocusRingOffset": true, "Indent": true,
 }
 
-var colorConstructors = map[string]bool{"RGB": true, "RGBA": true, "Hex": true}
+var colorConstructors = map[string]bool{"RGB": true, "RGBA": true, "Hex": true, "Oklch": true, "P3": true}
 
 var rawWidgets = map[string]string{
 	"Button": "action.Button", "ButtonBase": "action.Button or action.IconButton", "TextInput": "field.TextInput",
 	"TextInputBase": "field.TextInput", "TextArea": "field.TextArea", "TextAreaBase": "field.TextArea",
 	"Checkbox": "action.Checkbox", "CheckboxBase": "action.Checkbox", "Switch": "action.Switch", "SwitchBase": "action.Switch",
 	"Select": "action.Select", "SelectBase": "action.Select", "Tabs": "chrome.TabStrip", "TabsBase": "chrome.TabStrip",
-	"Toggle": "action.ToggleIconButton", "ToggleBase": "action.ToggleIconButton", "Progress": "feedback.Progress",
-	"Spinner": "feedback.Spinner",
+	"SelectBaseOpen": "action.Select", "Segmented": "action.Segmented", "SegmentedBase": "action.Segmented",
+	"Toggle": "action.ToggleIconButton", "ToggleBase": "action.ToggleIconButton", "ProgressBar": "feedback.Progress",
+	"Spinner": "feedback.Spinner", "MenuButton": "action.MenuButton", "PopoverMenuButton": "action.PopoverMenu",
 }
 
 type violation struct {
@@ -58,11 +64,43 @@ func (v violation) String() string {
 }
 
 type fileScan struct {
-	fset   *token.FileSet
-	path   string
-	consts map[string]bool
-	allow  map[int]string
-	out    []violation
+	fset    *token.FileSet
+	path    string
+	consts  map[string]bool
+	allow   map[int]string
+	imports imports
+	out     []violation
+}
+
+type imports map[string]string
+
+func importsOf(f *ast.File) imports {
+	out := imports{}
+	for _, spec := range f.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := filepath.Base(path)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		out[name] = path
+	}
+	return out
+}
+
+func (im imports) is(e ast.Expr, path string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Obj == nil && im[id.Name] == path
+}
+
+func (im imports) sel(e ast.Expr, path string) (string, bool) {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || !im.is(sel.X, path) {
+		return "", false
+	}
+	return sel.Sel.Name, true
 }
 
 func TestDesignRules(t *testing.T) {
@@ -144,7 +182,7 @@ func scanRules(t *testing.T) []violation {
 		}
 		for path, f := range parsed {
 			rel, _ := filepath.Rel(repoRoot, path)
-			s := &fileScan{fset: fset, path: filepath.ToSlash(rel), consts: pkgConsts[filepath.Dir(path)], allow: directives(fset, f)}
+			s := &fileScan{fset: fset, path: filepath.ToSlash(rel), consts: pkgConsts[filepath.Dir(path)], allow: directives(fset, f), imports: importsOf(f)}
 			s.scan(f)
 			out = append(out, s.out...)
 		}
@@ -200,8 +238,12 @@ func (s *fileScan) scan(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CompositeLit:
-			if isUI(n.Type, "Color") {
-				s.report(n, "color-literal", "ui.Color literal: use a palette role from token.Of(c)")
+			if name, ok := s.imports.sel(n.Type, stylePath); ok && name == "Color" {
+				s.report(n, "color-literal", "style.Color literal: use a palette role from token.Of()")
+			}
+		case *ast.SelectorExpr:
+			if s.imports.is(n.X, stylePath) && n.Sel.Name == "Palette" {
+				s.report(n, "theme-access", "reads the MyGo theme palette: use token.Of() roles")
 			}
 		case *ast.CallExpr:
 			s.call(n)
@@ -216,18 +258,19 @@ func (s *fileScan) call(n *ast.CallExpr) {
 		return
 	}
 	name := sel.Sel.Name
-	if isUI(sel, name) {
-		switch {
-		case colorConstructors[name]:
-			s.report(n, "color-literal", "ui."+name+" builds a color: use a palette role from token.Of(c)")
-		case rawWidgets[name] != "":
+	if s.imports.is(sel.X, uiPath) {
+		if rawWidgets[name] != "" {
 			s.report(n, "raw-widget", "ui."+name+" draws its own look: use "+rawWidgets[name])
 		}
 		return
 	}
+	if s.imports.is(sel.X, stylePath) && colorConstructors[name] {
+		s.report(n, "color-literal", "style."+name+" builds a color: use a palette role from token.Of()")
+		return
+	}
 	switch {
 	case name == "Theme" && len(n.Args) == 0:
-		s.report(n, "theme-access", "reads the MyGo theme: use token.Of(c) roles")
+		s.report(n, "theme-access", "reads the MyGo theme: use token.Of() roles")
 	case name == "Font" && len(n.Args) == 1 && isString(n.Args[0]):
 		s.report(n, "raw-font", "font family literal: use a token.TextStyle such as token.TextMono")
 	case visualSetters[name]:
@@ -257,6 +300,10 @@ func (s *fileScan) rawValue(arg ast.Expr) string {
 			}
 		case *ast.SelectorExpr:
 			return false
+		case *ast.CallExpr:
+			if name, ok := s.imports.sel(n.Fun, stylePath); ok && name == "Percent" {
+				return false
+			}
 		}
 		return true
 	})
@@ -282,15 +329,6 @@ func isZero(v string) bool {
 func isString(e ast.Expr) bool {
 	lit, ok := e.(*ast.BasicLit)
 	return ok && lit.Kind == token.STRING
-}
-
-func isUI(e ast.Expr, name string) bool {
-	sel, ok := e.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != name {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == uiPackage
 }
 
 func readAllowlist() (map[string]int, error) {

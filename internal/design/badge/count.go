@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,6 +12,8 @@ const (
 	maxCount     = 999
 	overflowMark = "+"
 )
+
+var countShape = s.Of(s.Radius(token.RadiusPill.Px()), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
 
 type CountOptions struct {
 	Accent bool
@@ -25,8 +28,8 @@ func CountText(n int) string {
 	return strconv.Itoa(n)
 }
 
-func Count(c *ui.Context, n int, o CountOptions) ui.Element {
-	p := token.Of(c)
+func Count(n int, o CountOptions) ui.Element {
+	p := token.Of()
 	bg, fg := p.Badge.Background, p.Badge.Text
 	if o.Accent {
 		bg, fg = p.Badge.Accent, p.Badge.AccentText
@@ -35,10 +38,9 @@ func Count(c *ui.Context, n int, o CountOptions) ui.Element {
 	if o.Small {
 		height, padX, style = token.BadgeSmall.Px(), token.PadBadgeSmallX.Px(), token.TextBadgeSmall
 	}
-	el := ui.Row(c).Background(bg).Radius(token.RadiusPill.Px()).MinWidth(height).Height(height).Padding(0, padX).
-		AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
+	el := ui.Row().Style(countShape, s.Background(bg), s.MinWidth(height), s.Height(height), s.Padding(0, padX))
 	el.Children(func() {
-		text := style.WholeText(c, CountText(n)).TextColor(fg).SingleLine()
+		text := style.WholeText(CountText(n)).Style(s.TextColor(fg), s.SingleLine(true))
 		if o.Label != "" {
 			text.AccessHidden(true)
 		}
@@ -49,8 +51,8 @@ func Count(c *ui.Context, n int, o CountOptions) ui.Element {
 	return el
 }
 
-func Decoration(c *ui.Context, status token.GitStatus) ui.Element {
-	p := token.Of(c)
-	return token.TextLabel.Apply(ui.Text(c, status.Letter())).FontWeight(token.WeightSemibold).TextColor(p.GitColor(status)).
-		Width(token.DecorationWidth.Px()).TextAlign(ui.Center).SingleLine().Shrink(0)
+func Decoration(status token.GitStatus) ui.Element {
+	p := token.Of()
+	return token.TextLabel.Apply(ui.Text(status.Letter())).Style(s.FontWeight(s.Weight(token.WeightSemibold)), s.TextColor(p.GitColor(status)),
+		s.Width(token.DecorationWidth.Px()), s.TextAlign(s.Center), s.SingleLine(true), s.NoShrink(true))
 }

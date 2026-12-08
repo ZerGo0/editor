@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,129 +15,140 @@ const (
 	galleryForward = "workbench.action.navigateForward"
 	galleryOpen    = "workbench.action.quickOpen"
 	galleryRefresh = "workbench.action.refresh"
-	galleryTreeRow = 3
+	galleryTreeRow = "internal/design/list"
+	galleryListRow = 1
+	galleryCount   = 2
 )
 
 type gallery struct {
-	checked, unchecked, on, off      bool
-	matchCase, wholeWord, expanded   bool
-	textValue, invalid, query, notes string
-	choice                           string
-	tab, activity                    int
-	list                             ui.ListState
-	tree                             ui.OutlineState[string]
-	sectionOpen, sectionClosed       bool
-	selectedRow, treeRow             int
+	checked, unchecked, on, off      *ui.Signal[bool]
+	matchCase, wholeWord, expanded   *ui.Signal[bool]
+	textValue, invalid, query, notes *ui.Signal[string]
+	choice                           *ui.Signal[string]
+	tab, activity                    *ui.Signal[int]
+	listRow                          *ui.Signal[int]
+	treeRow                          *ui.Signal[string]
+	treeOpen                         *ui.Set[string]
+	sectionOpen, sectionClosed       *ui.Signal[bool]
 	features                         featureState
 }
 
 func newGallery() *gallery {
-	g := &gallery{checked: true, on: true, matchCase: true, invalid: "main.go/", query: "design", textValue: "Fix layout",
-		notes: "Adds the design system.\nTokens and components.", choice: "dark", sectionOpen: true, selectedRow: 1, treeRow: galleryTreeRow}
-	g.list.Selected = &g.selectedRow
-	g.features.fileOpen = true
-	g.tree.Open.Add("internal")
-	g.tree.Open.Add("internal/design")
-	g.tree.List.Selected = &g.treeRow
-	return g
+	return &gallery{
+		checked: ui.NewSignal(true), unchecked: ui.NewSignal(false), on: ui.NewSignal(true), off: ui.NewSignal(false),
+		matchCase: ui.NewSignal(true), wholeWord: ui.NewSignal(false), expanded: ui.NewSignal(false),
+		textValue: ui.NewSignal("Fix layout"), invalid: ui.NewSignal("main.go/"), query: ui.NewSignal("design"),
+		notes:  ui.NewSignal("Adds the design system.\nTokens and components."),
+		choice: ui.NewSignal("dark"), tab: ui.NewSignal(0), activity: ui.NewSignal(0),
+		listRow: ui.NewSignal(galleryListRow), treeRow: ui.NewSignal(galleryTreeRow), treeOpen: ui.NewSet("internal", "internal/design"),
+		sectionOpen: ui.NewSignal(true), sectionClosed: ui.NewSignal(false),
+		features: newFeatureState(),
+	}
 }
 
-func Gallery(c *ui.Context) ui.Element {
-	root := ui.Row(c.Key("design-gallery")).Fill().Gap(0)
-	root.Children(func() {
+var (
+	galleryFill      = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0))
+	galleryThemeCol  = s.Of(s.Grow(1), s.Basis(0), s.Height(s.Fill), s.MinWidth(0))
+	galleryBodyShape = s.Of(s.Width(s.Fill), s.Padding(token.PadPanel.Px()), s.Gap(token.GapSection.Px()))
+	galleryTitleBar  = s.Of(s.Width(s.Fill), s.Height(token.TitleBarHeight.Px()), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapTight.Px()),
+		s.Align(s.Center), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
+	galleryStatusBar = s.Of(s.Width(s.Fill), s.Height(token.StatusBarHeight.Px()), s.Align(s.Center), s.BorderWidth(token.BorderWidth.Px(), 0, 0, 0))
+)
+
+var galleryActivities = []chrome.Activity{
+	{Icon: icons.Explorer, Label: "Explorer", Keys: "⇧⌘E"},
+	{Icon: icons.Search, Label: "Search", Keys: "⇧⌘F"},
+	{Icon: icons.GitBranch, Label: "Source Control", Keys: "⌃⇧G", Badge: 3},
+	{Icon: icons.PullRequest, Label: "Pull Requests"},
+}
+
+var galleryTabs = []chrome.Tab{
+	{Label: "gallery.go", Icon: icons.File, Git: token.GitModified},
+	{Label: "tokens.md", Icon: icons.File, Dirty: true},
+	{Label: "Preview", Icon: icons.Preview, Preview: true},
+	{Label: "main.go", Icon: icons.File, Pinned: true},
+}
+
+func Gallery() ui.Element {
+	return ui.Row().Key("design-gallery").Style(galleryFill).Children(func() {
 		for _, p := range []*token.Palette{token.Dark(), token.Light()} {
 			name := "light"
 			if p.Dark {
 				name = "dark"
 			}
-			col := ui.Themed(c.Key(name), p.Theme()).Grow(1).Basis(0).FillHeight().MinWidth(0).Background(p.Layer.SideBar)
-			g := *ui.Local(col, "gallery", newGallery)
-			col.Children(func() { galleryColumn(c, g) })
+			g := newGallery()
+			ui.Themed(p.Theme()).Key(name).Style(galleryThemeCol, s.Background(p.Layer.SideBar)).Children(func() { galleryColumn(g) })
 		}
 	})
-	return root
 }
 
-var gallerySections = []func(c *ui.Context, g *gallery){
+var gallerySections = []func(g *gallery){
 	galleryButtons,
 	galleryInputs,
 	galleryLists,
-	func(c *ui.Context, _ *gallery) { galleryBadges(c) },
-	func(c *ui.Context, _ *gallery) { galleryFeedback(c) },
+	func(_ *gallery) { galleryBadges() },
+	func(_ *gallery) { galleryFeedback() },
 	galleryFeatures,
 }
 
-func galleryColumn(c *ui.Context, g *gallery) {
-	ui.Column(c).Fill().Gap(0).Children(func() {
-		galleryChrome(c, g)
-		galleryBody(c, g, gallerySections)
+func galleryColumn(g *gallery) {
+	ui.Column().Style(galleryFill).Children(func() {
+		galleryChrome(g)
+		galleryBody(g, gallerySections)
 	})
 }
 
-func galleryBody(c *ui.Context, g *gallery, sections []func(c *ui.Context, g *gallery)) {
-	ui.Column(c).FillWidth().Padding(token.PadPanel.Px()).Gap(token.GapSection.Px()).Children(func() {
+func galleryBody(g *gallery, sections []func(g *gallery)) {
+	ui.Column().Style(galleryBodyShape).Children(func() {
 		for _, section := range sections {
-			section(c, g)
+			section(g)
 		}
 	})
 }
 
-func gallerySection(c *ui.Context, title string, body func()) {
-	Stack(c, token.GapStack, func() {
-		Text(c, title, token.TextTitle)
+func gallerySection(title string, body func()) {
+	Stack(token.GapStack, func() {
+		Text(title, token.TextTitle)
 		body()
 	})
 }
 
-func galleryChrome(c *ui.Context, g *gallery) {
-	p := token.Of(c)
-	ui.Row(c).FillWidth().Height(token.TitleBarHeight.Px()).Padding(0, token.PadRow.Px()).Gap(token.GapTight.Px()).
-		AlignItems(ui.Center).Background(p.Layer.TitleBar).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).
-		Children(func() {
-			chrome.NavButton(c, icons.ArrowLeft, galleryBack, galleryHistory)
-			chrome.NavButton(c, icons.ArrowRight, galleryForward, galleryHistory)
-			Spacer(c)
-			chrome.CommandCenter(c, "editor", galleryOpen, nil)
-			Spacer(c)
-			action.IconButton(c, icons.SidebarRight, "Toggle Secondary Side Bar", action.IconOptions{Keys: "⌥⌘B"})
-		})
-	ui.Column(c).FillWidth().Background(p.Layer.SideBar).Children(func() {
-		chrome.ActivityBar(c, "Views", &g.activity, []chrome.Activity{
-			{Icon: icons.Explorer, Label: "Explorer", Keys: "⇧⌘E"},
-			{Icon: icons.Search, Label: "Search", Keys: "⇧⌘F"},
-			{Icon: icons.GitBranch, Label: "Source Control", Keys: "⌃⇧G", Badge: 3},
-			{Icon: icons.PullRequest, Label: "Pull Requests"},
-		})
-		pane.ViewTitle(c, "Explorer", pane.TitleOptions{ShowActions: true, Actions: func(c *ui.Context) {
-			action.IconButton(c, icons.FileAdd, "New File", action.IconOptions{})
-			action.IconButton(c, icons.FolderAdd, "New Folder", action.IconOptions{})
-			action.CommandIconButton(c, icons.Refresh, galleryRefresh)
-			action.IconButton(c, icons.CollapseAll, "Collapse Folders in Explorer", action.IconOptions{})
+func galleryChrome(g *gallery) {
+	p := token.Of()
+	ui.Row().Style(galleryTitleBar, s.Background(p.Layer.TitleBar), s.BorderColor(p.Border.Default)).Children(func() {
+		chrome.NavButton(icons.ArrowLeft, galleryBack, galleryHistory)
+		chrome.NavButton(icons.ArrowRight, galleryForward, galleryHistory)
+		Spacer()
+		chrome.CommandCenter("editor", galleryOpen, nil)
+		Spacer()
+		action.IconButton(icons.SidebarRight, "Toggle Secondary Side Bar", action.IconOptions{Keys: "⌥⌘B"})
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Background(p.Layer.SideBar)).Children(func() {
+		chrome.ActivityBar("Views", g.activity, func() []chrome.Activity { return galleryActivities }, nil)
+		pane.ViewTitle("Explorer", pane.TitleOptions{ShowActions: true, Actions: func() {
+			action.IconButton(icons.FileAdd, "New File", action.IconOptions{})
+			action.IconButton(icons.FolderAdd, "New Folder", action.IconOptions{})
+			action.CommandIconButton(icons.Refresh, galleryRefresh)
+			action.IconButton(icons.CollapseAll, "Collapse Folders in Explorer", action.IconOptions{})
 		}})
-		pane.Header(c, "Open Editors", &g.sectionOpen, pane.SectionOptions{Count: 2})
-		pane.Header(c, "Outline", &g.sectionClosed, pane.SectionOptions{Border: true, Busy: true})
+		pane.Header("Open Editors", g.sectionOpen, pane.SectionOptions{Count: func() int { return galleryCount }})
+		pane.Header("Outline", g.sectionClosed, pane.SectionOptions{Border: true, Busy: func() bool { return true }})
 	})
-	chrome.TabStrip(c, &g.tab, []chrome.Tab{
-		{Label: "gallery.go", Icon: icons.File, Git: token.GitModified},
-		{Label: "tokens.md", Icon: icons.File, Dirty: true},
-		{Label: "Preview", Icon: icons.Preview, Preview: true},
-		{Label: "main.go", Icon: icons.File, Pinned: true},
-	}, chrome.TabStripOptions{Label: "Editors", Actions: func(c *ui.Context) {
-		action.IconButton(c, icons.Split, "Split Editor Right", action.IconOptions{Keys: "⌘\\"})
-		action.IconButton(c, icons.More, "More Actions...", action.IconOptions{})
+	chrome.TabStrip(g.tab, func() []chrome.Tab { return galleryTabs }, chrome.TabStripOptions{Label: "Editors", Actions: func() {
+		action.IconButton(icons.Split, "Split Editor Right", action.IconOptions{Keys: "⌘\\"})
+		action.IconButton(icons.More, "More Actions...", action.IconOptions{})
 	}})
-	ui.Column(c).FillWidth().Background(p.Layer.Editor).Children(func() {
-		chrome.Breadcrumbs(c, "Breadcrumbs", []chrome.Crumb{{Label: "internal"}, {Label: "design"}, {Label: "gallery.go", Icon: icons.File}})
+	ui.Column().Style(s.Width(s.Fill), s.Background(p.Layer.Editor)).Children(func() {
+		chrome.Breadcrumbs("Breadcrumbs", []chrome.Crumb{{Label: "internal"}, {Label: "design"}, {Label: "gallery.go", Icon: icons.File}})
 	})
-	ui.Row(c).FillWidth().Height(token.StatusBarHeight.Px()).Background(p.Layer.StatusBar).AlignItems(ui.Center).
-		BorderWidth(token.BorderWidth.Px(), 0, 0, 0).BorderColor(p.Border.Default).Children(func() {
-		chrome.StatusItem(c, "main", chrome.StatusOptions{Icon: icons.GitBranch, Tooltip: "Checkout Branch"})
-		chrome.StatusItem(c, "2", chrome.StatusOptions{Icon: icons.Error, Tooltip: "Problems"})
-		chrome.StatusItem(c, "1", chrome.StatusOptions{Icon: icons.Warning, Tone: token.ToneWarning, Tooltip: "Warnings"})
-		Spacer(c)
-		chrome.StatusItem(c, "Ln 12, Col 4", chrome.StatusOptions{Tooltip: "Go to Line/Column"})
-		chrome.StatusItem(c, "UTF-8", chrome.StatusOptions{Tooltip: "Select Encoding"})
-		chrome.StatusItem(c, "Go", chrome.StatusOptions{Tooltip: "Select Language Mode"})
+	ui.Row().Style(galleryStatusBar, s.Background(p.Layer.StatusBar), s.BorderColor(p.Border.Default)).Children(func() {
+		chrome.StatusItem("main", chrome.StatusOptions{Icon: icons.GitBranch, Tooltip: "Checkout Branch"})
+		chrome.StatusItem("2", chrome.StatusOptions{Icon: icons.Error, Tooltip: "Problems"})
+		chrome.StatusItem("1", chrome.StatusOptions{Icon: icons.Warning, Tone: token.ToneWarning, Tooltip: "Warnings"})
+		Spacer()
+		chrome.StatusItem("Ln 12, Col 4", chrome.StatusOptions{Tooltip: "Go to Line/Column"})
+		chrome.StatusItem("UTF-8", chrome.StatusOptions{Tooltip: "Select Encoding"})
+		chrome.StatusItem("Go", chrome.StatusOptions{Tooltip: "Select Language Mode"})
 	})
 }
 

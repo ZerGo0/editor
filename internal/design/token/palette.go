@@ -1,12 +1,12 @@
 package token
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/style"
 
 type Palette struct {
 	Dark     bool
 	Layer    Layers
 	Text     Texts
-	Icon     ui.Color
+	Icon     style.Color
 	Accent   Accents
 	Control  Controls
 	Border   Borders
@@ -20,147 +20,147 @@ type Palette struct {
 	Git      GitColors
 	Diff     DiffColors
 	Syntax   Syntax
-	Shadow   ui.Color
-	Avatar   [avatarColors]ui.Color
-	OnAvatar ui.Color
+	Shadow   style.Color
+	Avatar   [avatarColors]style.Color
+	OnAvatar style.Color
 	skeleton bool
 }
 
 type Layers struct {
-	TitleBar      ui.Color
-	ActivityBar   ui.Color
-	SideBar       ui.Color
-	Editor        ui.Color
-	Panel         ui.Color
-	SectionHeader ui.Color
-	StatusBar     ui.Color
-	TabBar        ui.Color
-	Input         ui.Color
-	Menu          ui.Color
-	Widget        ui.Color
-	QuickInput    ui.Color
+	TitleBar      style.Color
+	ActivityBar   style.Color
+	SideBar       style.Color
+	Editor        style.Color
+	Panel         style.Color
+	SectionHeader style.Color
+	StatusBar     style.Color
+	TabBar        style.Color
+	Input         style.Color
+	Menu          style.Color
+	Widget        style.Color
+	QuickInput    style.Color
 }
 
 type Texts struct {
-	Primary   ui.Color
-	Strong    ui.Color
-	Secondary ui.Color
-	Muted     ui.Color
-	Disabled  ui.Color
-	Link      ui.Color
-	Selection ui.Color
+	Primary   style.Color
+	Strong    style.Color
+	Secondary style.Color
+	Muted     style.Color
+	Disabled  style.Color
+	Link      style.Color
+	Selection style.Color
 }
 
 type Accents struct {
-	Base  ui.Color
-	Hover ui.Color
-	Text  ui.Color
-	Focus ui.Color
+	Base  style.Color
+	Hover style.Color
+	Text  style.Color
+	Focus style.Color
 }
 
 type Controls struct {
-	Hover              ui.Color
-	Pressed            ui.Color
-	Toggled            ui.Color
-	ToggleActive       ui.Color
-	ToggleActiveBorder ui.Color
-	ButtonBorder       ui.Color
-	Secondary          ui.Color
-	SecondaryHover     ui.Color
-	SecondaryText      ui.Color
-	Checkbox           ui.Color
-	Scrollbar          ui.Color
+	Hover              style.Color
+	Pressed            style.Color
+	Toggled            style.Color
+	ToggleActive       style.Color
+	ToggleActiveBorder style.Color
+	ButtonBorder       style.Color
+	Secondary          style.Color
+	SecondaryHover     style.Color
+	SecondaryText      style.Color
+	Checkbox           style.Color
+	Scrollbar          style.Color
 }
 
 type Borders struct {
-	Default ui.Color
-	Input   ui.Color
-	Widget  ui.Color
-	Section ui.Color
+	Default style.Color
+	Input   style.Color
+	Widget  style.Color
+	Section style.Color
 }
 
 type Lists struct {
-	Hover                    ui.Color
-	ActiveSelection          ui.Color
-	ActiveSelectionText      ui.Color
-	ActiveSelectionSecondary ui.Color
-	InactiveSelection        ui.Color
-	FocusOutline             ui.Color
-	Drop                     ui.Color
-	Highlight                ui.Color
-	FocusHighlight           ui.Color
-	IndentGuide              ui.Color
-	PickSelection            ui.Color
-	PickSelectionText        ui.Color
-	PickHighlight            ui.Color
-	SelectionOutline         ui.Color
-	HoverOutline             ui.Color
+	Hover                    style.Color
+	ActiveSelection          style.Color
+	ActiveSelectionText      style.Color
+	ActiveSelectionSecondary style.Color
+	InactiveSelection        style.Color
+	FocusOutline             style.Color
+	Drop                     style.Color
+	Highlight                style.Color
+	FocusHighlight           style.Color
+	IndentGuide              style.Color
+	PickSelection            style.Color
+	PickSelectionText        style.Color
+	PickHighlight            style.Color
+	SelectionOutline         style.Color
+	HoverOutline             style.Color
 }
 
 type Tabs struct {
-	Active          ui.Color
-	Inactive        ui.Color
-	Hover           ui.Color
-	Border          ui.Color
-	ActiveBorderTop ui.Color
-	ActiveText      ui.Color
-	InactiveText    ui.Color
+	Active          style.Color
+	Inactive        style.Color
+	Hover           style.Color
+	Border          style.Color
+	ActiveBorderTop style.Color
+	ActiveText      style.Color
+	InactiveText    style.Color
 }
 
 type Bars struct {
-	StatusText          ui.Color
-	StatusHover         ui.Color
-	CommandCenter       ui.Color
-	CommandCenterHover  ui.Color
-	CommandCenterBorder ui.Color
-	ActivityActive      ui.Color
-	ActivityInactive    ui.Color
-	ActivityIndicator   ui.Color
+	StatusText          style.Color
+	StatusHover         style.Color
+	CommandCenter       style.Color
+	CommandCenterHover  style.Color
+	CommandCenterBorder style.Color
+	ActivityActive      style.Color
+	ActivityInactive    style.Color
+	ActivityIndicator   style.Color
 }
 
 type Menus struct {
-	Selection     ui.Color
-	SelectionText ui.Color
-	Separator     ui.Color
-	Border        ui.Color
+	Selection     style.Color
+	SelectionText style.Color
+	Separator     style.Color
+	Border        style.Color
 }
 
 type Badges struct {
-	Background ui.Color
-	Text       ui.Color
-	Accent     ui.Color
-	AccentText ui.Color
+	Background style.Color
+	Text       style.Color
+	Accent     style.Color
+	AccentText style.Color
 }
 
 type Keys struct {
-	Background ui.Color
-	Border     ui.Color
-	Bottom     ui.Color
-	Text       ui.Color
+	Background style.Color
+	Border     style.Color
+	Bottom     style.Color
+	Text       style.Color
 }
 
 type Severities struct {
-	Error             ui.Color
-	Warning           ui.Color
-	Info              ui.Color
-	Success           ui.Color
-	ErrorBackground   ui.Color
-	ErrorBorder       ui.Color
-	WarningBackground ui.Color
-	WarningBorder     ui.Color
-	InfoBackground    ui.Color
-	InfoBorder        ui.Color
+	Error             style.Color
+	Warning           style.Color
+	Info              style.Color
+	Success           style.Color
+	ErrorBackground   style.Color
+	ErrorBorder       style.Color
+	WarningBackground style.Color
+	WarningBorder     style.Color
+	InfoBackground    style.Color
+	InfoBorder        style.Color
 }
 
 type GitColors struct {
-	Added     ui.Color
-	Modified  ui.Color
-	Deleted   ui.Color
-	Renamed   ui.Color
-	Untracked ui.Color
-	Ignored   ui.Color
-	Conflict  ui.Color
-	Submodule ui.Color
+	Added     style.Color
+	Modified  style.Color
+	Deleted   style.Color
+	Renamed   style.Color
+	Untracked style.Color
+	Ignored   style.Color
+	Conflict  style.Color
+	Submodule style.Color
 }
 
 type GitStatus uint8
@@ -196,7 +196,7 @@ func (s GitStatus) Letter() string { return gitStatusTexts[s].letter }
 
 func (s GitStatus) Name() string { return gitStatusTexts[s].name }
 
-func (p *Palette) GitColor(s GitStatus) ui.Color {
+func (p *Palette) GitColor(s GitStatus) style.Color {
 	switch s {
 	case GitAdded, GitCopied:
 		return p.Git.Added
@@ -219,26 +219,26 @@ func (p *Palette) GitColor(s GitStatus) ui.Color {
 }
 
 type DiffColors struct {
-	InsertedLine   ui.Color
-	RemovedLine    ui.Color
-	InsertedText   ui.Color
-	RemovedText    ui.Color
-	GutterAdded    ui.Color
-	GutterModified ui.Color
-	GutterDeleted  ui.Color
+	InsertedLine   style.Color
+	RemovedLine    style.Color
+	InsertedText   style.Color
+	RemovedText    style.Color
+	GutterAdded    style.Color
+	GutterModified style.Color
+	GutterDeleted  style.Color
 }
 
-func (p *Palette) Fill(hovered, pressed bool) ui.Color {
+func (p *Palette) Fill(hovered, pressed bool) style.Color {
 	switch {
 	case pressed:
 		return p.Control.Pressed
 	case hovered:
 		return p.Control.Hover
 	}
-	return ui.Transparent
+	return style.Transparent
 }
 
-func (p *Palette) Tone(t Tone) ui.Color {
+func (p *Palette) Tone(t Tone) style.Color {
 	switch t {
 	case ToneError:
 		return p.Severity.Error
@@ -252,7 +252,7 @@ func (p *Palette) Tone(t Tone) ui.Color {
 	return p.Text.Secondary
 }
 
-func (p *Palette) AvatarColor(name string) ui.Color {
+func (p *Palette) AvatarColor(name string) style.Color {
 	var h uint32
 	for _, r := range name {
 		h = h*avatarHashPrime + uint32(r)

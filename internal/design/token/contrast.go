@@ -3,7 +3,7 @@ package token
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 const (
@@ -30,12 +30,12 @@ const (
 
 const contrastStep float32 = 0.05
 
-func Contrast(fg, bg ui.Color) float64 {
+func Contrast(fg, bg style.Color) float64 {
 	a, b := luminance(Over(fg, bg)), luminance(bg)
 	return (max(a, b) + luminanceFlare) / (min(a, b) + luminanceFlare)
 }
 
-func Over(fg, bg ui.Color) ui.Color {
+func Over(fg, bg style.Color) style.Color {
 	fg, bg = fg.SRGB(), bg.SRGB()
 	alpha := float32(fg.A) / channelMax
 	opaque := fg
@@ -45,7 +45,7 @@ func Over(fg, bg ui.Color) ui.Color {
 	return out
 }
 
-func luminance(c ui.Color) float64 {
+func luminance(c style.Color) float64 {
 	c = c.SRGB()
 	return Luminance(c.R, c.G, c.B)
 }
@@ -62,13 +62,13 @@ func linearChannel(v uint8) float64 {
 	return math.Pow((s+gammaOffset)/gammaDivisor, gamma)
 }
 
-func ensure(fg ui.Color, want float64, bgs ...ui.Color) ui.Color {
+func ensure(fg style.Color, want float64, bgs ...style.Color) style.Color {
 	if len(bgs) == 0 {
 		return fg
 	}
-	toward := ui.RGB(0, 0, 0)
+	toward := style.RGB(0, 0, 0)
 	if luminance(bgs[0]) < luminanceMid {
-		toward = ui.RGB(channelMax, channelMax, channelMax)
+		toward = style.RGB(channelMax, channelMax, channelMax)
 	}
 	for t := float32(0); t < 1; t += contrastStep {
 		c := fg.Mix(toward, t)
@@ -79,7 +79,7 @@ func ensure(fg ui.Color, want float64, bgs ...ui.Color) ui.Color {
 	return toward
 }
 
-func passes(fg ui.Color, want float64, bgs []ui.Color) bool {
+func passes(fg style.Color, want float64, bgs []style.Color) bool {
 	for _, bg := range bgs {
 		if Contrast(fg, bg) < want {
 			return false
@@ -88,10 +88,10 @@ func passes(fg ui.Color, want float64, bgs []ui.Color) bool {
 	return true
 }
 
-func onColor(bg ui.Color) ui.Color {
-	white := ui.RGB(channelMax, channelMax, channelMax)
+func onColor(bg style.Color) style.Color {
+	white := style.RGB(channelMax, channelMax, channelMax)
 	if Contrast(white, bg) >= ContrastText {
 		return white
 	}
-	return ui.Hex(onAccentFallback)
+	return style.Hex(onAccentFallback)
 }

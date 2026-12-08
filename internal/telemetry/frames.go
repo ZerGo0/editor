@@ -14,7 +14,7 @@ type FrameClock struct {
 	inputInBuild bool
 }
 
-func (f *FrameClock) BuildStarted() {
+func (f *FrameClock) FrameStarted() {
 	if current.Load() == nil {
 		return
 	}
@@ -28,10 +28,7 @@ func (f *FrameClock) Input(ev ui.InputEvent) {
 	if current.Load() == nil || !f.input.IsZero() || !showsInput(ev.Kind) {
 		return
 	}
-	f.input = ev.Time
-	if f.input.IsZero() {
-		f.input = time.Now()
-	}
+	f.input = time.Now()
 	f.inputInBuild = f.building
 }
 
@@ -57,7 +54,7 @@ func (f *FrameClock) Painted() {
 
 func showsInput(k ui.InputKind) bool {
 	switch k {
-	case ui.InputKeyDown, ui.InputText, ui.InputPointerDown, ui.InputScroll:
+	case ui.InputKeyDown, ui.InputText, ui.InputPointerDown:
 		return true
 	}
 	return false

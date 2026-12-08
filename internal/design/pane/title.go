@@ -3,35 +3,31 @@ package pane
 import (
 	"strings"
 
-	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type TitleOptions struct {
-	Actions     func(c *ui.Context)
+	Actions     func()
 	ShowActions bool
 	Busy        bool
 }
 
-func ViewTitle(c *ui.Context, title string, o TitleOptions) ui.Element {
-	p := token.Of(c)
-	row := ui.Row(c.Key("view-title:"+title)).Height(token.ViewTitleHeight.Px()).FillWidth().Shrink(0).AlignItems(ui.Center).
-		Padding(0, token.PadRow.Px(), 0, token.PadView.Px()).Gap(token.GapInline.Px())
-	show := o.ShowActions || row.Hovered() || row.FocusWithin()
+var (
+	viewTitleRow  = s.Of(s.Height(token.ViewTitleHeight.Px()), s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, token.PadRow.Px(), 0, token.PadView.Px()), s.Gap(token.GapInline.Px()))
+	viewTitleText = s.Of(token.TextCaption.Attr(), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+)
+
+func ViewTitle(title string, o TitleOptions) ui.Element {
+	p := token.Of()
+	row := ui.Row().Key("view-title:" + title).Style(viewTitleRow).Group()
 	row.Children(func() {
-		token.TextCaption.Apply(ui.Text(c, strings.ToUpper(title))).TextColor(p.Text.Primary).SingleLine().
-			Grow(1).MinWidth(0).Role(ui.RoleHeading).Level(1).Label(title)
-		if o.Actions != nil {
-			actions := action.Toolbar(c, title)
-			if !show {
-				actions.Opacity(token.OpacityHidden.Value())
-			}
-			actions.Children(func() { o.Actions(c) })
-		}
+		ui.Text(strings.ToUpper(title)).Style(viewTitleText, s.TextColor(p.Text.Primary)).Role(ui.RoleHeading).Level(1).Label(title)
+		sectionActions(title, o.Actions, o.ShowActions)
 		if o.Busy {
-			feedback.ProgressBar(c, title).Absolute().Left(0).Right(0).Bottom(0)
+			feedback.ProgressBar(title).Style(busyBar)
 		}
 	})
 	return row

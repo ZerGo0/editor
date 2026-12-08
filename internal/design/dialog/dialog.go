@@ -1,8 +1,8 @@
 package dialog
 
 import (
-	"github.com/ZerGo0/editor/internal/design/focus"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,30 +11,26 @@ type Options struct {
 	Hint  string
 }
 
-func Modal(c *ui.Context, open *bool, title string, o Options, body func()) ui.Element {
-	p := token.Of(c)
+func Modal(open *ui.Signal[bool], title string, o Options, body func()) {
+	p := token.Of()
 	width := o.Width
 	if width.Px() <= 0 {
 		width = token.DialogWidth
 	}
-	if *open {
-		focus.Return(c, title)
-	}
-	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(p.Shadow.Alpha(token.OpacityScrim.Value()))
-		panel.Width(width.Px()).Padding(token.PadPanel.Px()).Radius(token.RadiusDialog.Px()).Background(p.Layer.Widget).
-			Border(token.BorderWidth.Px(), p.Border.Widget).Label(title)
-		token.ElevationDialog.Apply(panel, p)
-		ui.Column(c).FillWidth().Gap(token.GapGroup.Px()).Children(func() {
-			token.TextHeading.Apply(ui.Text(c, title)).TextColor(p.Text.Primary).Wrap().Role(ui.RoleHeading).Level(1)
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(p.Shadow.Alpha(token.OpacityScrim.Value())))
+		panel.Style(s.Width(width.Px()), s.Padding(token.PadPanel.Px()), s.Radius(token.RadiusDialog.Px()), s.Background(p.Layer.Widget),
+			s.BorderWidth(token.BorderWidth.Px()), s.BorderColor(p.Border.Widget), token.ElevationDialog.Attr(p)).Label(title)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(token.GapGroup.Px())).Children(func() {
+			ui.Text(title).Style(token.TextHeading.Attr(), s.TextColor(p.Text.Primary)).Role(ui.RoleHeading).Level(1)
 			if o.Hint != "" {
-				token.TextParagraph.Apply(ui.Text(c, o.Hint)).TextColor(p.Text.Secondary).Wrap()
+				ui.Text(o.Hint).Style(token.TextParagraph.Attr(), s.TextColor(p.Text.Secondary))
 			}
 			body()
 		})
 	})
 }
 
-func Actions(c *ui.Context, buttons func()) ui.Element {
-	return ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(buttons)
+func Actions(buttons func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(token.GapControl.Px())).Children(buttons)
 }

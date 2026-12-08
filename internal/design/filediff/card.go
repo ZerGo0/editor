@@ -2,6 +2,7 @@ package filediff
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,14 +12,16 @@ var (
 	cardRadius = token.RadiusCard.Px()
 )
 
-func cardSlot(c *ui.Context, gap float32) ui.Element {
-	return ui.Column(c).FillWidth().Shrink(0).Padding(0, cardInset, gap, cardInset)
+func cardPadding(gap float32) s.Attr { return s.Padding(0, cardInset, gap, cardInset) }
+
+func cardSlot(gap float32) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), cardPadding(gap))
 }
 
-func Body(c *ui.Context, children func()) {
-	p := token.Of(c)
+func Body(children func()) {
+	p := token.Of()
 	bw := token.BorderWidth.Px()
-	cardSlot(c.Key("file-body"), CardGap).Children(func() {
-		ui.Column(c).FillWidth().BorderWidth(0, bw, bw, bw).BorderColor(p.Border.Default).Radius(0, 0, cardRadius, cardRadius).Children(children)
+	cardSlot(CardGap).Key("file-body").Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.BorderColor(p.Border.Default), s.BorderWidth(0, bw, bw, bw), s.Radius(0, 0, cardRadius, cardRadius)).Children(children)
 	})
 }

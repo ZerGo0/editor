@@ -7,16 +7,29 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func titleAndAction(t *testing.T, title, label string) (ui.Rect, ui.AccessInfo) {
+const toastTestWidth = 420
+
+func toastTester(o ToastOptions, height float32, focus *ui.Signal[bool]) *ui.Tester {
+	return ui.NewTester(func() {
+		ToastHost(ToastHostOptions{Focus: focus})
+		Toast(o)
+	}, toastTestWidth, height)
+}
+
+func titleText(t *testing.T, tt *ui.Tester, title string) ui.Rect {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		toast(c, token.Of(c), ui.Toast{ID: "discard", Title: title, Action: label}, false)
-	}, 420, 160)
-	text, ok := tt.Find(title)
+	text, ok := tt.AccessByRole(ui.RoleText, title)
 	if !ok {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	button, ok := tt.Access(label)
+	return text.Bounds
+}
+
+func titleAndAction(t *testing.T, title, label string) (ui.Rect, ui.AccessInfo) {
+	t.Helper()
+	tt := toastTester(ToastOptions{ID: "discard", Title: title, Action: label}, 160, nil)
+	text := titleText(t, tt, title)
+	button, ok := tt.AccessNamed(label)
 	if !ok {
 		t.Fatal("no action button")
 	}
@@ -39,14 +52,9 @@ func TestToastPutsALongActionBelowTheTitle(t *testing.T) {
 
 func TestToastTitleCentresOnCloseButton(t *testing.T) {
 	const title = "Pulled main"
-	tt := ui.NewTester(func(c *ui.Context) {
-		toast(c, token.Of(c), ui.Toast{ID: "pull", Title: title}, false)
-	}, 420, 120)
-	text, ok := tt.Find(title)
-	if !ok {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	closeButton, ok := tt.Access(closeToastLabel)
+	tt := toastTester(ToastOptions{ID: "pull", Title: title}, 120, nil)
+	text := titleText(t, tt, title)
+	closeButton, ok := tt.AccessNamed(closeToastLabel)
 	if !ok {
 		t.Fatal("no close button")
 	}
@@ -59,15 +67,9 @@ func TestToastTitleCentresOnCloseButton(t *testing.T) {
 
 func TestToastShowsASecondaryActionThatClosesIt(t *testing.T) {
 	const title, primary, secondary = "Cannot save a.txt", "Save As...", "Show in Finder"
-	ran, added := false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if !added {
-			added = true
-			Toast(c, ToastOptions{ID: "save", Title: title, Action: primary, Secondary: secondary, OnSecondary: func() { ran = true }, Sticky: true})
-		}
-		ToastHost(c, ToastHostOptions{})
-	}, 420, 200)
-	if _, ok := tt.Access(primary); !ok {
+	ran := false
+	tt := toastTester(ToastOptions{ID: "save", Title: title, Action: primary, Secondary: secondary, OnSecondary: func() { ran = true }, Sticky: true}, 200, nil)
+	if _, ok := tt.AccessNamed(primary); !ok {
 		t.Fatal("no primary action")
 	}
 	tt.Click(secondary)
@@ -76,6 +78,19 @@ func TestToastShowsASecondaryActionThatClosesIt(t *testing.T) {
 	}
 	if _, ok := tt.Find(title); ok {
 		t.Fatal("the toast stays after its secondary action")
+	}
+}
+
+func TestToastHostFocusesTheNewestToastAction(t *testing.T) {
+	focus := ui.NewSignal(false)
+	tt := toastTester(ToastOptions{ID: "discard", Title: "Review discarded", Action: "Undo", Sticky: true}, 160, focus)
+	focus.Set(true)
+	tt.Frame()
+	if !tt.Focused("Undo") {
+		t.Fatal("the toast action does not have the focus")
+	}
+	if focus.Peek() {
+		t.Fatal("the focus request stays set")
 	}
 }
 

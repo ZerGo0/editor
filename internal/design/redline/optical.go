@@ -273,7 +273,7 @@ func (a *analysis) flagContrast(m Measure, need float64) {
 		what = "icon"
 	}
 	a.add(Finding{Rule: RuleContrast, Box: m.Box, Other: noBox, Check: what + " contrast", Measured: m.Contrast, Expected: need,
-		Unit: UnitRatio, Fix: "use a stronger token.Of(c) text or icon role for this background", Area: a.boxes[m.Box].Rect})
+		Unit: UnitRatio, Fix: "use a stronger token.Of() text or icon role for this background", Area: a.boxes[m.Box].Rect})
 }
 
 func contrast(a, b color.RGBA) float64 {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,14 +20,14 @@ func TestSelectPopupScrollsInsideTheWindow(t *testing.T) {
 	for i := range options {
 		options[i] = Option[int]{Value: i, Label: fmt.Sprintf("branch-%d", i)}
 	}
-	choice := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { Select(c, branchLabel, &choice, options, SelectOptions{}) })
+	choice := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { Select(branchLabel, choice, options, SelectOptions{}) })
 	}, testWidth, shortWindowH)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	popup, ok := tt.AccessByRole(ui.RoleListBox, "")
+	popup, ok := tt.AccessByRole(ui.RoleList, "")
 	if !ok {
 		t.Fatal("the popup did not open")
 	}
@@ -43,17 +44,17 @@ func TestSelectPopupScrollsInsideTheWindow(t *testing.T) {
 		t.Fatalf("End highlights the last option at %+v, outside the popup %+v", last, popup.Bounds)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if choice != manyOptions-1 {
+	if choice.Peek() != manyOptions-1 {
 		t.Fatalf("choice = %d, want the last option", choice)
 	}
 }
 
 func TestSelectButtonLooksLikeASelectAndClicks(t *testing.T) {
 	clicked := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SelectButton(c, branchLabel, "main", SelectOptions{ID: selectButtonID}).Clicked() {
+	tt := ui.NewTester(func() {
+		SelectButton(branchLabel, "main", SelectOptions{ID: selectButtonID}).OnClick(func() {
 			clicked = true
-		}
+		})
 	}, testWidth, testHeight)
 	info, ok := tt.AccessByRole(ui.RolePopUpButton, branchLabel)
 	if !ok {

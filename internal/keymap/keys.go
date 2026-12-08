@@ -234,9 +234,9 @@ func (d Dispatch) Stroke(ev ui.InputEvent) Stroke {
 	}
 	key := ev.Key
 	_, known := keyInfos[key]
-	byPosition := ev.Mods&shortcutMods != 0 && ev.PhysicalKey != ui.KeyUnknown
+	byPosition := ev.Mods&shortcutMods != 0 && ev.Physical != ui.KeyUnknown
 	if byPosition && (!known || d == DispatchKeyCode) {
-		key = ev.PhysicalKey
+		key = ev.Physical
 	}
 	return Stroke{Mods: ev.Mods, Key: key}
 }

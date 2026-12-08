@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,16 +18,16 @@ func TestTooltipBelowTitleBarOpensBelow(t *testing.T) {
 	)
 	for name, top := range map[string]float32{"under title bar": token.TitleBarHeight.Px() + token.GapInline.Px(), "low": lowY} {
 		t.Run(name, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Padding(top, 0, 0, 0).Children(func() {
-					IconButton(c, icons.Refresh, "Refresh", IconOptions{})
+			tt := ui.NewTester(func() {
+				ui.Column().Style(s.Padding(top, 0, 0, 0)).Children(func() {
+					IconButton(icons.Refresh, "Refresh", IconOptions{})
 				})
 			}, testWidth, tipHeight)
 			b, ok := tt.AccessByRole(ui.RoleButton, "Refresh")
 			if !ok {
 				t.Fatal("no button")
 			}
-			tt.Move(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+			tt.MoveTo(ui.Point{X: b.Bounds.X + b.Bounds.W/2, Y: b.Bounds.Y + b.Bounds.H/2})
 			tt.Advance(restTime)
 			tt.Frame()
 			var tip *ui.AccessInfo

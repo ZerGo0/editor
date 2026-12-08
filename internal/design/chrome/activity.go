@@ -1,15 +1,26 @@
 package chrome
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const tipSeparator = " - "
+
+var (
+	activityListShape = s.Of(s.Height(token.ActivityBarHeight.Px()), s.Padding(0, token.PadRow.Px()), s.Align(s.Center), s.NoShrink(true))
+	activityTabShape  = s.Of(s.Width(token.ActivityItem.Px()), s.Height(token.ActivityBarHeight.Px()), s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true))
+	activityIconShape      = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()))
+	activityIndicatorShape = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(token.IndicatorWidth.Px()))
+	activityBadgeShape     = s.Of(s.Position(s.Absolute), s.Top(token.GapInline.Px()), s.Left(token.ActivityItem.Px()-token.BadgeSmall.Px()))
+)
 
 type Activity struct {
 	Icon     *ui.SVG
@@ -19,39 +30,28 @@ type Activity struct {
 	BadgeTip string
 }
 
-func ActivityBar(c *ui.Context, label string, selected *int, items []Activity) ui.Element {
-	p := token.Of(c)
-	parts := ui.TabsBase(c, selected, len(items))
-	forward := parts.List.Focused()
-	parts.List.Height(token.ActivityBarHeight.Px()).Padding(0, token.PadRow.Px()).AlignItems(ui.Center).Shrink(0).
-		Label(label).Children(func() {
-		for i, it := range items {
-			active := i == *selected
-			tab := parts.Tab(i).Size(token.ActivityItem.Px(), token.ActivityBarHeight.Px()).Center().Shrink(0).Label(it.Label).
-				FocusRingOffset(-token.FocusRingWidth.Px())
-			action.Tooltip(c, tab, activityTip(it))
-			if it.Badge > 0 {
-				tab.Description(it.badgeText())
-			}
-			if active && forward {
-				tab.Focus()
-			}
-			color := p.Bar.ActivityInactive
-			if active || tab.Hovered() {
-				color = p.Bar.ActivityActive
-			}
-			tab.Children(func() {
-				ui.Icon(c, it.Icon).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(color).AccessHidden(true)
-				if active {
-					ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(token.IndicatorWidth.Px()).Background(p.Bar.ActivityIndicator)
-				}
-				if it.Badge > 0 {
-					badge.Count(c, it.Badge, badge.CountOptions{Accent: true, Small: true}).Absolute().Top(token.GapInline.Px()).Left(token.ActivityItem.Px() - token.BadgeSmall.Px())
+func ActivityBar(label string, selected *ui.Signal[int], items func() []Activity, onSelect func(i int)) ui.Element {
+	p := token.Of()
+	all := ui.NewMemoFunc(items, slices.Equal[[]Activity])
+	l := newTabList(selected, false)
+	return l.host(func() int { return len(all.Get()) }, onSelect, func(list ui.Element) {
+		list.Style(activityListShape).Label(label)
+	}, func(tab ui.Element, i int) {
+		it := ui.NewMemo(func() Activity { return itemAt(all, i) })
+		active := s.TextColor(p.Bar.ActivityActive)
+		tab.Style(activityTabShape, s.TextColor(p.Bar.ActivityInactive), s.Hover(active), s.Checked(active)).
+			Label(func() string { return it.Get().Label }).FocusRingOffset(-token.FocusRingWidth.Px())
+		action.Tooltip(tab, func() string { return activityTip(it.Get()) })
+		tab.Children(func() {
+			ui.DynamicOn(it.Get, func(a Activity) {
+				ui.Icon(a.Icon).Style(activityIconShape).AccessHidden(true)
+				if a.Badge > 0 {
+					badge.Count(a.Badge, badge.CountOptions{Accent: true, Small: true}).Style(activityBadgeShape)
 				}
 			})
-		}
+			ui.Box().Style(activityIndicatorShape, s.Background(p.Bar.ActivityIndicator), s.Invisible(func() bool { return selected.Get() != i }))
+		})
 	})
-	return parts.List
 }
 
 func activityTip(it Activity) string {

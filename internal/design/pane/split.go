@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,81 +26,125 @@ type SplitOptions struct {
 	SecondMin token.Size
 	Reset     float32
 	Snap      Snap
-	Hidden    *bool
+	Hidden    *ui.Signal[bool]
 	Divider   bool
 }
 
 type SplitState struct {
-	want     float32
-	dragging bool
-	total    float32
+	total func() float32
 }
 
-func (s *SplitState) Total() float32 { return s.total }
+func (st *SplitState) Total() float32 {
+	if st.total == nil {
+		return 0
+	}
+	return ui.Untrack(st.total)
+}
 
-func Split(c *ui.Context, s *SplitState, size *float32, o SplitOptions, first, second func()) ui.Element {
-	box := ui.Row(c)
+type splitter struct {
+	o        SplitOptions
+	size     *ui.Signal[float32]
+	room     ui.Reader[ui.Size]
+	dragging *ui.Signal[bool]
+	want     float32
+}
+
+var (
+	growPane  = s.Grow(1)
+	splitClip = s.Of(s.Shrink(1), s.Overflow(s.Clip))
+)
+
+func Split(st *SplitState, size *ui.Signal[float32], o SplitOptions, first, second func()) ui.Element {
+	box := ui.Row()
 	if o.Vertical {
-		box = ui.Column(c)
+		box = ui.Column()
 	}
-	box.AlignItems(ui.Stretch).MinWidth(0).MinHeight(0)
-	b := box.Bounds()
-	s.total = b.W
-	if o.Vertical {
-		s.total = b.H
-	}
-	if o.Divider {
-		s.total = max(s.total-token.SeparatorWidth.Px(), 0)
-	}
-	firstMin, secondMin := o.mins()
-	hidden := o.Hidden != nil && *o.Hidden && o.Snap != SnapNone
-	sash := func(edge float32) {
-		if (!hidden || s.dragging) && s.sash(c, size, o, hidden, edge) {
-			c.Invalidate()
-		}
-	}
-	half := token.SashSize.Px() / 2
+	box.Style(s.Align(s.Stretch), s.MinWidth(0), s.MinHeight(0))
+	sp := &splitter{o: o, size: size, room: box.Size(), dragging: ui.NewSignal(false)}
+	st.total = sp.total
 	box.Children(func() {
-		switch {
-		case hidden && o.Snap == SnapFirst:
-			sash(0)
-			splitPane(c, "split-second", o.Vertical).Grow(1).Children(second)
-			return
-		case hidden:
-			splitPane(c, "split-first", o.Vertical).Grow(1).Children(first)
-			sash(-token.SashSize.Px())
-			return
-		}
-		a := splitPane(c, "split-first", o.Vertical)
-		share := min(max(*size, 0), fullPercent) / fullPercent
-		length := *size
-		if o.Percent {
-			length = float32(math.Round(float64(share * s.total)))
-		}
-		switch {
-		case o.Percent && s.total <= 0:
-			a.Grow(share).Basis(0)
-		case o.Vertical:
-			a.Shrink(1).Height(length)
-		default:
-			a.Shrink(1).Width(length)
-		}
-		minLength(a, o.Vertical, firstMin)
-		a.Children(first)
-		sash(-half)
+		ui.Show(func() bool { return !sp.hidden() || o.Snap != SnapFirst }, func() {
+			splitPane("split-first", o.Vertical).Style(s.Dynamic(sp.firstStyle)).Children(first)
+		})
+		sashAnchor(o.Vertical, sp.sashBefore).Key("split-sash").
+			Hidden(func() bool { return sp.hidden() && !sp.dragging.Get() }).Children(func() {
+			Sash(SashOptions{Label: o.Label, Rows: o.Vertical, OnResize: sp.resize}).Style(s.Top(0), s.Left(0), s.Bottom(0), s.Right(0))
+		})
 		if o.Divider {
-			divider(c, o.Vertical, s.dragging)
+			divider(o.Vertical, sp.dragging).Hidden(sp.hidden)
 		}
-		bb := splitPane(c, "split-second", o.Vertical)
-		if o.Percent && s.total <= 0 {
-			bb.Grow(1 - share).Basis(0)
-		} else {
-			bb.Grow(1)
-		}
-		minLength(bb, o.Vertical, secondMin)
-		bb.Children(second)
+		ui.Show(func() bool { return !sp.hidden() || o.Snap == SnapFirst }, func() {
+			splitPane("split-second", o.Vertical).Style(s.Dynamic(sp.secondStyle)).Children(second)
+		})
 	})
 	return box
+}
+
+func (sp *splitter) hidden() bool {
+	return sp.o.Hidden != nil && sp.o.Hidden.Get() && sp.o.Snap != SnapNone
+}
+
+func (sp *splitter) total() float32 {
+	room := sp.room.Get()
+	t := room.Width
+	if sp.o.Vertical {
+		t = room.Height
+	}
+	if sp.o.Divider {
+		t = max(t-token.SeparatorWidth.Px(), 0)
+	}
+	return t
+}
+
+func (sp *splitter) sashBefore() float32 {
+	switch {
+	case sp.hidden() && sp.o.Snap == SnapFirst:
+		return 0
+	case sp.hidden():
+		return token.SashSize.Px()
+	}
+	return token.SashSize.Px() / 2
+}
+
+func (sp *splitter) share() float32 {
+	return min(max(sp.size.Get(), 0), fullPercent) / fullPercent
+}
+
+func (sp *splitter) firstStyle() s.Attr {
+	if sp.hidden() {
+		return growPane
+	}
+	firstMin, _ := sp.o.mins()
+	length := sp.size.Get()
+	if sp.o.Percent {
+		total, share := sp.total(), sp.share()
+		if total <= 0 {
+			return s.Of(s.Grow(share), s.Basis(0), sp.minLength(firstMin))
+		}
+		length = float32(math.Round(float64(share * total)))
+	}
+	if sp.o.Vertical {
+		return s.Of(s.Height(length), sp.minLength(firstMin))
+	}
+	return s.Of(s.Width(length), sp.minLength(firstMin))
+}
+
+func (sp *splitter) secondStyle() s.Attr {
+	if sp.hidden() {
+		return growPane
+	}
+	_, secondMin := sp.o.mins()
+	if sp.o.Percent && sp.total() <= 0 {
+		return s.Of(s.Grow(1-sp.share()), s.Basis(0), sp.minLength(secondMin))
+	}
+	return s.Of(growPane, sp.minLength(secondMin))
+}
+
+func (sp *splitter) minLength(v float32) s.Attr {
+	if sp.o.Vertical {
+		return s.MinHeight(v)
+	}
+	return s.MinWidth(v)
 }
 
 func minOr(v token.Size) float32 {
@@ -109,46 +154,35 @@ func minOr(v token.Size) float32 {
 	return token.SplitMinPane.Px()
 }
 
-func splitPane(c *ui.Context, key string, vertical bool) ui.Element {
-	e := ui.Column(c.Key(key)).Shrink(1).Clip()
+func splitPane(key string, vertical bool) ui.Element {
+	e := ui.Column().Key(key).Style(splitClip)
 	if vertical {
-		return e.FillWidth()
+		return e.Style(s.Width(s.Fill))
 	}
-	return e.FillHeight()
+	return e.Style(s.Height(s.Fill))
 }
 
-func minLength(e ui.Element, vertical bool, v float32) {
+func divider(vertical bool, active *ui.Signal[bool]) ui.Element {
+	p := token.Of()
+	line := ui.Box().Key("split-divider").Style(s.NoShrink(true), s.Background(p.Border.Default), s.When(active, s.Background(p.Accent.Focus)))
 	if vertical {
-		e.MinHeight(v)
-	} else {
-		e.MinWidth(v)
+		return line.Style(s.Height(token.SeparatorWidth.Px()), s.Width(s.Fill))
 	}
+	return line.Style(s.Width(token.SeparatorWidth.Px()), s.Height(s.Fill))
 }
 
-func divider(c *ui.Context, vertical, active bool) {
-	p := token.Of(c)
-	line := ui.Box(c.Key("split-divider")).Shrink(0).Background(p.Border.Default)
-	if active {
-		line.Background(p.Accent.Focus)
-	}
-	if vertical {
-		line.Height(token.SeparatorWidth.Px()).FillWidth()
-	} else {
-		line.Width(token.SeparatorWidth.Px()).FillHeight()
-	}
-}
-
-func (s *SplitState) shown(size float32, o SplitOptions, hidden bool) float32 {
-	firstMin, secondMin := o.mins()
+func (sp *splitter) shown() float32 {
+	total := sp.total()
+	firstMin, secondMin := sp.o.mins()
 	switch {
-	case hidden && o.Snap == SnapFirst:
+	case sp.hidden() && sp.o.Snap == SnapFirst:
 		return 0
-	case hidden:
-		return s.total
-	case o.Percent:
-		return fitPane(size*s.total/fullPercent, s.total, firstMin, secondMin)
+	case sp.hidden():
+		return total
+	case sp.o.Percent:
+		return fitPane(sp.size.Get()*total/fullPercent, total, firstMin, secondMin)
 	}
-	return fitPane(size, s.total, firstMin, secondMin)
+	return fitPane(sp.size.Get(), total, firstMin, secondMin)
 }
 
 func (o SplitOptions) mins() (first, second float32) {
@@ -162,64 +196,57 @@ func fitPane(v, total, firstMin, secondMin float32) float32 {
 	return max(min(v, total-secondMin), min(firstMin, total/2))
 }
 
-func (s *SplitState) sash(c *ui.Context, size *float32, o SplitOptions, hidden bool, edge float32) bool {
-	shown := s.shown(*size, o, hidden)
-	var r SashResult
-	sashAnchor(c.Key("split-sash"), o.Vertical, -edge).Children(func() {
-		var el ui.Element
-		el, r = Sash(c, SashOptions{Label: o.Label, Rows: o.Vertical})
-		el.Top(0).Left(0).Bottom(0).Right(0)
-	})
+func (sp *splitter) resize(r SashResult) {
+	shown := sp.shown()
 	switch {
-	case r.Reset && o.Reset > 0:
-		return s.set(size, o, o.Reset)
-	case r.Held && !s.dragging:
-		s.dragging, s.want = true, shown
+	case r.Reset && sp.o.Reset > 0:
+		sp.set(sp.o.Reset)
+		return
+	case r.Held && !sp.dragging.Peek():
+		sp.dragging.Set(true)
+		sp.want = shown
 	case !r.Held:
-		s.dragging = false
+		sp.dragging.Set(false)
 	}
-	if r.Delta == 0 || s.total <= 0 {
-		return false
+	if r.Delta == 0 || sp.total() <= 0 {
+		return
 	}
 	want := shown + r.Delta
-	if s.dragging {
-		s.want += r.Delta
-		want = s.want
+	if sp.dragging.Peek() {
+		sp.want += r.Delta
+		want = sp.want
 	}
-	return s.drag(size, o, want)
+	sp.drag(want)
 }
 
-func (s *SplitState) drag(size *float32, o SplitOptions, want float32) bool {
-	firstMin, secondMin := o.mins()
+func (sp *splitter) drag(want float32) {
+	firstMin, secondMin := sp.o.mins()
+	total := sp.total()
 	hide := false
-	switch o.Snap {
+	switch sp.o.Snap {
 	case SnapFirst:
 		hide = want < firstMin/2
 	case SnapSecond:
-		hide = s.total-want < secondMin/2
+		hide = total-want < secondMin/2
 	}
 	if hide {
-		return s.setHidden(o, true)
+		sp.setHidden(true)
+		return
 	}
-	v := fitPane(want, s.total, firstMin, secondMin)
-	if o.Percent {
-		v = v * fullPercent / s.total
+	v := fitPane(want, total, firstMin, secondMin)
+	if sp.o.Percent {
+		v = v * fullPercent / total
 	}
-	return s.set(size, o, v)
+	sp.set(v)
 }
 
-func (s *SplitState) set(size *float32, o SplitOptions, v float32) bool {
-	changed := s.setHidden(o, false)
-	if v != *size {
-		*size, changed = v, true
-	}
-	return changed
+func (sp *splitter) set(v float32) {
+	sp.setHidden(false)
+	sp.size.Set(v)
 }
 
-func (s *SplitState) setHidden(o SplitOptions, hide bool) bool {
-	if o.Hidden == nil || o.Snap == SnapNone || *o.Hidden == hide {
-		return false
+func (sp *splitter) setHidden(hide bool) {
+	if sp.o.Hidden != nil && sp.o.Snap != SnapNone {
+		sp.o.Hidden.Set(hide)
 	}
-	*o.Hidden = hide
-	return true
 }

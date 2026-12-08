@@ -1,9 +1,12 @@
 package feedback
 
 import (
+	"slices"
+
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,10 +19,27 @@ type toastData struct {
 }
 
 type ToastHostOptions struct {
-	Focus *bool
+	Focus *ui.Signal[bool]
 }
 
 var toneWords = map[token.Tone]string{token.ToneError: "Error", token.ToneWarning: "Warning", token.ToneInfo: "Info", token.ToneSuccess: "Success"}
+
+var (
+	toastViewport = s.Of(s.Position(s.Absolute), s.Right(token.PadPanel.Px()), s.Bottom(token.StatusBarHeight.Px()+token.PadPanel.Px()),
+		s.Align(s.End), s.Gap(token.GapStack.Px()))
+	toastShape  = s.Of(s.Width(token.ToastWidth.Px()), s.Radius(token.RadiusCard.Px()), s.BorderWidth(token.BorderWidth.Px()), s.Overflow(s.Clip))
+	toastHeader = s.Of(s.Width(s.Fill), s.Padding(token.PadNoticeY.Px(), token.PadInputY.Px(), token.PadNoticeY.Px(), token.PadNoticeX.Px()),
+		s.Gap(token.GapControl.Px()), s.Align(s.Start))
+	toastIcon     = s.Of(toneIconShape, s.Margin((token.IconButtonSize.Px()-token.IconSize.Px())/2, 0, 0, 0))
+	toastBody     = s.Of(s.Grow(1), s.MinWidth(0), s.Margin((token.IconButtonSize.Px()-token.TextBody.LineHeight())/2, 0, 0, 0), s.Gap(token.GapTight.Px()))
+	toastTitleRow = s.Of(s.Width(s.Fill), s.Gap(token.GapControl.Px()), s.Align(s.Center))
+	toastTitle    = s.Of(token.TextBody.Attr(), s.Grow(1), s.MinWidth(0))
+	toastActions  = s.Of(s.Justify(s.End), s.Width(s.Fill), s.Gap(token.GapControl.Px()), s.Margin(token.GapInline.Px(), 0, 0, 0))
+	toastButton   = s.Of(s.Height(token.ControlHeightSmall.Px()), s.Padding(0, token.PadControlX.Px()), s.Radius(token.RadiusControl.Px()),
+		s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(token.BorderWidth.Px()))
+	closeToastShape = s.Of(s.Width(token.IconButtonSize.Px()), s.Height(token.IconButtonSize.Px()), s.Radius(token.RadiusControl.Px()),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+)
 
 func ToneOf(kind string) token.Tone {
 	for _, t := range []token.Tone{token.ToneInfo, token.ToneSuccess, token.ToneWarning, token.ToneError} {
@@ -30,129 +50,117 @@ func ToneOf(kind string) token.Tone {
 	return token.ToneNeutral
 }
 
-func ToastHost(c *ui.Context, o ToastHostOptions) ui.Element {
-	p := token.Of(c)
-	return ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Padding(token.PadPanel.Px(), token.PadPanel.Px(), token.StatusBarHeight.Px()+token.PadPanel.Px(), token.PadPanel.Px()).
-			AlignItems(ui.End).Justify(ui.End).Gap(token.GapStack.Px()).ZIndex(token.LayerToast.Z())
-		focus := o.Focus != nil && *o.Focus
-		if o.Focus != nil {
-			*o.Focus = false
+func ToastHost(o ToastHostOptions) {
+	p := token.Of()
+	var targets []ui.Element
+	ui.ToastViewportBase(func(v ui.Element) { v.Style(toastViewport) }, func(t ui.ToastParts) {
+		target := toast(p, t)
+		targets = append(targets, target)
+		ui.OnCleanup(func() { targets = slices.DeleteFunc(targets, func(el ui.Element) bool { return el == target }) })
+	})
+	if o.Focus == nil {
+		return
+	}
+	ui.Watch(o.Focus.Get, func(on, _ bool) {
+		if !on {
+			return
 		}
-		for i, t := range toasts {
-			toast(c, p, t, focus && i == len(toasts)-1)
+		o.Focus.Set(false)
+		if n := len(targets); n > 0 {
+			targets[n-1].Focus()
 		}
 	})
 }
 
-func toast(c *ui.Context, p *token.Palette, t ui.Toast, focus bool) {
-	parts := ui.ToastBase(c, t)
-	data, _ := t.Data.(toastData)
+func toast(p *token.Palette, t ui.ToastParts) ui.Element {
+	data := toastExtras[toastKey{ui.Current(), t.ID}]
+	tone := ToneOf(t.Type)
 	var first ui.Element
 	hasAction := false
-	tone := ToneOf(t.Type)
-	firstLine := token.IconButtonSize.Px()
-	iconInset := (firstLine - token.IconSize.Px()) / 2
-	textInset := (firstLine - token.TextBody.LineHeight()) / 2
-	root := parts.Root.Width(token.ToastWidth.Px()).Radius(token.RadiusCard.Px()).Background(p.Layer.Widget).
-		Border(token.BorderWidth.Px(), p.Border.Widget).Clip()
-	token.ElevationDialog.Apply(root, p)
+	t.Root.Style(toastShape, s.Background(p.Layer.Widget), s.BorderColor(p.Border.Widget), token.ElevationDialog.Attr(p))
 	if tone == token.ToneError {
-		root.Role(ui.RoleAlert)
+		t.Root.Role(ui.RoleAlert)
 	}
-	root.Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Row(c).FillWidth().Padding(token.PadNoticeY.Px(), token.PadInputY.Px(), token.PadNoticeY.Px(), token.PadNoticeX.Px()).
-				Gap(token.GapControl.Px()).AlignItems(ui.Start).Children(func() {
-				icon := ui.Icon(c, ToneIcon(tone)).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Tone(tone)).Shrink(0).
-					Margin(iconInset, 0, 0, 0)
-				if word := toneWords[tone]; word != "" {
-					icon.Role(ui.RoleImage).Label(word)
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(toastHeader).Children(func() {
+			icon := ui.Icon(ToneIcon(tone)).Style(toastIcon, s.TextColor(p.Tone(tone)))
+			if word := toneWords[tone]; word != "" {
+				icon.Role(ui.RoleImage).Label(word)
+			} else {
+				icon.AccessHidden(true)
+			}
+			ui.Column().Style(toastBody).Children(func() {
+				inline := actionFitsTitleRow(t.Toast, data)
+				if inline {
+					ui.Row().Style(toastTitleRow).Children(func() {
+						ui.Text(t.Title).Style(toastTitle, s.TextColor(p.Text.Primary))
+						first, hasAction = toastAction(p, t), true
+					})
 				} else {
-					icon.AccessHidden(true)
+					ui.Text(t.Title).Style(token.TextBody.Attr(), s.TextColor(p.Text.Primary))
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Margin(textInset, 0, 0, 0).Gap(token.GapTight.Px()).Children(func() {
-					inline := actionFitsTitleRow(c, t, data)
-					if inline {
-						ui.Row(c).FillWidth().Gap(token.GapControl.Px()).AlignItems(ui.Center).Children(func() {
-							token.TextBody.Apply(ui.Text(c, t.Title)).TextColor(p.Text.Primary).Wrap().Grow(1).MinWidth(0)
-							first, hasAction = toastAction(c, p, parts, t.Action), true
-						})
-					} else {
-						token.TextBody.Apply(ui.Text(c, t.Title)).TextColor(p.Text.Primary).Wrap()
-					}
-					if t.Description != "" {
-						token.TextLabel.Apply(ui.Text(c, t.Description)).TextColor(p.Text.Secondary).Wrap().Selectable()
-					}
-					if (t.Action != "" || data.secondary != "") && !inline {
-						ui.Row(c).Justify(ui.End).FillWidth().Gap(token.GapControl.Px()).Margin(token.GapInline.Px(), 0, 0, 0).Children(func() {
-							if data.secondary != "" {
-								first, hasAction = toastSecondary(c, p, t.ID, data), true
-							}
-							if t.Action != "" {
-								first, hasAction = toastAction(c, p, parts, t.Action), true
-							}
-						})
-					}
-				})
-				closed := closeToast(c, p, parts)
-				if !hasAction {
-					first = closed
+				if t.Description != "" {
+					ui.Text(t.Description).Style(token.TextLabel.Attr(), s.TextColor(p.Text.Secondary)).Selectable()
+				}
+				if (t.Action != "" || data.secondary != "") && !inline {
+					ui.Row().Style(toastActions).Children(func() {
+						if data.secondary != "" {
+							first, hasAction = toastSecondary(p, t, data), true
+						}
+						if t.Action != "" {
+							first, hasAction = toastAction(p, t), true
+						}
+					})
 				}
 			})
-			if data.busy {
-				ProgressBar(c, t.Title)
+			closed := closeToast(p, t)
+			if !hasAction {
+				first = closed
 			}
 		})
+		if data.busy {
+			ProgressBar(t.Title)
+		}
 	})
-	if focus {
-		first.Focus()
-	}
+	return first
 }
 
-func actionFitsTitleRow(c *ui.Context, t ui.Toast, data toastData) bool {
+func actionFitsTitleRow(t ui.Toast, data toastData) bool {
 	if t.Action == "" || t.Description != "" || data.secondary != "" {
 		return false
 	}
-	titleWidth, _ := c.MeasureText(0, ui.Span{Text: t.Title, Size: token.TextBody.Px(), Weight: token.TextBody.Weight()})
-	actionWidth, _ := c.MeasureText(0, ui.Span{Text: t.Action, Size: token.TextBody.Px(), Weight: token.TextBody.Weight()})
-	actionWidth += 2*token.PadControlX.Px() + 2*token.BorderWidth.Px()
+	titleWidth := ui.ShapeText(t.Title, token.TextBody.Attr(), 0).Width
+	actionWidth := ui.ShapeText(t.Action, token.TextBody.Attr(), 0).Width + 2*token.PadControlX.Px() + 2*token.BorderWidth.Px()
 	room := token.ToastWidth.Px() - token.PadNoticeX.Px() - token.PadInputY.Px() - token.IconSize.Px() - token.IconButtonSize.Px() - 3*token.GapControl.Px()
 	return titleWidth+actionWidth <= room
 }
 
-func toastAction(c *ui.Context, p *token.Palette, parts ui.ToastParts, label string) ui.Element {
-	return toastButton(c, p, parts.ActionButton(), label)
+func toastAction(p *token.Palette, t ui.ToastParts) ui.Element {
+	return styleToastButton(p, t.ActionButton(), t.Action)
 }
 
-func toastSecondary(c *ui.Context, p *token.Palette, id string, data toastData) ui.Element {
-	b := toastButton(c, p, ui.ButtonBase(c.Key("secondary")), data.secondary)
-	if b.Clicked() {
+func toastSecondary(p *token.Palette, t ui.ToastParts, data toastData) ui.Element {
+	return styleToastButton(p, ui.ButtonBase(), data.secondary).OnClick(func() {
 		if data.onSecondary != nil {
 			data.onSecondary()
 		}
-		c.CloseToast(id)
-	}
-	return b
-}
-
-func toastButton(c *ui.Context, p *token.Palette, b ui.Element, label string) ui.Element {
-	b.Height(token.ControlHeightSmall.Px()).Padding(0, token.PadControlX.Px()).Radius(token.RadiusControl.Px()).
-		Center().Label(label).FocusRingOffset(token.FocusRingOffsetOuter.Px())
-	bg := p.Control.Secondary
-	if b.Hovered() || b.Pressed() {
-		bg = p.Control.SecondaryHover
-	}
-	return b.Background(bg).Border(token.BorderWidth.Px(), p.Control.ButtonBorder).Children(func() {
-		token.TextBody.WholeText(c, label).TextColor(p.Control.SecondaryText).SingleLine()
+		t.Dismiss()
 	})
 }
 
-func closeToast(c *ui.Context, p *token.Palette, parts ui.ToastParts) ui.Element {
-	b := parts.CloseButton().Size(token.IconButtonSize.Px(), token.IconButtonSize.Px()).Radius(token.RadiusControl.Px()).Center().Shrink(0).
+func styleToastButton(p *token.Palette, b ui.Element, label string) ui.Element {
+	return b.Style(toastButton, s.Background(p.Control.Secondary), s.BorderColor(p.Control.ButtonBorder),
+		s.Hover(s.Background(p.Control.SecondaryHover)), s.Pressed(s.Background(p.Control.SecondaryHover))).
+		Label(label).FocusRingOffset(token.FocusRingOffsetOuter.Px()).Children(func() {
+		token.TextBody.WholeText(label).Style(s.TextColor(p.Control.SecondaryText), s.SingleLine(true))
+	})
+}
+
+func closeToast(p *token.Palette, t ui.ToastParts) ui.Element {
+	b := t.CloseButton().Style(closeToastShape, s.Hover(s.Background(p.Control.Hover)), s.Pressed(s.Background(p.Control.Pressed))).
 		Label(closeToastLabel)
-	action.Tooltip(c, b, closeToastLabel)
-	return b.Background(p.Fill(b.Hovered(), b.Pressed())).Children(func() {
-		ui.Icon(c, icons.Close).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Icon)
+	action.Tooltip(b, closeToastLabel)
+	return b.Children(func() {
+		ui.Icon(icons.Close).Style(iconShape, s.TextColor(p.Icon))
 	})
 }

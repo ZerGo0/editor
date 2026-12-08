@@ -1,6 +1,8 @@
 package field
 
 import (
+	"unicode/utf8"
+
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
@@ -11,38 +13,41 @@ const clearLabel = "Clear"
 
 type SearchOptions struct {
 	Placeholder string
-	Error       string
+	Error       func() string
 	Toggles     []Toggle
-	Disabled    bool
+	Disabled    func() bool
 	AutoFocus   bool
 	NoIcon      bool
 	ID          string
 }
 
-func SearchInput(c *ui.Context, label string, query *string, o SearchOptions) ui.Element {
-	p := token.Of(c)
+func SearchInput(label string, query *ui.Signal[string], o SearchOptions) *ui.TextInputElement {
 	f := frame{label: label, error: o.Error, toggles: o.Toggles, disabled: o.Disabled}
 	if !o.NoIcon {
 		f.leading = icons.Search
 	}
 	f.trailing = func() {
-		if *query == "" {
-			return
-		}
-		if action.IconButton(c, icons.Close, clearLabel+" "+label, action.IconOptions{Tooltip: clearLabel, Keys: "Esc"}).Clicked() {
-			*query = ""
-		}
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			action.IconButton(icons.Close, clearLabel+" "+label, action.IconOptions{Tooltip: clearLabel, Keys: "Esc"}).OnClick(func() { query.Set("") })
+		})
 	}
-	in := f.build(c, p, false, func() ui.Element {
-		in := ui.TextInputBase(c.Key(keyOf(o.ID, label)), query).Placeholder(o.Placeholder).Search()
+	var in *ui.TextInputElement
+	f.build(token.Of(), false, func() ui.Element {
+		in = ui.TextInputBase(query).Placeholder(o.Placeholder).Search()
+		in.Key(keyOf(o.ID, label))
 		dropSwallowed(in, query)
 		if o.AutoFocus {
 			in.AutoFocus()
 		}
-		return in
+		in.OnKey(func(k ui.KeyEvent) bool {
+			text := query.Peek()
+			if k.Key != ui.KeyEscape || k.Mods != 0 || text == "" {
+				return false
+			}
+			in.ReplaceText(0, utf8.RuneCountInString(text), "")
+			return true
+		})
+		return in.Element
 	})
-	if *query != "" && in.Shortcut(0, ui.KeyEscape) {
-		in.ReplaceText(0, len([]rune(*query)), "")
-	}
 	return in
 }

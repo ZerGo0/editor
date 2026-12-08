@@ -3,6 +3,7 @@ package picker
 import (
 	"github.com/ZerGo0/editor/internal/design/focus"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,63 +14,67 @@ type Shortcut struct {
 }
 
 type DialogOptions struct {
-	Label      string
-	ID         string
-	Layout     *Layout
+	Layout     *ui.Signal[Layout]
 	Shortcuts  []Shortcut
 	WindowKeys focus.Keys
+	OnClose    func()
 }
 
-func Dialog(c *ui.Context, o DialogOptions, body func()) (closed bool) {
-	p := token.Of(c)
-	focus.Return(c, "picker-dialog:"+o.ID)
-	ui.Overlay(c, func() {
-		back := ui.Column(c.Key("picker-dialog:" + o.ID)).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Justify(ui.Center).Modal()
+var (
+	backdropShape    = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center))
+	panelShape       = s.Of(s.Margin(token.GapControl.Px()), s.Width(s.Fill), s.Padding(token.PadPopover.Px()), s.Gap(token.PadPopover.Px()), s.Radius(token.RadiusPopover.Px()), s.BorderWidth(token.BorderWidth.Px()), s.ZIndex(token.LayerQuickInput.Z()))
+	headerShape      = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px()))
+	headerLeftShape  = s.Of(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(token.GapTight.Px()))
+	headerRightShape = s.Of(s.NoShrink(true), s.Align(s.Center), s.Gap(token.GapTight.Px()), s.Padding(0, token.PadInputEnd.Px()+token.BorderWidth.Px(), 0, 0))
+)
+
+func Dialog[L ui.StringValue](label L, o DialogOptions, body func()) {
+	p := token.Of()
+	closeDialog := func() {
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	}
+	ui.Overlay(func() {
+		back := ui.Column().Style(backdropShape).Modal()
 		o.WindowKeys.Watch(back)
-		win := back.Bounds()
+		win := back.Size()
 		back.Children(func() {
-			o.WindowKeys.Run(c)
-			margin := token.GapControl.Px()
-			panel := ui.Column(c).Margin(margin).FillWidth().Padding(token.PadPopover.Px()).Gap(token.PadPopover.Px()).
-				Background(p.Layer.QuickInput).Radius(token.RadiusPopover.Px()).Border(token.BorderWidth.Px(), p.Border.Widget).
-				ZIndex(token.LayerQuickInput.Z()).Role(ui.RoleDialog).Label(o.Label)
+			o.WindowKeys.Run()
+			panel := ui.Column().Style(panelShape, s.Background(p.Layer.QuickInput), s.BorderColor(p.Border.Widget)).Role(ui.RoleDialog).Label(label)
 			token.ElevationDialog.Apply(panel, p)
 			if o.Layout != nil {
-				w, h := o.Layout.frame(win)
-				panel.MaxWidth(w).Height(h).Shrink(1).MinHeight(0)
-				if x, y := o.Layout.offset(win, w, h); x != 0 || y != 0 {
-					panel.Translate(x, y)
-				}
+				place(panel, o.Layout, win)
 			} else {
-				panel.MaxWidth(token.SearchPopupWidth.Px())
-				if room := win.H - 2*margin; room > 0 {
-					panel.MaxHeight(room)
-				}
+				panel.Style(s.MaxWidth(token.SearchPopupWidth.Px()), s.MaxHeight(func() float32 {
+					return max(win.Get().Height-2*token.GapControl.Px(), 0)
+				}))
 			}
+			panel.OnPressOutside(closeDialog)
 			panel.Children(func() {
 				body()
 				if o.Layout != nil {
-					o.Layout.sashes(c, win, panel.Bounds())
+					sashes(o.Layout, win, panel)
 				}
 			})
-			for _, s := range o.Shortcuts {
-				if back.OverlayShortcut(s.Mods, s.Key) {
-					s.Run()
-				}
-			}
-			if panel.PressedOutside() || !c.WindowActive() || back.OverlayShortcut(0, ui.KeyEscape) {
-				closed = true
-			}
 		})
+		for _, sc := range o.Shortcuts {
+			back.OverlayShortcut(sc.Mods, sc.Key, sc.Run)
+		}
+		back.OverlayShortcut(0, ui.KeyEscape, closeDialog)
 	})
-	return closed
+	ui.Watch(ui.Current().WindowActive().Get, func(active, _ bool) {
+		if !active {
+			closeDialog()
+		}
+	})
 }
 
-func Header(c *ui.Context, left, right func()) ui.Element {
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(token.GapTight.Px()).Children(left)
+func Header(left, right func()) ui.Element {
+	return ui.Row().Style(headerShape).Children(func() {
+		ui.Row().Style(headerLeftShape).Children(left)
 		if right != nil {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(token.GapTight.Px()).Padding(0, token.PadInputEnd.Px()+token.BorderWidth.Px(), 0, 0).Children(right)
+			ui.Row().Style(headerRightShape).Children(right)
 		}
 	})
 }

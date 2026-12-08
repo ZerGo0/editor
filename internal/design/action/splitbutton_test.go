@@ -8,8 +8,8 @@ import (
 
 func TestWideSplitButtonFillsWidth(t *testing.T) {
 	const width, height = 400, 100
-	tt := ui.NewTester(func(c *ui.Context) {
-		SplitButton(c, "Commit", SplitOptions{Variant: Primary, Wide: true, Menu: func(m *ui.Menu) { Item(m, "Commit and Push", ItemOptions{}) }})
+	tt := ui.NewTester(func() {
+		SplitButton("Commit", SplitOptions{Variant: Primary, Wide: true, Menu: func(m *ui.Menu) { Item(m, "Commit and Push", ItemOptions{}) }})
 	}, width, height)
 	info, ok := tt.AccessByRole(ui.RoleGroup, "Commit")
 	if !ok {

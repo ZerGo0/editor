@@ -1,10 +1,21 @@
 package chrome
 
 import (
+	"slices"
+
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	viewTabsShape      = s.Of(s.Height(s.Fill), s.NoShrink(true))
+	viewTabListShape   = s.Of(s.Height(s.Fill), s.Align(s.Stretch), s.Gap(token.GapTight.Px()), s.NoShrink(true))
+	viewTabShape       = s.Of(s.Height(s.Fill), s.Padding(0, token.PadControlX.Px()), s.Gap(token.GapRowIcon.Px()), s.Align(s.Center), s.NoShrink(true))
+	viewIndicatorShape = s.Of(s.Position(s.Absolute), s.Left(token.PadControlX.Px()), s.Right(token.PadControlX.Px()), s.Bottom(0),
+		s.Height(token.IndicatorWidth.Px()))
 )
 
 type ViewTab struct {
@@ -13,34 +24,26 @@ type ViewTab struct {
 	Badge int
 }
 
-func ViewTabs(c *ui.Context, label string, selected *int, tabs []ViewTab) ui.Element {
-	p := token.Of(c)
-	parts := ui.TabsBase(c, selected, len(tabs))
-	shown := ui.Local(parts.List, "shown", func() int { return noTab })
-	parts.List.FillHeight().AlignItems(ui.Stretch).Gap(token.GapTight.Px()).Shrink(0).Label(label).Children(func() {
-		for i, t := range tabs {
-			tab := parts.Tab(i).FillHeight().Padding(0, token.PadControlX.Px()).Gap(token.GapRowIcon.Px()).AlignItems(ui.Center).Shrink(0).
-				Label(t.Title).FocusRingOffset(-token.FocusRingWidth.Px())
-			action.Tooltip(c, tab, action.Hint(t.Title, t.Keys))
-			color := p.Text.Secondary
-			if i == *selected || tab.Hovered() {
-				color = p.Text.Primary
-			}
-			if i == *selected && *shown != i {
-				tab.ScrollIntoView()
-			}
-			tab.Children(func() {
-				token.TextCaption.WholeText(c, token.TextTitle.Format(t.Title)).TextColor(color).SingleLine().AccessHidden(true)
+func ViewTabs(label string, selected *ui.Signal[int], tabs func() []ViewTab, onSelect func(i int)) ui.Element {
+	p := token.Of()
+	all := ui.NewMemoFunc(tabs, slices.Equal[[]ViewTab])
+	l := newTabList(selected, true)
+	return l.host(func() int { return len(all.Get()) }, onSelect, func(list ui.Element) {
+		list.Style(viewTabListShape).Label(label)
+	}, func(tab ui.Element, i int) {
+		vt := ui.NewMemo(func() ViewTab { return itemAt(all, i) })
+		strong := s.TextColor(p.Text.Primary)
+		tab.Style(viewTabShape, s.TextColor(p.Text.Secondary), s.Hover(strong), s.Checked(strong)).
+			Label(func() string { return vt.Get().Title }).FocusRingOffset(-token.FocusRingWidth.Px())
+		action.Tooltip(tab, func() string { return action.Hint(vt.Get().Title, vt.Get().Keys) })
+		tab.Children(func() {
+			ui.DynamicOn(vt.Get, func(t ViewTab) {
+				token.TextCaption.WholeText(token.TextTitle.Format(t.Title)).Style(s.SingleLine(true)).AccessHidden(true)
 				if t.Badge > 0 {
-					badge.Count(c, t.Badge, badge.CountOptions{Small: true})
-				}
-				if i == *selected {
-					ui.Box(c).Absolute().Left(token.PadControlX.Px()).Right(token.PadControlX.Px()).Bottom(0).
-						Height(token.IndicatorWidth.Px()).Background(p.Accent.Base)
+					badge.Count(t.Badge, badge.CountOptions{Small: true})
 				}
 			})
-		}
-	})
-	*shown = *selected
-	return parts.List
+			ui.Box().Style(viewIndicatorShape, s.Background(p.Accent.Base), s.Invisible(func() bool { return selected.Get() != i }))
+		})
+	}).Style(viewTabsShape)
 }

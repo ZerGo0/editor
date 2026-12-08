@@ -2,58 +2,74 @@ package design
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func Text(c *ui.Context, s string, style token.TextStyle) ui.Element {
-	p := token.Of(c)
+var (
+	viewBodyShape = s.Of(s.Width(s.Fill), s.Padding(token.GapStack.Px(), token.PadView.Px()), s.Gap(token.GapStack.Px()))
+	pageShape     = s.Of(s.Width(s.Fill), s.Padding(token.PadView.Px()), s.Gap(token.GapSection.Px()))
+	formShape     = s.Of(s.Width(s.Fill), s.Gap(token.GapGroup.Px()))
+	settingShape  = s.Of(s.Width(s.Fill), s.Gap(token.GapInline.Px()))
+	fillShape     = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+)
+
+func Text[V string | func() string](v V, style token.TextStyle) ui.Element {
+	p := token.Of()
 	color := p.Text.Primary
 	if style.Muted() {
 		color = p.Text.Secondary
 	}
-	el := style.Apply(ui.Text(c, style.Format(s))).TextColor(color)
+	var el ui.Element
+	switch text := any(v).(type) {
+	case string:
+		el = ui.Text(style.Format(text))
+	case func() string:
+		el = ui.Text(func() string { return style.Format(text()) })
+	}
+	el.Style(style.Attr(), s.TextColor(color))
 	if style == token.TextHeading || style == token.TextTitle {
 		el.Role(ui.RoleHeading)
 	}
 	return el
 }
 
-func Stack(c *ui.Context, gap token.Space, body func()) ui.Element {
-	return ui.Column(c).FillWidth().Gap(gap.Px()).Children(body)
+func Stack(gap token.Space, body func()) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(gap.Px())).Children(body)
 }
 
-func Inline(c *ui.Context, gap token.Space, body func()) ui.Element {
-	return ui.Row(c).AlignItems(ui.Center).Gap(gap.Px()).Children(body)
+func Inline(gap token.Space, body func()) ui.Element {
+	return ui.Row().Style(s.Align(s.Center), s.Gap(gap.Px())).Children(body)
 }
 
-func Spacer(c *ui.Context) ui.Element {
-	return ui.Box(c).Grow(1)
+func Spacer() ui.Element {
+	return ui.Box().Style(s.Grow(1))
 }
 
-func ViewBody(c *ui.Context, body func()) ui.Element {
-	return ui.Column(c).FillWidth().Padding(token.GapStack.Px(), token.PadView.Px()).Gap(token.GapStack.Px()).Children(body)
+func ViewBody(body func()) ui.Element {
+	return ui.Column().Style(viewBodyShape).Children(body)
 }
 
-func Page(c *ui.Context, title string, body func()) ui.Element {
-	scroll := ui.Scroll(c).Fill().Label(title)
+func Page(title string, body func()) ui.Element {
+	scroll := ui.ScrollView().Style(fillShape).Label(title)
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Padding(token.PadView.Px()).Gap(token.GapSection.Px()).Children(func() {
-			Text(c, title, token.TextHeading)
+		ui.Column().Style(pageShape).Children(func() {
+			Text(title, token.TextHeading)
 			body()
 		})
 	})
 	return scroll
 }
 
-func Form(c *ui.Context, label string, body func()) ui.Element {
-	return ui.Column(c).FillWidth().Gap(token.GapGroup.Px()).Role(ui.RoleGroup).Label(label).Children(body)
+func Form(label string, body func()) ui.Element {
+	return ui.Column().Style(formShape).Role(ui.RoleGroup).Label(label).Children(body)
 }
 
-func Setting(c *ui.Context, title, description string, control func()) ui.Element {
-	return ui.Column(c).FillWidth().Gap(token.GapInline.Px()).Role(ui.RoleGroup).Label(title).Children(func() {
-		Text(c, title, token.TextStrong)
+func Setting(title, description string, control func()) ui.Element {
+	return ui.Column().Style(settingShape).Role(ui.RoleGroup).Label(title).Children(func() {
+		Text(title, token.TextStrong)
 		if description != "" {
-			Text(c, description, token.TextParagraph).Wrap()
+			Text(description, token.TextParagraph)
 		}
 		control()
 	})

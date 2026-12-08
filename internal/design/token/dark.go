@@ -1,9 +1,9 @@
 package token
 
-import "github.com/egoist/mygo/ui"
+import s "github.com/egoist/mygo/style"
 
 func darkPalette() Palette {
-	h := ui.Hex
+	h := s.Hex
 	return Palette{
 		Dark: true,
 		Layer: Layers{
@@ -145,9 +145,9 @@ func darkPalette() Palette {
 	}
 }
 
-func avatarPalette() [avatarColors]ui.Color {
-	h := ui.Hex
-	return [avatarColors]ui.Color{
+func avatarPalette() [avatarColors]s.Color {
+	h := s.Hex
+	return [avatarColors]s.Color{
 		h("#0063B1"), h("#7A3FD6"), h("#A3008F"), h("#00796B"),
 		h("#A34A00"), h("#2E7D32"), h("#C62828"), h("#4C5BB0"),
 	}

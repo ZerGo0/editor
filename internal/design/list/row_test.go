@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,13 +21,13 @@ const (
 
 func fixedName(int) string { return rowName }
 
+func index(i int) int { return i }
+
 func TestLongNameTruncatesBeforeTrailing(t *testing.T) {
-	var natural float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		natural, _ = c.MeasureText(0, ui.Span{Text: longName, Size: token.TextBody.Px()})
-		selected := -1
-		View(c, &ui.ListState{Selected: &selected}, 1, ViewOptions{Label: "Changes", RowLabel: fixedName}, func(int) Item {
-			return Item{Label: longName, Trailing: func(c *ui.Context) { ui.Text(c, trailingText) }}
+	natural := ui.ShapeText(longName, s.FontSize(token.TextBody.Px()), 0).Width
+	tt := ui.NewTester(func() {
+		View([]int{0}, index, ViewOptions[int, int]{Label: "Changes", RowLabel: fixedName, Select: ui.NewSignal(-1)}, func(int) Item {
+			return Item{Label: longName, Trailing: func() { ui.Text(trailingText) }}
 		})
 	}, narrowWidth, testHeight)
 	tt.Frame()
@@ -51,9 +52,10 @@ func TestLongNameTruncatesBeforeTrailing(t *testing.T) {
 
 func asideRow(t *testing.T, label, aside string) (name, side ui.Rect) {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		selected := -1
-		View(c, &ui.ListState{Selected: &selected}, 1, ViewOptions{Label: "Matches", RowLabel: fixedName}, func(int) Item { return Item{Label: label, Aside: aside} })
+	tt := ui.NewTester(func() {
+		View([]int{0}, index, ViewOptions[int, int]{Label: "Matches", RowLabel: fixedName, Select: ui.NewSignal(-1)}, func(int) Item {
+			return Item{Label: label, Aside: aside}
+		})
 	}, asideWidth, testHeight)
 	tt.Frame()
 	var ok bool

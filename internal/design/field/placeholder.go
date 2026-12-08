@@ -9,18 +9,17 @@ import (
 
 const placeholderEllipsis = "…"
 
-func oneLinePlaceholder(c *ui.Context, text string, room float32) (string, bool) {
-	if text == "" || room <= 0 || textWidth(c, text) <= room {
-		return text, false
+func oneLinePlaceholder(text string, room float32) string {
+	if text == "" || room <= 0 || textWidth(text) <= room {
+		return text
 	}
 	runes := []rune(text)
 	fit := sort.Search(len(runes), func(n int) bool {
-		return textWidth(c, string(runes[:n+1])+placeholderEllipsis) > room
+		return textWidth(string(runes[:n+1])+placeholderEllipsis) > room
 	})
-	return string(runes[:fit]) + placeholderEllipsis, true
+	return string(runes[:fit]) + placeholderEllipsis
 }
 
-func textWidth(c *ui.Context, s string) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: s, Size: token.TextBody.Px(), Weight: token.TextBody.Weight()})
-	return w
+func textWidth(s string) float32 {
+	return ui.ShapeText(s, token.TextBody.Attr(), 0).Width
 }

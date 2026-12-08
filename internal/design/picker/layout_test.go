@@ -22,34 +22,40 @@ const (
 )
 
 type layoutHarness struct {
-	layout  Layout
-	results ResultsState
+	layout  *ui.Signal[Layout]
+	results *ResultsState
 	closed  bool
 	preview bool
 	grip    bool
 }
 
-func (h *layoutHarness) view(c *ui.Context) {
+func newLayout(l Layout) *layoutHarness {
+	h := &layoutHarness{layout: ui.NewSignal(l), results: NewResultsState()}
 	rows := make([]Row, 40)
 	for i := range rows {
 		rows[i] = Row{Item: list.Item{Label: "row"}}
 	}
-	if Dialog(c, DialogOptions{Label: layoutLabel, ID: "layout", Layout: &h.layout}, func() {
+	h.results.Clamp(rows)
+	return h
+}
+
+func noPreview() string { return "No preview" }
+
+func (h *layoutHarness) view() {
+	Dialog(layoutLabel, DialogOptions{Layout: h.layout, OnClose: func() { h.closed = true }}, func() {
 		if h.grip {
-			h.layout.Grip(Header(c, func() { ui.Text(c, headerText) }, nil).Role(ui.RoleGroup).Label(headerLabel))
+			Grip(h.layout, Header(func() { ui.Text(headerText) }, nil).Role(ui.RoleGroup).Label(headerLabel))
 		}
-		Results(c, &h.results, rows, ResultsOptions{Label: resultsLabel, Fill: true})
+		Results(h.results, ResultsOptions{Label: resultsLabel, Fill: true})
 		if h.preview {
-			Preview(c, nil, PreviewOptions{Label: previewLabel, Message: "No preview", Layout: &h.layout, Results: &h.results})
+			Preview(nil, PreviewOptions{Label: previewLabel, Message: noPreview, Layout: h.layout, Results: h.results})
 		}
-	}) {
-		h.closed = true
-	}
+	})
 }
 
 func newLayoutTester(t *testing.T, h *layoutHarness, w, ht int) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(h.view, w, ht)
+	tt := ui.NewTester(h.view, float32(w), float32(ht))
 	tt.Frame()
 	tt.Frame()
 	return tt
@@ -73,19 +79,24 @@ func drag(t *testing.T, tt *ui.Tester, name string, dx, dy float32) {
 		t.Fatalf("no splitter %q", name)
 	}
 	x, y := a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2
-	tt.Press(x, y)
-	tt.Move(x+dx/2, y+dy/2)
+	pull(tt, x, y, dx, dy)
+}
+
+func pull(tt *ui.Tester, x, y, dx, dy float32) {
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x+dx, y+dy)
+	tt.MoveTo(ui.Point{X: x + dx/2, Y: y + dy/2})
 	tt.Frame()
-	tt.Release(x+dx, y+dy)
+	tt.MoveTo(ui.Point{X: x + dx, Y: y + dy})
+	tt.Frame()
+	tt.Release(ui.Point{X: x + dx, Y: y + dy})
 	tt.Frame()
 	tt.Frame()
 }
 
 func TestDialogOpensCenteredInTheWindowOnWholePixels(t *testing.T) {
 	for _, size := range [][2]int{{1000, 900}, {1280, 800}, {1001, 701}, {1440, 877}} {
-		h := &layoutHarness{}
+		h := newLayout(Layout{})
 		tt := newLayoutTester(t, h, size[0], size[1])
 		r := dialogRect(t, tt)
 		win := ui.Rect{W: float32(size[0]), H: float32(size[1])}
@@ -107,7 +118,7 @@ func TestDialogOpensCenteredInTheWindowOnWholePixels(t *testing.T) {
 func TestDialogStaysInsideSmallWindows(t *testing.T) {
 	margin := token.GapControl.Px()
 	for _, size := range [][2]int{{600, 400}, {500, 300}, {320, 240}} {
-		h := &layoutHarness{}
+		h := newLayout(Layout{})
 		tt := newLayoutTester(t, h, size[0], size[1])
 		r := dialogRect(t, tt)
 		if r.X < margin || r.Y < margin || r.X+r.W > float32(size[0])-margin || r.Y+r.H > float32(size[1])-margin {
@@ -117,17 +128,17 @@ func TestDialogStaysInsideSmallWindows(t *testing.T) {
 }
 
 func TestDialogUsesItsSavedSizeWithinTheLimits(t *testing.T) {
-	h := &layoutHarness{layout: Layout{Width: 700, Height: 400}}
+	h := newLayout(Layout{Width: 700, Height: 400})
 	tt := newLayoutTester(t, h, 1000, 900)
 	if r := dialogRect(t, tt); r.W != 700 || r.H != 400 || r.X != 150 || r.Y != 250 {
 		t.Fatalf("dialog %+v, want 700x400 at 150,250", r)
 	}
-	h = &layoutHarness{layout: Layout{Width: 100, Height: 50}}
+	h = newLayout(Layout{Width: 100, Height: 50})
 	tt = newLayoutTester(t, h, 1000, 900)
 	if r := dialogRect(t, tt); r.W != token.SearchPopupMinWidth.Px() || r.H != token.SearchPopupMinHeight.Px() {
 		t.Fatalf("dialog %+v, want the minimum size", r)
 	}
-	h = &layoutHarness{layout: Layout{Width: 5000, Height: 5000}}
+	h = newLayout(Layout{Width: 5000, Height: 5000})
 	tt = newLayoutTester(t, h, 1000, 900)
 	if r := dialogRect(t, tt); r.W > 1000-2*token.GapControl.Px() || r.H > 900-2*token.GapControl.Px() {
 		t.Fatalf("dialog %+v is larger than the window", r)
@@ -148,33 +159,33 @@ func TestDraggingEdgesResizesTheDialog(t *testing.T) {
 		{"Top Left", -dragStep, -dragStep, 2 * dragStep, 2 * dragStep},
 	}
 	for _, tc := range cases {
-		h := &layoutHarness{layout: Layout{Width: 600, Height: 400}}
+		h := newLayout(Layout{Width: 600, Height: 400})
 		tt := newLayoutTester(t, h, 1000, 900)
 		drag(t, tt, resizeLabel+tc.name, tc.dx, tc.dy)
-		if h.layout.Width != 600+tc.dw || h.layout.Height != 400+tc.dh {
-			t.Errorf("%s: layout %+v, want %dx%d", tc.name, h.layout, 600+tc.dw, 400+tc.dh)
+		if h.layout.Peek().Width != 600+tc.dw || h.layout.Peek().Height != 400+tc.dh {
+			t.Errorf("%s: layout %+v, want %dx%d", tc.name, h.layout.Peek(), 600+tc.dw, 400+tc.dh)
 		}
 		if h.closed {
 			t.Errorf("%s: dragging an edge closed the dialog", tc.name)
 		}
 		r := dialogRect(t, tt)
-		if r.W != float32(h.layout.Width) || r.H != float32(h.layout.Height) {
-			t.Errorf("%s: dialog %+v does not follow the layout %+v", tc.name, r, h.layout)
+		if r.W != float32(h.layout.Peek().Width) || r.H != float32(h.layout.Peek().Height) {
+			t.Errorf("%s: dialog %+v does not follow the layout %+v", tc.name, r, h.layout.Peek())
 		}
 	}
 }
 
 func TestResizeStopsAtTheMinimumAndTheWindow(t *testing.T) {
-	h := &layoutHarness{layout: Layout{Width: 600, Height: 400}}
+	h := newLayout(Layout{Width: 600, Height: 400})
 	tt := newLayoutTester(t, h, 1000, 900)
 	drag(t, tt, resizeLabel+"Bottom Right", -hugeDrag, -hugeDrag)
-	if h.layout.Width != int(token.SearchPopupMinWidth.Px()) || h.layout.Height != int(token.SearchPopupMinHeight.Px()) {
-		t.Fatalf("layout %+v, want the minimum size", h.layout)
+	if h.layout.Peek().Width != int(token.SearchPopupMinWidth.Px()) || h.layout.Peek().Height != int(token.SearchPopupMinHeight.Px()) {
+		t.Fatalf("layout %+v, want the minimum size", h.layout.Peek())
 	}
 	drag(t, tt, resizeLabel+"Bottom Right", hugeDrag, hugeDrag)
 	maxW, maxH := 1000-2*int(token.GapControl.Px()), 900-2*int(token.GapControl.Px())
-	if h.layout.Width != maxW || h.layout.Height != maxH {
-		t.Fatalf("layout %+v, want the window size %dx%d", h.layout, maxW, maxH)
+	if h.layout.Peek().Width != maxW || h.layout.Peek().Height != maxH {
+		t.Fatalf("layout %+v, want the window size %dx%d", h.layout.Peek(), maxW, maxH)
 	}
 	if r := dialogRect(t, tt); r.X < token.GapControl.Px() || r.Y < token.GapControl.Px() {
 		t.Fatalf("dialog %+v leaves the window", r)
@@ -182,32 +193,33 @@ func TestResizeStopsAtTheMinimumAndTheWindow(t *testing.T) {
 }
 
 func TestPreviewSplitterMovesWithinLimits(t *testing.T) {
-	h := &layoutHarness{layout: Layout{Width: 700, Height: 600}, preview: true}
+	h := newLayout(Layout{Width: 700, Height: 600})
+	h.preview = true
 	tt := newLayoutTester(t, h, 1000, 900)
 	pane, ok := tt.AccessByRole(ui.RoleGroup, previewLabel)
 	if !ok || pane.Bounds.H != token.SearchPreviewHeight.Px() {
 		t.Fatalf("preview %+v, want the default height %v", pane.Bounds, token.SearchPreviewHeight.Px())
 	}
 	drag(t, tt, "Resize "+previewLabel, 0, -dragStep)
-	if want := int(token.SearchPreviewHeight.Px()) + dragStep; h.layout.Preview != want {
-		t.Fatalf("preview height %d, want %d", h.layout.Preview, want)
+	if want := int(token.SearchPreviewHeight.Px()) + dragStep; h.layout.Peek().Preview != want {
+		t.Fatalf("preview height %d, want %d", h.layout.Peek().Preview, want)
 	}
 	if h.closed {
 		t.Fatal("dragging the splitter closed the dialog")
 	}
 	drag(t, tt, "Resize "+previewLabel, 0, hugeDrag)
-	if h.layout.Preview != int(token.PaneMinHeight.Px()) {
-		t.Fatalf("preview height %d, want the minimum %v", h.layout.Preview, token.PaneMinHeight.Px())
+	if h.layout.Peek().Preview != int(token.PaneMinHeight.Px()) {
+		t.Fatalf("preview height %d, want the minimum %v", h.layout.Peek().Preview, token.PaneMinHeight.Px())
 	}
 	drag(t, tt, "Resize "+previewLabel, 0, -hugeDrag)
-	results := h.results.height
-	if results < token.PaneMinHeight.Px() || h.layout.Preview <= int(token.SearchPreviewHeight.Px()) {
-		t.Fatalf("preview height %d leaves %v px for the results", h.layout.Preview, results)
+	results := h.results.height()
+	if results < token.PaneMinHeight.Px() || h.layout.Peek().Preview <= int(token.SearchPreviewHeight.Px()) {
+		t.Fatalf("preview height %d leaves %v px for the results", h.layout.Peek().Preview, results)
 	}
 }
 
 func TestPreviewSplitterIsAbsentWithoutALayout(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { Preview(c, nil, PreviewOptions{Label: previewLabel, Message: "No preview"}) }, testWidth, testHeight)
+	tt := ui.NewTester(func() { Preview(nil, PreviewOptions{Label: previewLabel, Message: noPreview}) }, testWidth, testHeight)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleSplitter, "Resize "+previewLabel); ok {
 		t.Fatal("a preview without a layout has a splitter")
@@ -220,25 +232,17 @@ func dragHeader(t *testing.T, tt *ui.Tester, dx, dy float32) {
 	if !ok {
 		t.Fatal("no header")
 	}
-	x, y := a.Bounds.X+a.Bounds.W-edgeTolerance-dragStep, a.Bounds.Y+a.Bounds.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	tt.Move(x+dx/2, y+dy/2)
-	tt.Frame()
-	tt.Move(x+dx, y+dy)
-	tt.Frame()
-	tt.Release(x+dx, y+dy)
-	tt.Frame()
-	tt.Frame()
+	pull(tt, a.Bounds.X+a.Bounds.W-edgeTolerance-dragStep, a.Bounds.Y+a.Bounds.H/2, dx, dy)
 }
 
 func TestDraggingTheHeaderMovesTheDialogInsideTheWindow(t *testing.T) {
-	h := &layoutHarness{layout: Layout{Width: 600, Height: 400}, grip: true}
+	h := newLayout(Layout{Width: 600, Height: 400})
+	h.grip = true
 	tt := newLayoutTester(t, h, 1000, 900)
 	start := dialogRect(t, tt)
 	dragHeader(t, tt, moveX, moveY)
-	if h.layout.X != moveX || h.layout.Y != moveY || h.closed {
-		t.Fatalf("layout %+v closed %v, want the dialog moved by %d, %d", h.layout, h.closed, moveX, moveY)
+	if h.layout.Peek().X != moveX || h.layout.Peek().Y != moveY || h.closed {
+		t.Fatalf("layout %+v closed %v, want the dialog moved by %d, %d", h.layout.Peek(), h.closed, moveX, moveY)
 	}
 	if r := dialogRect(t, tt); r.X != start.X+moveX || r.Y != start.Y+moveY {
 		t.Fatalf("dialog %+v, want it moved from %+v", r, start)
@@ -250,12 +254,11 @@ func TestDraggingTheHeaderMovesTheDialogInsideTheWindow(t *testing.T) {
 	}
 	a, _ := tt.AccessByRole(ui.RoleGroup, headerLabel)
 	x, y := a.Bounds.X+a.Bounds.W-edgeTolerance-dragStep, a.Bounds.Y+a.Bounds.H/2
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	tt.Frame()
 	tt.Frame()
-	if h.layout.X != 0 || h.layout.Y != 0 {
-		t.Fatalf("layout %+v after a double click, want the dialog centered", h.layout)
+	if h.layout.Peek().X != 0 || h.layout.Peek().Y != 0 {
+		t.Fatalf("layout %+v after a double click, want the dialog centered", h.layout.Peek())
 	}
 	if r := dialogRect(t, tt); r != start {
 		t.Fatalf("dialog %+v after a double click, want %+v", r, start)
@@ -263,7 +266,7 @@ func TestDraggingTheHeaderMovesTheDialogInsideTheWindow(t *testing.T) {
 }
 
 func TestSavedPositionIsKeptInsideASmallerWindow(t *testing.T) {
-	h := &layoutHarness{layout: Layout{Width: 600, Height: 400, X: hugeDrag, Y: -hugeDrag}}
+	h := newLayout(Layout{Width: 600, Height: 400, X: hugeDrag, Y: -hugeDrag})
 	tt := newLayoutTester(t, h, 800, 600)
 	margin := token.GapControl.Px()
 	if r := dialogRect(t, tt); r.X+r.W != 800-margin || r.Y != margin {

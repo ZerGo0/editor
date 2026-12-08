@@ -2,6 +2,7 @@ package action
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,53 +19,56 @@ type ButtonOptions struct {
 	Icon     *ui.SVG
 	Keys     string
 	Tooltip  string
-	Disabled bool
+	Disabled func() bool
 	Small    bool
 	ID       string
 }
 
-func Button(c *ui.Context, label string, o ButtonOptions) ui.Element {
-	p := token.Of(c)
-	height, padX := token.ControlHeight.Px(), token.PadButtonX.Px()
+var (
+	buttonShape = s.Of(s.Height(token.ControlHeight.Px()), s.Padding(0, token.PadButtonX.Px()), s.Gap(token.GapInline.Px()),
+		s.Radius(token.RadiusControl.Px()), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	smallButtonShape = s.Of(buttonShape, s.Height(token.ControlHeightSmall.Px()), s.Padding(0, token.PadControlX.Px()))
+)
+
+func Button(label string, o ButtonOptions) ui.Element {
+	shape := buttonShape
 	if o.Small {
-		height, padX = token.ControlHeightSmall.Px(), token.PadControlX.Px()
+		shape = smallButtonShape
 	}
-	b := ui.ButtonBase(c.Key(keyOf(o.ID, label))).Height(height).Padding(0, padX).Gap(token.GapInline.Px()).
-		Radius(token.RadiusControl.Px()).Center().Shrink(0).Label(label).Disabled(o.Disabled).FocusRingOffset(token.FocusRingOffsetOuter.Px())
-	colors := variantColors(p, o.Variant, b.Hovered(), b.Pressed())
-	b.Background(colors.bg).Border(token.BorderWidth.Px(), colors.border)
+	b := ui.ButtonBase().Key(keyOf(o.ID, label)).Style(shape, colorsOf(token.Of(), o.Variant).look()).Label(label).
+		FocusRingOffset(token.FocusRingOffsetOuter.Px())
+	disable(b, o.Disabled)
 	if tip := tooltipText(label, o.Tooltip, o.Keys); tip != label {
-		Tooltip(c, b, tip)
+		Tooltip(b, tip)
 	}
-	b.Children(func() { buttonContent(c, o.Icon, label, colors.fg) })
-	return b
+	return b.Children(func() { buttonContent(o.Icon, label) })
 }
 
-func buttonContent(c *ui.Context, icon *ui.SVG, label string, fg ui.Color) {
+func buttonContent(icon *ui.SVG, label string) {
 	if icon != nil {
-		glyph(c, icon, fg).Shrink(0)
+		glyph(icon).Style(s.NoShrink(true))
 	}
-	token.TextBody.WholeText(c, label).TextColor(fg).SingleLine()
+	token.TextBody.WholeText(label).Style(s.SingleLine(true))
 }
 
-type buttonColors struct{ bg, fg, border ui.Color }
+type buttonColors struct{ bg, hover, pressed, fg, border s.Color }
 
-func variantColors(p *token.Palette, v Variant, hovered, pressed bool) buttonColors {
+func colorsOf(p *token.Palette, v Variant) buttonColors {
 	switch v {
 	case Primary:
-		bg := p.Accent.Base
-		if hovered || pressed {
-			bg = p.Accent.Hover
-		}
-		return buttonColors{bg, p.Accent.Text, p.Control.ButtonBorder}
+		return buttonColors{p.Accent.Base, p.Accent.Hover, p.Accent.Hover, p.Accent.Text, p.Control.ButtonBorder}
 	case Ghost:
-		return buttonColors{p.Fill(hovered, pressed), p.Text.Primary, ui.Transparent}
+		return buttonColors{s.Transparent, p.Control.Hover, p.Control.Pressed, p.Text.Primary, s.Transparent}
 	}
-	bg := p.Control.Secondary
-	if hovered || pressed {
-		bg = p.Control.SecondaryHover
-	}
-	return buttonColors{bg, p.Control.SecondaryText, p.Control.ButtonBorder}
+	return buttonColors{p.Control.Secondary, p.Control.SecondaryHover, p.Control.SecondaryHover, p.Control.SecondaryText, p.Control.ButtonBorder}
+}
+
+func (c buttonColors) look() s.Attr {
+	return s.Of(s.Background(c.bg), s.BorderWidth(token.BorderWidth.Px()), s.BorderColor(c.border), s.TextColor(c.fg), c.states())
+}
+
+func (c buttonColors) states() s.Attr {
+	return s.Of(s.Hover(s.Background(c.hover)), s.Pressed(s.Background(c.pressed)))
 }
 
 func tooltipText(label, tooltip, keys string) string {
