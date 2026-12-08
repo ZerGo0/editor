@@ -71,6 +71,7 @@ func findNewline(d *Doc, off int64) int64 {
 	if off+int64(len(w)) >= size {
 		return size
 	}
+	d.IndexTo(off + maxLineScan)
 	if l, ok := d.LineOf(off); ok {
 		if s, ok := d.LineStart(l + 1); ok && s > off {
 			return s - 1
@@ -84,6 +85,7 @@ func findNewline(d *Doc, off int64) int64 {
 			return pos + int64(i)
 		}
 	}
+	d.IndexAll()
 	return -1
 }
 
@@ -119,6 +121,7 @@ func lineStartOf(d *Doc, off int64) int64 {
 	if lo == 0 {
 		return 0
 	}
+	d.IndexTo(off + 1)
 	if l, ok := d.LineOf(off); ok {
 		if s, ok := d.LineStart(l); ok {
 			return s

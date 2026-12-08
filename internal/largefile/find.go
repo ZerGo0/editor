@@ -3,6 +3,7 @@ package largefile
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,13 @@ const (
 	findChunk  = 1 << 20
 	maxPattern = 4096
 	asciiCase  = 'a' - 'A'
+
+	wordBytes      = 8
+	asciiCaseShift = 2
+	highBits       = 0x8080808080808080
+	lowSevenBits   = 0x7f7f7f7f7f7f7f7f
+	aBias          = 0x0101010101010101 * (0x80 - 'A')
+	zBias          = 0x0101010101010101 * (0x80 - 'Z' - 1)
 )
 
 func (d *Doc) Find(ctx context.Context, from int64, pattern string, matchCase, backward bool) (start, end int64, found bool, err error) {
@@ -95,8 +103,17 @@ func (s snapshot) window(ctx context.Context, buf []byte, lo, hi int64, fold boo
 
 // TECHDEBT: Ignoring case folds ASCII letters only; fold Unicode with a rune-aware matcher if users need it.
 func lowerASCII(b []byte) {
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
+	i := 0
+	for ; i+wordBytes <= len(b); i += wordBytes {
+		v := binary.LittleEndian.Uint64(b[i:])
+		low := v & lowSevenBits
+		atLeastA := low + aBias
+		pastZ := low + zBias
+		upper := ^v & (atLeastA ^ pastZ) & highBits
+		binary.LittleEndian.PutUint64(b[i:], v|upper>>asciiCaseShift)
+	}
+	for ; i < len(b); i++ {
+		if c := b[i]; 'A' <= c && c <= 'Z' {
 			b[i] = c + asciiCase
 		}
 	}

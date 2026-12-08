@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/field"
@@ -111,6 +112,7 @@ func (s *State) findBar() {
 				s.searchNow(true)
 			}
 		}})
+		in.SetTextSelection(0, utf8.RuneCountInString(s.find.query.Peek()))
 		in.OnKey(func(k ui.KeyEvent) bool {
 			if k.Mods != 0 || k.Key != ui.KeyEscape {
 				return false

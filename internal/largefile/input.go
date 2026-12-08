@@ -117,7 +117,7 @@ func (s *State) key(mods ui.Modifiers, key ui.Key) bool {
 			}
 			s.typeText("\t")
 		case ui.KeyEscape:
-			return s.escape()
+			s.escape()
 		default:
 			return false
 		}
@@ -258,16 +258,12 @@ func (s *State) lineEnding() string {
 	return "\n"
 }
 
-func (s *State) escape() bool {
+func (s *State) escape() {
 	if s.find.open.Peek() {
 		s.closeFind()
-		return true
+		return
 	}
-	if s.Caret != s.Anchor {
-		s.Anchor = s.Caret
-		return true
-	}
-	return false
+	s.Anchor = s.Caret
 }
 
 func (s *State) moveTo(off int64, extend bool) {

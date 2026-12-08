@@ -131,5 +131,8 @@ func (d *Doc) swapBase(target string, snap snapshot) ([]*source, error) {
 	d.undo, d.redo, d.add = nil, nil, nil
 	d.lastKind = editOther
 	src.startIndex(d.notifyIndex)
+	if t.exact() {
+		src.idx.request(src.size)
+	}
 	return old, nil
 }

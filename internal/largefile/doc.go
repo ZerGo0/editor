@@ -67,6 +67,18 @@ func Open(path string) (*Doc, error) {
 	return d, nil
 }
 
+func (d *Doc) IndexTo(off int64) {
+	d.base.idx.request(off)
+}
+
+func (d *Doc) IndexAll() {
+	d.base.idx.request(d.base.size)
+}
+
+func (d *Doc) IndexPending() bool {
+	return d.base.idx.pending()
+}
+
 func openDoc(path string) (*Doc, error) {
 	src, err := openSource(path)
 	if err != nil {

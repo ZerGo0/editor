@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/ZerGo0/editor/internal/design"
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
@@ -31,6 +32,7 @@ const (
 	editorLabel      = "Large file editor"
 	measureSample    = "0"
 	newlineMarkRatio = 0.5
+	indexReach       = 32 << 20
 )
 
 type State struct {
@@ -55,6 +57,7 @@ type State struct {
 	area      ui.Element
 	wantFocus bool
 	win       *ui.Context
+	indexDue  atomic.Bool
 	rev       *ui.Signal[uint64]
 	shapes    map[string]*shaped
 	frame     frame
@@ -106,7 +109,11 @@ func View(s *State) ui.Element {
 	s.win = c
 	s.barStyle = token.ScrollbarStyle(pal)
 	s.init()
-	s.Doc.OnIndexProgress(func() { c.Post(s.changed) })
+	s.Doc.OnIndexProgress(func() {
+		if s.indexDue.CompareAndSwap(false, true) {
+			c.Post(s.indexed)
+		}
+	})
 	ui.OnCleanup(func() { s.Doc.OnIndexProgress(nil) })
 	col := ui.Column().Style(style.Grow(1)).OnKey(s.findStep)
 	col.Children(func() {
@@ -135,6 +142,21 @@ func (s *State) init() {
 		s.viewW, s.viewH = defaultViewW, defaultViewH
 	}
 	s.layout()
+}
+
+func (s *State) indexToTop() {
+	if done, _, _ := s.Doc.Indexing(); s.Top-done <= indexReach {
+		s.Doc.IndexTo(s.Top + 1)
+	}
+}
+
+func (s *State) indexed() {
+	s.indexDue.Store(false)
+	if s.frame.numbered && s.frame.version == s.Doc.Version() && !slices.ContainsFunc(s.frame.lines, func(l viewLine) bool { return l.cut }) {
+		s.rev.Set(s.rev.Peek() + 1)
+		return
+	}
+	s.changed()
 }
 
 func (s *State) changed() {
@@ -195,6 +217,9 @@ func (s *State) layout() {
 	s.Top = lineStartOf(d, s.Top)
 	fr := frame{version: d.Version(), top: s.Top}
 	fr.topLine, fr.numbered = d.LineOf(s.Top)
+	if !fr.numbered {
+		s.indexToTop()
+	}
 	start := s.Top
 	for len(fr.lines) <= s.rows() {
 		li, err := readLine(d, start)
@@ -359,7 +384,7 @@ func (s *State) status() status {
 	var st status
 	if done, total, err := s.Doc.Indexing(); err != nil {
 		st.index = err.Error()
-	} else if done < total {
+	} else if done < total && s.Doc.IndexPending() {
 		st.index = fmt.Sprintf("Indexing lines %d%%", done*percent/total)
 	}
 	st.find, st.notice = s.find.status, s.notice
