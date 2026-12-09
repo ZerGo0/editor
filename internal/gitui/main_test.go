@@ -250,6 +250,7 @@ type fakeRepo struct {
 	stashes     []git.Stash
 	unmerged    bool
 	checkoutErr error
+	watching    bool
 }
 
 func (r *fakeRepo) record(s string) {
@@ -462,10 +463,14 @@ func newFakeGitOn(t *testing.T, r *fakeRepo, h *fakeHost) (*Git, *fakeHost) {
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return r, nil },
 		initRepo:  func(_ context.Context, _, branch string) error { r.record("init " + branch); return nil },
-		watch:     func(context.Context, string, func()) {},
-		ask:       func(_ *mygo.Window, q question) int { return h.choose(q) },
-		trash:     func(path string) error { return r.trashed(path) },
-		reveal:    func(path string) { h.revealed = append(h.revealed, path) },
+		watch: func(ctx context.Context, _ string, _ func()) {
+			if r.watching {
+				<-ctx.Done()
+			}
+		},
+		ask:    func(_ *mygo.Window, q question) int { return h.choose(q) },
+		trash:  func(path string) error { return r.trashed(path) },
+		reveal: func(path string) { h.revealed = append(h.revealed, path) },
 	}
 	g := newGit(h, d)
 	t.Cleanup(g.Close)

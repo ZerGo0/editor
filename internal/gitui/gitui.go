@@ -162,7 +162,10 @@ func (g *Git) setRepo(r repo) {
 	g.phase.Set(phaseReady)
 	g.refreshNow()
 	g.scheduleAutoFetch()
-	applog.Go(func() { g.deps.watch(g.ctx, r.MetaDir(), func() { g.post(g.scheduleRefresh) }) })
+	applog.Go(func() {
+		g.deps.watch(g.ctx, r.MetaDir(), func() { g.post(g.scheduleRefresh) })
+		g.post(func() { g.refresh.unwatched = true })
+	})
 }
 
 func (g *Git) Close() {
