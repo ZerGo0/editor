@@ -82,11 +82,3 @@ func (s gitState) statusOf(rel string, dir bool) token.GitStatus {
 	}
 	return s.files[rel]
 }
-
-func (t *Tree) gitStatus(p string) token.GitStatus {
-	rel, ok := t.relOf(p)
-	if !ok {
-		return token.GitNone
-	}
-	return t.git.Get().statusOf(rel, t.isDir[p])
-}

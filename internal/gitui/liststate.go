@@ -32,8 +32,6 @@ func newListState[T any](open bool) listState[T] {
 	}
 }
 
-func openList[T any]() listState[T] { return newListState[T](true) }
-
 func (s *listState[T]) reopen() {
 	s.gen++
 	s.items.Set(nil)

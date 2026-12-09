@@ -57,7 +57,7 @@ func TestListSortKeys(t *testing.T) {
 
 func TestChangesViewIsAListByDefault(t *testing.T) {
 	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Files: []git.FileStatus{{Path: "src/a.go", Index: '.', WorkTree: 'M'}}}})
-	entries := g.changes.current()
+	entries := g.changes.entries()
 	if len(entries) != 2 || entries[1].kind != entryFile || entries[1].path != "src" {
 		t.Fatalf("entries = %+v", entries)
 	}
@@ -65,12 +65,12 @@ func TestChangesViewIsAListByDefault(t *testing.T) {
 
 func TestChangeEntriesAreBuiltAgainOnlyWhenTheirInputsChange(t *testing.T) {
 	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Files: []git.FileStatus{{Path: "src/a.go", Index: '.', WorkTree: 'M'}}}})
-	first := g.changes.current()
-	if again := g.changes.current(); &again[0] != &first[0] {
+	first := g.changes.entries()
+	if again := g.changes.entries(); &again[0] != &first[0] {
 		t.Error("entries were built again with the same inputs")
 	}
 	g.changes.setTree(true)
-	if tree := g.changes.current(); &tree[0] == &first[0] {
+	if tree := g.changes.entries(); &tree[0] == &first[0] {
 		t.Error("entries were not built again after the layout changed")
 	}
 }

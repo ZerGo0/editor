@@ -51,21 +51,12 @@ func Run(id string) {
 func CommandIconButton(icon *ui.SVG, id string) ui.Element {
 	info, _ := Lookup(id)
 	b := iconButton(icon, info.Title, IconOptions{Disabled: commandDisabled(id), ID: id})
-	return commandTooltip(b, id, true)
+	return commandTooltip(b, id)
 }
 
-func CommandButton(id string, v Variant) ui.Element {
-	info, _ := Lookup(id)
-	b := Button(info.Title, ButtonOptions{Variant: v, Disabled: commandDisabled(id), ID: id})
-	return commandTooltip(b, id, false)
-}
-
-func commandTooltip(b ui.Element, id string, withoutKeys bool) ui.Element {
+func commandTooltip(b ui.Element, id string) ui.Element {
 	return Tooltip(b, func() string {
 		info, _ := Lookup(id)
-		if info.Keys == "" && !withoutKeys {
-			return ""
-		}
 		return Hint(info.Title, info.Keys)
 	}).OnClick(func() { Run(id) })
 }

@@ -197,16 +197,16 @@ func TestTreeCompactsSingleChildFolders(t *testing.T) {
 }
 
 func TestTreeGitDecorations(t *testing.T) {
-	tree, _, _, root := newTestTree(t, "a/b.txt", "c.txt")
+	tree, _, _, _ := newTestTree(t, "a/b.txt", "c.txt")
 	tree.SetGit([]git.FileStatus{{Path: "a/b.txt", Index: '.', WorkTree: 'M'}, {Path: "c.txt", Index: '?', WorkTree: '?'}})
-	tree.isDir[filepath.Join(root, "a")] = true
-	if s := tree.gitStatus(filepath.Join(root, "a", "b.txt")); s != token.GitModified {
+	status := tree.git.Peek()
+	if s := status.statusOf("a/b.txt", false); s != token.GitModified {
 		t.Fatalf("file status = %v", s)
 	}
-	if s := tree.gitStatus(filepath.Join(root, "a")); s != token.GitModified {
+	if s := status.statusOf("a", true); s != token.GitModified {
 		t.Fatalf("folder status = %v", s)
 	}
-	if s := tree.gitStatus(filepath.Join(root, "c.txt")); s != token.GitUntracked {
+	if s := status.statusOf("c.txt", false); s != token.GitUntracked {
 		t.Fatalf("untracked status = %v", s)
 	}
 }

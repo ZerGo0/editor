@@ -409,11 +409,6 @@ func (t *Tree) ClearClipboard() {
 	t.clip.Set(clipboard{})
 }
 
-func (t *Tree) isCut(p string) bool {
-	c := t.clip.Get()
-	return c.cut && slices.Contains(c.paths, p)
-}
-
 func (t *Tree) StartRename(p string) {
 	if p == "" || p == t.Root {
 		return

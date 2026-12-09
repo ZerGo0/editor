@@ -9,7 +9,6 @@ import (
 var (
 	viewBodyShape = s.Of(s.Width(s.Fill), s.Padding(token.GapStack.Px(), token.PadView.Px()), s.Gap(token.GapStack.Px()))
 	pageShape     = s.Of(s.Width(s.Fill), s.Padding(token.PadView.Px()), s.Gap(token.GapSection.Px()))
-	formShape     = s.Of(s.Width(s.Fill), s.Gap(token.GapGroup.Px()))
 	settingShape  = s.Of(s.Width(s.Fill), s.Gap(token.GapInline.Px()))
 	fillShape     = s.Of(s.Width(s.Fill), s.Height(s.Fill))
 )
@@ -59,10 +58,6 @@ func Page(title string, body func()) ui.Element {
 		})
 	})
 	return scroll
-}
-
-func Form(label string, body func()) ui.Element {
-	return ui.Column().Style(formShape).Role(ui.RoleGroup).Label(label).Children(body)
 }
 
 func Setting(title, description string, control func()) ui.Element {

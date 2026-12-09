@@ -220,7 +220,7 @@ Components take the label first, then any bound value, then data, then an option
 - `Select(label, selected, options, SelectOptions{Disabled, ID, Width})`: `selected` is a `*ui.Signal[T]`; `options` is a `[]Option[T]{{Value, Label}}`, or a func when the options change. `SelectButton(label, value, SelectOptions{})`, `Segmented(label, selected, labels, SegmentedOptions{})`, `Chip(label, ChipOptions{Active, Count})`.
 - `Tooltip(anchor, text)`: the design tooltip; a func text that returns "" shows none.
 - `Item(m, label, ItemOptions{Icon, Mods, Key, Detail, Checked, Disabled, Danger, ID})`: a menu item. Menus are made each time they open, so their options are plain values.
-- Commands: `SetCommands(src)`, `Lookup(id)`, `Run(id)`, `CommandIconButton(icon, id)`, `CommandButton(id, variant)`, `CommandItem(m, id)`. An unknown ID shows its ID and is disabled. The title, keys and enabled state follow the source only when its `Lookup` reads signals.
+- Commands: `SetCommands(src)`, `Lookup(id)`, `Run(id)`, `CommandIconButton(icon, id)`, `CommandItem(m, id)`. An unknown ID shows its ID and is disabled. The title, keys and enabled state follow the source only when its `Lookup` reads signals.
 
 ```go
 action.Button("Commit", action.ButtonOptions{Variant: action.Primary, Keys: "⌘↩", Disabled: v.cannotCommit}).OnClick(v.commit)
@@ -294,7 +294,7 @@ action.Button("Commit", action.ButtonOptions{Variant: action.Primary, Keys: "⌘
 ### design (root)
 
 - `Root(settings func() Settings, view func())`: wrap each window's content in it once. It picks the palette from `Settings{Appearance, HighContrast, FollowHighContrast, SystemAccent}` and the system's appearance, accent and contrast. It sets the window theme and makes `view` again when the palette changes. `settings` must read signals.
-- `Text(s, style)` (`s` is a string or a `func() string`), `Stack(gap, body)`, `Inline(gap, body)`, `Spacer()`, `ViewBody(body)`, `Page(title, body)`, `Form(label, body)`, `Setting(title, description, control)`, `SettingRow(title, description, SettingOptions{Category, Modified, Note, Menu}, control)` (`Modified` is a `func() bool`).
+- `Text(s, style)` (`s` is a string or a `func() string`), `Stack(gap, body)`, `Inline(gap, body)`, `Spacer()`, `ViewBody(body)`, `Page(title, body)`, `Setting(title, description, control)`, `SettingRow(title, description, SettingOptions{Category, Modified, Note, Menu}, control)` (`Modified` is a `func() bool`).
 - `Gallery()`: every component in dark and light. `DESIGN_SHOTS=<dir> go test ./internal/design -run 'Gallery|QuickInput'` writes PNGs.
 
 ## Redlines and optical alignment
@@ -358,44 +358,6 @@ Do not read screenshots to find problems. The text report has the numbers. Read 
 | `badge.Tag("bug", badge.TagOptions{Tone: token.ToneError})` | Custom pills with alpha math |
 | `design.Text("Changes", token.TextTitle)` | `strings.ToUpper` and `s.FontSize(11)` |
 | `c.SetMenuPresentation(ui.PopoverMenus)` for menus drawn in the theme | Mixed native and drawn menus in one view |
-
-## Migration checklist
-
-Replace each hand-coded pattern with the component, then shrink `internal/design/testdata/rules_allowlist.txt` with `DESIGN_RULES_UPDATE=1 go test ./internal/design -run TestDesignRules`. The allowlist only shrinks.
-
-| Pattern | Replace with |
-| --- | --- |
-| `iconButton`, `pressable` (workspace/chrome.go, gitui/widgets.go, prui/issueui widgets) | `action.IconButton`, `action.MenuIconButton`, `action.CommandIconButton` |
-| `textButton`, `ui.Button` | `action.Button`, `action.SplitButton` |
-| `ui.TextInput`, `ui.TextArea`, search boxes with toggles | `field.TextInput`, `field.TextArea`, `field.SearchInput` with `field.Toggle` |
-| `ui.Checkbox`, `ui.Switch`, `ui.Select` | `action.Checkbox`, `action.Switch`, `action.Select` |
-| `sectionTitle`, sidebar section headers | `pane.Header`, `pane.Section`, `pane.Stack` |
-| View title rows | `pane.ViewTitle` |
-| `emptyState`, `loadingState`, `errorState` | `feedback.Empty`, `feedback.Loading`, `feedback.Error` |
-| `badge`, count pills | `badge.Count`, `badge.Tag` |
-| Palette rows and `palette.Highlight` | `quickinput.View`, `list.Spans` |
-| File tree guides, twisties and selection override | `list.Tree` |
-| Status bar items | `chrome.StatusItem` |
-| Tab bar | `chrome.TabStrip` |
-| Activity bar | `chrome.ActivityBar` |
-| Title bar, command center, back and forward | `chrome.CommandCenter`, `chrome.NavButton`; `TitleBarHeight` goes from 52 to `token.TitleBarHeight` (35) |
-| Breadcrumbs | `chrome.Breadcrumbs` |
-| `c.Theme()` colors, `s.Palette`, `s.RGB`/`s.Hex` | `token.Of()` roles |
-| Named numeric constants (`rowHeight = 30`, `panelRadius = 10`) | Semantic tokens; delete the constants |
-
-Files with violations today (count in parentheses):
-
-- internal/app: welcome.go (17)
-- internal/workspace: activitybar.go (23), filetree/view.go (21), tabbar.go (20), status.go (18), toolwindows.go (17), watermark.go (15), titlebar.go (14), sidebar.go (13), breadcrumbs.go (12), github.go (9), chrome.go (7), editorgroup.go (7), prompt.go (6), insights.go (3), viewers.go (3), brackets.go (1), view.go (1)
-- internal/gitui: commitview.go (42), widgets.go (38), branches.go (31), logview.go (29), push.go (19), worktrees.go (19), merge.go (17), conflicts.go (16), patchtab.go (16), statusbar.go (16), logdetails.go (15), stash.go (14), diffview.go (12), rebase.go (12), changes.go (11), remotes.go (11), submodules.go (11), linechange.go (10), shelf.go (10), namedialogs.go (9)
-- internal/prui: detailview.go (95), diff.go (43), create.go (36), widgets.go (34), sideview.go (33), dialog.go (23), stateview.go (14), notifications.go (12), status.go (7), logs.go (5)
-- internal/issueui: detailview.go (57), widgets.go (36), side.go (20), create.go (19), stateview.go (14), working.go (7), format.go (3)
-- internal/viewer: chrome.go (29), hex.go (16), media.go (16), image.go (10), pdf.go (5), markdown.go (1)
-- internal/history: page.go (33)
-- internal/insights: list.go (28)
-- internal/palette: palette.go (23)
-- internal/prefs: keys.go (34), settings.go (30), common.go (7)
-- internal/largefile: findbar.go (9), view.go (6)
 
 ## Known gaps
 

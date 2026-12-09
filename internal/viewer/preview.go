@@ -46,10 +46,6 @@ func (p *Preview) View() ui.Element {
 	return p.s.View()
 }
 
-func (p *Preview) Focus() { p.s.Focus() }
-
-func (p *Preview) FocusWithin() bool { return p.s.FocusWithin() }
-
 func (p *Preview) Close() {
 	p.stop()
 	p.s.Close()

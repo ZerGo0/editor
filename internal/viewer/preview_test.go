@@ -113,13 +113,8 @@ func TestSVGPreviewEmptyText(t *testing.T) {
 	}
 }
 
-func TestPreviewFocusAndClose(t *testing.T) {
+func TestPreviewClosesTwice(t *testing.T) {
 	fx := newPreviewFixture(t, "/work/readme.md", "# Hi")
-	fx.pv.Focus()
-	fx.tt.Frame()
-	if fx.pv.FocusWithin() {
-		t.Error("a Markdown preview has nothing to focus but reports the focus")
-	}
 	fx.pv.Close()
 	fx.pv.Close()
 }

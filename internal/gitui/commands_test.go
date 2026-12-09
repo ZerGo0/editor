@@ -123,7 +123,7 @@ func TestOpenFileFromTheStackedDiff(t *testing.T) {
 
 func selectFileRow(t *testing.T, g *Git, rel string) {
 	t.Helper()
-	for _, e := range g.changes.current() {
+	for _, e := range g.changes.entries() {
 		if e.kind == entryFile && e.rows[0].file.Path == rel {
 			g.changes.cursor.Set(e.key)
 			return

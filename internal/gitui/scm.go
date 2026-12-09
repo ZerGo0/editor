@@ -78,10 +78,6 @@ func (g *Git) changeEntries() []changeEntry {
 	return s.built
 }
 
-func (s *changesState) current() []changeEntry {
-	return s.entries()
-}
-
 func (s *changesState) cursorEntry() (changeEntry, bool) {
 	key := s.cursor.Peek()
 	if key == "" {
