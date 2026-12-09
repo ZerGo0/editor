@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,36 +39,15 @@ func (s *Scanner) Scan(ctx context.Context, rels []string) {
 	defer s.mu.Unlock()
 	_, span := telemetry.Start(ctx, telemetry.SpanIndex, attribute.Int("files", len(rels)))
 	defer span.End()
-	if s.mtimes == nil {
-		s.mtimes = map[string]time.Time{}
-	}
-	if s.MaxFiles > 0 && len(rels) > s.MaxFiles {
-		rels = rels[:s.MaxFiles]
-	}
+	rels = s.limit(rels)
 	seen := make(map[string]bool, len(rels))
 	for _, rel := range rels {
 		if ctx.Err() != nil {
 			return
 		}
-		lang := syntax.ForName(rel)
-		if lang == nil {
-			continue
+		if abs, ok := s.scanFile(rel); ok {
+			seen[abs] = true
 		}
-		abs := filepath.Join(s.Root, filepath.FromSlash(rel))
-		seen[abs] = true
-		info, err := os.Stat(abs)
-		if err != nil || info.Size() > maxScanFileSize || s.mtimes[abs].Equal(info.ModTime()) {
-			continue
-		}
-		data, err := os.ReadFile(abs)
-		if err != nil || bytes.IndexByte(data[:min(len(data), binarySniffSize)], 0) >= 0 {
-			continue
-		}
-		text := string(data)
-		for _, v := range s.Visitors {
-			v.Update(abs, lang, text)
-		}
-		s.mtimes[abs] = info.ModTime()
 	}
 	for p := range s.mtimes {
 		if !seen[p] {
@@ -76,4 +57,49 @@ func (s *Scanner) Scan(ctx context.Context, rels []string) {
 			}
 		}
 	}
+}
+
+func (s *Scanner) Rescan(ctx context.Context, rels, dirs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rel := range s.limit(rels) {
+		if ctx.Err() != nil {
+			return
+		}
+		if slices.Contains(dirs, path.Dir(rel)) {
+			s.scanFile(rel)
+		}
+	}
+}
+
+func (s *Scanner) limit(rels []string) []string {
+	if s.MaxFiles > 0 && len(rels) > s.MaxFiles {
+		return rels[:s.MaxFiles]
+	}
+	return rels
+}
+
+func (s *Scanner) scanFile(rel string) (abs string, ok bool) {
+	lang := syntax.ForName(rel)
+	if lang == nil {
+		return "", false
+	}
+	if s.mtimes == nil {
+		s.mtimes = map[string]time.Time{}
+	}
+	abs = filepath.Join(s.Root, filepath.FromSlash(rel))
+	info, err := os.Stat(abs)
+	if err != nil || info.Size() > maxScanFileSize || s.mtimes[abs].Equal(info.ModTime()) {
+		return abs, true
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil || bytes.IndexByte(data[:min(len(data), binarySniffSize)], 0) >= 0 {
+		return abs, true
+	}
+	text := string(data)
+	for _, v := range s.Visitors {
+		v.Update(abs, lang, text)
+	}
+	s.mtimes[abs] = info.ModTime()
+	return abs, true
 }

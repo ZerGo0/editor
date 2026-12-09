@@ -377,6 +377,10 @@ func (t *Tree) SetIgnored(s Ignored) {
 	t.ignored.Set(s)
 }
 
+func (t *Tree) Ignored() Ignored {
+	return t.ignored.Peek()
+}
+
 func (t *Tree) IsIgnored(p string) bool {
 	rel, ok := t.relOf(p)
 	return ok && t.ignored.Get().Has(rel)
