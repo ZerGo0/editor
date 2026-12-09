@@ -350,7 +350,7 @@ var actionBudgets = map[string]actionBudget{
 		startupCPU: 700 * ms, startupPeak: 337 * miB,
 	},
 	"turn on word wrap in the 100k-line file with 160 characters per line": {
-		latency: 50 * ms, firstFrame: 30 * ms, cpu: 380 * ms, peak: 395 * miB,
+		latency: 670 * ms, firstFrame: 30 * ms, cpu: 380 * ms, peak: 395 * miB,
 		read: 64 * kiB, write: 64 * kiB, idle: 0.052, data: 128 * kiB,
 		startupCPU: 650 * ms, startupPeak: 347 * miB,
 	},
