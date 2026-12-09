@@ -441,5 +441,8 @@ func (g *Git) pushTag(name string) {
 }
 
 func (g *Git) deleteTag(name string) {
-	g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, g.loadTags)
+	g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, func() {
+		g.loadTags()
+		g.refsChanged()
+	})
 }

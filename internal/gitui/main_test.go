@@ -419,6 +419,16 @@ func (r *fakeRepo) StashClear(context.Context) error {
 	return nil
 }
 
+func (r *fakeRepo) CreateTag(_ context.Context, name, _, _ string) error {
+	r.record("create tag " + name)
+	return nil
+}
+
+func (r *fakeRepo) DeleteTag(_ context.Context, name string) error {
+	r.record("delete tag " + name)
+	return nil
+}
+
 func (r *fakeRepo) DeleteBranch(_ context.Context, name string, force bool) error {
 	r.record(fmt.Sprintf("delete %s force %t", name, force))
 	if !force && r.unmerged {
