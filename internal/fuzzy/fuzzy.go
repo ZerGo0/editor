@@ -1,6 +1,7 @@
 package fuzzy
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	pathSeparator     = '/'
 	boundaryChars     = "/\\_-. :"
 	asciiCaseOffset   = 'a' - 'A'
+	arenaChunk        = 4096
 )
 
 type Match struct {
@@ -30,8 +32,9 @@ type Match struct {
 }
 
 type Result struct {
-	Index int
-	Match Match
+	Index  int
+	Match  Match
+	length int
 }
 
 type term struct {
@@ -42,7 +45,7 @@ type term struct {
 func Find(pattern, text string) (Match, bool) {
 	var t normalized
 	t.set(text)
-	return t.match(parse(pattern))
+	return t.match(parse(pattern), nil)
 }
 
 type normalized struct {
@@ -86,8 +89,8 @@ func isASCII(s string) bool {
 	return true
 }
 
-func (n *normalized) match(terms []term) (Match, bool) {
-	m, ok := matchText(terms, n.runes, &n.positions)
+func (n *normalized) match(terms []term, arena *[]int) (Match, bool) {
+	m, ok := matchText(terms, n.runes, &n.positions, arena)
 	if !ok || n.origin == nil || len(m.Positions) == 0 {
 		return m, ok
 	}
@@ -108,42 +111,22 @@ func Filter(pattern string, n int, text func(i int) string) []Result {
 		return results
 	}
 	var results []Result
-	var lengths []int
+	var arena []int
 	var buf normalized
 	for i := 0; i < n; i++ {
 		s := text(i)
 		buf.set(s)
-		if m, ok := buf.match(terms); ok {
-			results = append(results, Result{Index: i, Match: m})
-			lengths = append(lengths, len(s))
+		if m, ok := buf.match(terms, &arena); ok {
+			if len(results) == cap(results) {
+				results = slices.Grow(results, len(results))
+			}
+			results = append(results, Result{Index: i, Match: m, length: len(s)})
 		}
 	}
-	order := &resultOrder{results: results, lengths: lengths}
-	sort.Sort(order)
+	slices.SortFunc(results, func(a, b Result) int {
+		return cmp.Or(cmp.Compare(b.Match.Score, a.Match.Score), cmp.Compare(a.length, b.length), cmp.Compare(a.Index, b.Index))
+	})
 	return results
-}
-
-type resultOrder struct {
-	results []Result
-	lengths []int
-}
-
-func (o *resultOrder) Len() int { return len(o.results) }
-
-func (o *resultOrder) Swap(i, j int) {
-	o.results[i], o.results[j] = o.results[j], o.results[i]
-	o.lengths[i], o.lengths[j] = o.lengths[j], o.lengths[i]
-}
-
-func (o *resultOrder) Less(i, j int) bool {
-	a, b := o.results[i], o.results[j]
-	if a.Match.Score != b.Match.Score {
-		return a.Match.Score > b.Match.Score
-	}
-	if o.lengths[i] != o.lengths[j] {
-		return o.lengths[i] < o.lengths[j]
-	}
-	return a.Index < b.Index
 }
 
 func parse(pattern string) []term {
@@ -172,7 +155,7 @@ func fold(r rune) rune {
 	return unicode.ToLower(unicode.ToUpper(r))
 }
 
-func matchText(terms []term, text []rune, scratch *[]int) (Match, bool) {
+func matchText(terms []term, text []rune, scratch, arena *[]int) (Match, bool) {
 	if len(terms) == 0 {
 		return Match{}, true
 	}
@@ -197,7 +180,15 @@ func matchText(terms []term, text []rune, scratch *[]int) (Match, bool) {
 		sort.Ints(positions)
 		positions = dedupe(positions)
 	}
-	return Match{Score: score, Positions: slices.Clone(positions)}, true
+	if arena == nil {
+		return Match{Score: score, Positions: slices.Clone(positions)}, true
+	}
+	if cap(*arena)-len(*arena) < len(positions) {
+		*arena = make([]int, 0, max(arenaChunk, len(positions)))
+	}
+	start := len(*arena)
+	*arena = append(*arena, positions...)
+	return Match{Score: score, Positions: (*arena)[start:len(*arena):len(*arena)]}, true
 }
 
 func matchTerm(t term, text []rune, lastSeparator int, dst []int) (int, bool) {
