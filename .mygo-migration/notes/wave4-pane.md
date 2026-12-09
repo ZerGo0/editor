@@ -8,7 +8,7 @@ All functions lost the `c *ui.Context` argument.
 ### Sash
 - `Sash(c, o) (ui.Element, SashResult)` -> `Sash(o SashOptions) ui.Element`. New required field `SashOptions.OnResize func(SashResult)`.
   It runs on: press (`Held: true`), each pointer move while held (`Held: true, Delta` = move since the last event), release (`{}`),
-  double click and Enter (`Reset: true`), arrow keys (`Delta: ±token.SashKeyStep`, Held false). `SashResult` is unchanged.
+  double click and Enter (`Reset: true`), arrow keys (`Delta: +/-token.SashKeyStep`, Held false). `SashResult` is unchanged.
 - Caller migration: `sash, r := pane.Sash(o); sash.Left(0)...; p.resize(r, ...)` ->
   `pane.Sash(pane.SashOptions{Label: l, OnResize: func(r pane.SashResult) { p.resize(r, ...) }}).Style(s.Left(0), s.Top(0), s.Bottom(0))`.
   Read the current size in the handler (`el.LayoutBounds()` or a `Size().Peek()`), not in the view body. Callers: internal/workspace/symbolnav/peek.go (2),
