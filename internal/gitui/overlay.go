@@ -33,4 +33,5 @@ func (g *Git) Overlay() {
 	g.worktreesDialog()
 	g.submodulesDialog()
 	g.remotesDialog()
+	g.quickPickPopup()
 }

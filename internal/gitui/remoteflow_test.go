@@ -266,3 +266,15 @@ func TestStatusBarTexts(t *testing.T) {
 		t.Fatalf("tooltip has no provider prefix: %q", got)
 	}
 }
+
+func TestFetchRemotePickerShowsAndRuns(t *testing.T) {
+	g, h, r := remoteGit(t, aheadStatus(0, 0))
+	r.setRemotes(g, git.Remote{Name: "fork", FetchURL: "f"}, originRemote)
+	tt := newTester(g, func() {})
+	g.Run("git.fetch")
+	tt.Frame()
+	if err := tt.Click("Fetch all remotes"); err != nil {
+		t.Fatalf("the remote picker is not shown: %v; texts %q", err, tt.Texts())
+	}
+	h.drain(t, func() bool { return r.called("fetch all prune false") && g.remoteTask() == nil })
+}
