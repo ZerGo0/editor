@@ -11,16 +11,24 @@ var swallowed string
 
 func Swallow(text string) { swallowed = text }
 
-func dropSwallowed(in ui.Element, value *string) {
-	if swallowed == "" || !in.Focused() || !in.Changed() {
-		return
-	}
-	start, end := in.TextSelection()
-	n := utf8.RuneCountInString(swallowed)
-	runes := []rune(*value)
-	if start != end || start < n || start > len(runes) || string(runes[start-n:start]) != swallowed {
-		return
-	}
-	swallowed = ""
-	in.ReplaceText(start-n, start, "")
+type editable[T any] interface {
+	TextSelection() (start, end int)
+	ReplaceText(start, end int, s string) T
+	OnChange(fn func()) T
+}
+
+func dropSwallowed[T editable[T]](in T, value *ui.Signal[string]) {
+	in.OnChange(func() {
+		if swallowed == "" {
+			return
+		}
+		start, end := in.TextSelection()
+		n := utf8.RuneCountInString(swallowed)
+		runes := []rune(value.Peek())
+		if start != end || start < n || start > len(runes) || string(runes[start-n:start]) != swallowed {
+			return
+		}
+		swallowed = ""
+		in.ReplaceText(start-n, start, "")
+	})
 }

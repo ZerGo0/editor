@@ -17,6 +17,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/plural"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -84,7 +85,7 @@ func (p *PRs) commentAt(t *diffTab, r editor.DiffLineRange) {
 			}
 			return func() {
 				d.pendingReview = id
-				d.threads = append(d.threads, thread)
+				d.editThreads(func(threads []github.Thread) []github.Thread { return append(threads, thread) })
 			}, nil
 		},
 	})
@@ -113,6 +114,7 @@ func (p *PRs) commentOnFile(t *diffTab) {
 			}
 			return func() {
 				d.pendingReview = id
+				d.touch()
 				p.loadDetail(d)
 			}, nil
 		},
@@ -145,12 +147,15 @@ func (p *PRs) replyTo(d *prData, th github.Thread) {
 				resolveErr = p.be.ResolveThread(ctx, th.ID)
 			}
 			return func() {
-				for i := range d.threads {
-					if d.threads[i].ID == th.ID {
-						d.threads[i].Comments = append(d.threads[i].Comments, comment)
-						d.threads[i].Resolved = d.threads[i].Resolved || resolve && resolveErr == nil
+				d.editThreads(func(threads []github.Thread) []github.Thread {
+					for i := range threads {
+						if threads[i].ID == th.ID {
+							threads[i].Comments = append(threads[i].Comments, comment)
+							threads[i].Resolved = threads[i].Resolved || resolve && resolveErr == nil
+						}
 					}
-				}
+					return threads
+				})
 				if resolveErr != nil {
 					p.Host.ShowError("The reply was sent, but the thread was not resolved", resolveErr)
 				}
@@ -171,13 +176,16 @@ func (p *PRs) editThreadComment(d *prData, th github.Thread, cm github.Comment) 
 				return nil, err
 			}
 			return func() {
-				for i := range d.threads {
-					for j := range d.threads[i].Comments {
-						if d.threads[i].Comments[j].ID == cm.ID {
-							d.threads[i].Comments[j].Body = in.body
+				d.editThreads(func(threads []github.Thread) []github.Thread {
+					for i := range threads {
+						for j := range threads[i].Comments {
+							if threads[i].Comments[j].ID == cm.ID {
+								threads[i].Comments[j].Body = in.body
+							}
 						}
 					}
-				}
+					return threads
+				})
 			}, nil
 		},
 	})
@@ -186,15 +194,17 @@ func (p *PRs) editThreadComment(d *prData, th github.Thread, cm github.Comment) 
 func (p *PRs) deleteThreadComment(d *prData, cm github.Comment) {
 	p.confirmThen("Delete this comment?", "This cannot be undone.", "Delete", func() {
 		be := p.be
-		p.Act(&d.busy, "Deleting comment", "Cannot delete the comment", func(ctx context.Context) (func(), error) {
+		p.Act(d.busy, "Deleting comment", "Cannot delete the comment", func(ctx context.Context) (func(), error) {
 			if err := be.DeleteComment(ctx, commentReview, cm.ID); err != nil {
 				return nil, err
 			}
 			return func() {
-				for i := range d.threads {
-					d.threads[i].Comments = slices.DeleteFunc(d.threads[i].Comments, func(x github.Comment) bool { return x.ID == cm.ID })
-				}
-				d.threads = slices.DeleteFunc(d.threads, func(t github.Thread) bool { return len(t.Comments) == 0 })
+				d.editThreads(func(threads []github.Thread) []github.Thread {
+					for i := range threads {
+						threads[i].Comments = slices.DeleteFunc(threads[i].Comments, func(x github.Comment) bool { return x.ID == cm.ID })
+					}
+					return slices.DeleteFunc(threads, func(t github.Thread) bool { return len(t.Comments) == 0 })
+				})
 			}, nil
 		})
 	})
@@ -206,7 +216,7 @@ func (p *PRs) setResolved(d *prData, th github.Thread, resolved bool) {
 		label, failure = "Reopening thread", "Cannot unresolve thread"
 	}
 	be := p.be
-	p.Act(&d.busy, label, failure, func(ctx context.Context) (func(), error) {
+	p.Act(d.busy, label, failure, func(ctx context.Context) (func(), error) {
 		var err error
 		if resolved {
 			err = be.ResolveThread(ctx, th.ID)
@@ -217,11 +227,14 @@ func (p *PRs) setResolved(d *prData, th github.Thread, resolved bool) {
 			return nil, err
 		}
 		return func() {
-			for i := range d.threads {
-				if d.threads[i].ID == th.ID {
-					d.threads[i].Resolved = resolved
+			d.editThreads(func(threads []github.Thread) []github.Thread {
+				for i := range threads {
+					if threads[i].ID == th.ID {
+						threads[i].Resolved = resolved
+					}
 				}
-			}
+				return threads
+			})
 		}, nil
 	})
 }
@@ -229,8 +242,9 @@ func (p *PRs) setResolved(d *prData, th github.Thread, resolved bool) {
 func (p *PRs) applySuggestion(d *prData, th github.Thread, code string) {
 	root := p.Host.RootDir()
 	target := filepath.Join(root, filepath.FromSlash(th.Path))
+	oid := p.branch.Peek().OID
 	switch {
-	case p.branch.OID == "" || p.branch.OID != d.pr.HeadSHA:
+	case oid == "" || oid != d.pr.HeadSHA:
 		p.Host.Notify("Check out this pull request at its latest commit to apply the suggestion.")
 		return
 	case !fsutil.Within(root, target):
@@ -245,7 +259,7 @@ func (p *PRs) applySuggestion(d *prData, th github.Thread, code string) {
 	if start == 0 {
 		start = end
 	}
-	p.Act(&d.busy, "Applying suggestion", "Cannot apply the suggestion", func(context.Context) (func(), error) {
+	p.Act(d.busy, "Applying suggestion", "Cannot apply the suggestion", func(context.Context) (func(), error) {
 		info, err := os.Stat(target)
 		if err != nil {
 			return nil, err
@@ -285,7 +299,8 @@ func (p *PRs) linkTarget(t *diffTab) (github.Remote, string) {
 	return repo, sha
 }
 
-func (p *PRs) linkMenu(c *ui.Context, m *ui.Menu, t *diffTab) {
+func (p *PRs) linkMenu(m *ui.Menu, t *diffTab) {
+	c := ui.Current()
 	d := t.data
 	start, end := t.lineRange()
 	repo, sha := p.linkTarget(t)
@@ -294,101 +309,121 @@ func (p *PRs) linkMenu(c *ui.Context, m *ui.Menu, t *diffTab) {
 	if d.pr.HeadOwner != "" && d.pr.HeadRepo != "" {
 		headRepo = github.Remote{Host: repo.Host, Owner: d.pr.HeadOwner, Name: d.pr.HeadRepo}
 	}
-	if m.Item("Copy GitHub Permalink").Chosen() {
+	m.Item("Copy GitHub Permalink").OnClick(func() {
 		c.WriteClipboard(permalink)
-	}
-	if m.Item("Copy Link to Branch").Disabled(d.pr.HeadRef == "").Chosen() {
+	})
+	m.Item("Copy Link to Branch").Disabled(d.pr.HeadRef == "").OnClick(func() {
 		c.WriteClipboard(blobURL(headRepo, d.pr.HeadRef, t.file.Path, start, end))
-	}
-	if m.Item("Copy as Markdown").Chosen() {
+	})
+	m.Item("Copy as Markdown").OnClick(func() {
 		c.WriteClipboard(markdownPermalink(t.file.Path, start, end, permalink))
-	}
-	if m.Item("Copy Pull Request Link").Disabled(d.pr.URL == "").Chosen() {
+	})
+	m.Item("Copy Pull Request Link").Disabled(d.pr.URL == "").OnClick(func() {
 		c.WriteClipboard(d.pr.URL)
-	}
+	})
 	m.Separator()
-	if m.Item("Open Permalink on GitHub").Chosen() {
-		openExternal(c, permalink)
-	}
+	m.Item("Open Permalink on GitHub").OnClick(func() {
+		openExternal(permalink)
+	})
 	dev, ok := devURL(repo, sha, t.file.Path, start, end)
-	if m.Item("Open in github.dev").Disabled(!ok).Chosen() {
-		openExternal(c, dev)
-	}
+	m.Item("Open in github.dev").Disabled(!ok).OnClick(func() {
+		openExternal(dev)
+	})
 }
 
-func (p *PRs) threadView(c *ui.Context, t *diffTab, a editor.DiffAnnotation) {
+type threadSnap struct {
+	thread   github.Thread
+	expanded bool
+	viewer   string
+}
+
+var (
+	threadShape        = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.ClipY), s.Padding(token.GapControl.Px(), token.PadPanel.Px()), s.Gap(token.GapInline.Px()), s.BorderWidth(token.BorderWidth.Px()), s.Radius(token.RadiusCard.Px()))
+	threadHeadShape    = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px()))
+	threadActionsShape = s.Of(s.Width(s.Fill), s.Gap(token.GapControl.Px()))
+	commentShape       = s.Of(s.Width(s.Fill), s.Gap(token.GapTight.Px()))
+	commentHeadShape   = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapRowIcon.Px()))
+)
+
+func (p *PRs) threadView(t *diffTab, a editor.DiffAnnotation) {
 	id, _ := a.Key.(string)
 	d := t.data
-	var th *github.Thread
-	for i := range d.threads {
-		if d.threads[i].ID == id {
-			th = &d.threads[i]
-		}
-	}
-	if th == nil {
-		return
-	}
-	pal := token.Of(c)
-	now := p.env.Now()
-	box := ui.Column(c.Key(id)).FillWidth().Height(a.Height).ClipY().Padding(token.GapControl.Px(), token.PadPanel.Px()).Gap(token.GapInline.Px()).
-		Background(pal.Layer.Panel).Border(token.BorderWidth.Px(), pal.Border.Default).Radius(token.RadiusCard.Px())
-	thread := *th
-	box.Children(func() {
-		collapsed := thread.Resolved && !t.expanded[id]
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
-			if thread.Resolved {
-				badge.Tag(c, "Resolved", badge.TagOptions{Tone: token.ToneSuccess})
+	pal := token.Of()
+	ui.Column().Key(id).Style(threadShape, s.Background(pal.Layer.Panel), s.BorderColor(pal.Border.Default)).Children(func() {
+		dataView(d, func() threadSnap {
+			snap := threadSnap{expanded: t.expanded.Has(id), viewer: p.viewer}
+			for _, th := range d.threads {
+				if th.ID == id {
+					snap.thread = th
+				}
 			}
-			if thread.Outdated {
-				mutedTag(c, "Outdated")
-			}
-			if collapsed {
-				ghshared.MutedText(c, plural.Count(len(thread.Comments), "comment", "comments")).Grow(1)
-				ghshared.GhostButton(c, "Show", "show-"+id).Label("Show thread").OnClick(func() { t.expanded[id] = true })
-				return
-			}
-			design.Spacer(c)
-			if thread.Resolved {
-				ghshared.GhostButton(c, "Hide", "hide-"+id).Label("Hide thread").OnClick(func() { delete(t.expanded, id) })
-			}
-		})
-		if collapsed {
-			return
-		}
-		for i, cm := range thread.Comments {
-			p.threadComment(c, d, thread, i, cm, now)
-		}
-		ui.Row(c).FillWidth().Gap(token.GapControl.Px()).Children(func() {
-			ghshared.SmallButton(c, "Reply", d.busy != "").OnClick(func() { p.replyTo(d, thread) })
-			if thread.Resolved {
-				ghshared.SmallButton(c, "Unresolve", d.busy != "").OnClick(func() { p.setResolved(d, thread, false) })
-			} else {
-				ghshared.SmallButton(c, "Resolve", d.busy != "").OnClick(func() { p.setResolved(d, thread, true) })
+			return snap
+		}, func(v threadSnap) {
+			if v.thread.ID != "" {
+				p.threadBody(t, v)
 			}
 		})
 	})
 }
 
-func (p *PRs) threadComment(c *ui.Context, d *prData, th github.Thread, i int, cm github.Comment, now time.Time) {
-	own := p.viewer != "" && cm.Author == p.viewer
+func (p *PRs) threadBody(t *diffTab, v threadSnap) {
+	d, thread, id := t.data, v.thread, v.thread.ID
+	now := p.env.Now()
+	collapsed := thread.Resolved && !v.expanded
+	ui.Row().Style(threadHeadShape).Children(func() {
+		if thread.Resolved {
+			badge.Tag("Resolved", badge.TagOptions{Tone: token.ToneSuccess})
+		}
+		if thread.Outdated {
+			mutedTag("Outdated")
+		}
+		if collapsed {
+			ghshared.MutedText(plural.Count(len(thread.Comments), "comment", "comments")).Style(s.Grow(1))
+			ghshared.GhostButton("Show", "show-"+id).Label("Show thread").OnClick(func() { t.expanded.Add(id) })
+			return
+		}
+		design.Spacer()
+		if thread.Resolved {
+			ghshared.GhostButton("Hide", "hide-"+id).Label("Hide thread").OnClick(func() { t.expanded.Delete(id) })
+		}
+	})
+	if collapsed {
+		return
+	}
+	for i, cm := range thread.Comments {
+		p.threadComment(d, thread, i, cm, now, v.viewer)
+	}
+	ui.Row().Style(threadActionsShape).Children(func() {
+		ghshared.SmallButton("Reply", d.busyNow).OnClick(func() { p.replyTo(d, thread) })
+		if thread.Resolved {
+			ghshared.SmallButton("Unresolve", d.busyNow).OnClick(func() { p.setResolved(d, thread, false) })
+		} else {
+			ghshared.SmallButton("Resolve", d.busyNow).OnClick(func() { p.setResolved(d, thread, true) })
+		}
+	})
+}
+
+func (p *PRs) threadComment(d *prData, th github.Thread, i int, cm github.Comment, now time.Time, viewer string) {
+	c := ui.Current()
+	own := viewer != "" && cm.Author == viewer
 	suggestion, hasSuggestion := suggestionOf(cm.Body)
-	ui.Column(c.Key(i)).FillWidth().Gap(token.GapTight.Px()).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapRowIcon.Px()).Children(func() {
-			badge.Avatar(c, cm.Author, token.AvatarSize)
-			design.Text(c, cm.Author, token.TextStrong)
-			ghshared.MutedText(c, ghshared.RelativeTime(now, cm.Created))
-			design.Spacer(c)
+	ui.Column().Key(i).Style(commentShape).Children(func() {
+		ui.Row().Style(commentHeadShape).Children(func() {
+			badge.Avatar(cm.Author, token.AvatarSize)
+			design.Text(cm.Author, token.TextStrong)
+			ghshared.MutedText(ghshared.RelativeTime(now, cm.Created))
+			design.Spacer()
 			if cm.URL != "" {
-				ghshared.GhostButton(c, "Copy Link", "copy-"+strconv.Itoa(i)).Label("Copy link to comment by " + cm.Author).OnClick(func() { c.WriteClipboard(cm.URL) })
+				ghshared.GhostButton("Copy Link", "copy-"+strconv.Itoa(i)).Label("Copy link to comment by " + cm.Author).OnClick(func() { c.WriteClipboard(cm.URL) })
 			}
 			if hasSuggestion && th.Side == github.SideRight && !th.Outdated {
-				ghshared.GhostButton(c, "Apply Suggestion", "apply-"+strconv.Itoa(i)).Disabled(d.busy != "").OnClick(func() { p.applySuggestion(d, th, suggestion) })
+				ghshared.GhostButton("Apply Suggestion", "apply-"+strconv.Itoa(i)).Disabled(d.busyNow).OnClick(func() { p.applySuggestion(d, th, suggestion) })
 			}
 			if own {
-				ghshared.GhostButton(c, "Edit", "edit-"+strconv.Itoa(i)).Label("Edit comment by " + cm.Author).Disabled(d.busy != "").OnClick(func() { p.editThreadComment(d, th, cm) })
-				ghshared.GhostButton(c, "Delete", "delete-"+strconv.Itoa(i)).Label("Delete comment by " + cm.Author).Disabled(d.busy != "").OnClick(func() { p.deleteThreadComment(d, cm) })
+				ghshared.GhostButton("Edit", "edit-"+strconv.Itoa(i)).Label("Edit comment by " + cm.Author).Disabled(d.busyNow).OnClick(func() { p.editThreadComment(d, th, cm) })
+				ghshared.GhostButton("Delete", "delete-"+strconv.Itoa(i)).Label("Delete comment by " + cm.Author).Disabled(d.busyNow).OnClick(func() { p.deleteThreadComment(d, cm) })
 			}
 		})
-		design.Text(c, cm.Body, token.TextBody).Selectable()
+		design.Text(cm.Body, token.TextBody).Selectable()
 	})
 }

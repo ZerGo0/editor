@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/multidiff"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,8 +28,8 @@ var (
 	skeletonCounts = []int{3, 1, 5, 2, 4, 1}
 )
 
-func boxedSkeleton(c *ui.Context, label string, item func(i int) list.Item) {
-	boxFrame(c, func() { list.Skeleton(c, label, list.SkeletonRows, item) })
+func boxedSkeleton(label string, item func(i int) list.Item) {
+	boxFrame(func() { list.Skeleton(label, list.SkeletonRows, item) })
 }
 
 func placeholderWord(i int) string { return feedback.Placeholder(i, 1) }
@@ -54,8 +55,8 @@ func placeholderCommits(now time.Time) []git.Commit {
 	return commits
 }
 
-func filesSkeleton(c *ui.Context, label string) ui.Element {
-	return list.Skeleton(c, label, list.SkeletonRows, func(i int) list.Item {
+func filesSkeleton(label string) ui.Element {
+	return list.Skeleton(label, list.SkeletonRows, func(i int) list.Item {
 		return changedFileItem(placeholderPath(i), skeletonCodes[i%len(skeletonCodes)], nil)
 	})
 }
@@ -72,11 +73,11 @@ func placeholderStatus() *git.Status {
 	return st
 }
 
-func (g *Git) changesSkeleton(c *ui.Context, label string) {
-	entries := flattenChanges(changeGroups(placeholderStatus()), g.changes.tree, g.changes.sort, nil)
-	feedback.Skeleton(c, label, func() {
-		g.commitBox(c)
-		list.Rows(c, len(entries), func(i int) list.Item { return g.changeItem(c, entries[i]) })
+func (g *Git) changesSkeleton(label string) {
+	entries := flattenChanges(changeGroups(placeholderStatus()), g.changes.tree.Peek(), g.changes.sort.Peek(), nil)
+	feedback.Skeleton(label, func() {
+		g.commitBox()
+		list.Rows(len(entries), func(i int) list.Item { return g.changeItem(entries[i]) })
 	})
 }
 
@@ -90,12 +91,8 @@ func placeholderEntries() []multidiff.Entry {
 	return entries
 }
 
-func (t *patchTab) skeleton(c *ui.Context) {
-	if t.placeholder == nil {
-		t.placeholder = t.g.newDiffView()
-		t.placeholder.SetEntries(placeholderEntries())
-	}
-	feedback.Skeleton(c, "Loading changes", func() { t.placeholder.Render(c, t.options()) }).Grow(1)
+func (t *patchTab) skeleton() {
+	feedback.Skeleton("Loading changes", func() { t.placeholder.Render(t.options()) }).Style(style.Grow(1))
 }
 
 func placeholderMerge() (base, ours, theirs string) {
@@ -107,44 +104,49 @@ func placeholderMerge() (base, ours, theirs string) {
 	return side(feedback.SkeletonBase), side(feedback.SkeletonOld), side(feedback.SkeletonNew)
 }
 
-func (t *mergeTool) skeleton(c *ui.Context) {
+func (t *mergeTool) skeleton() {
 	if t.placeholder == nil {
-		t.placeholder = &mergeTool{g: t.g, rel: t.rel, rebasing: t.rebasing}
-		t.placeholder.setup(placeholderMerge())
+		t.placeholder = newMergeTool(t.g, t.rel, "")
+		t.placeholder.rebasing = t.rebasing
+		t.placeholder.build(placeholderMerge())
 	}
-	feedback.Skeleton(c, "Loading conflict", func() {
-		t.placeholder.toolbar(c)
-		t.placeholder.panes(c)
-	}).Grow(1)
+	feedback.Skeleton("Loading conflict", func() {
+		t.placeholder.toolbar()
+		t.placeholder.panes()
+	}).Style(style.Grow(1))
 }
 
-func (g *Git) graphSkeleton(c *ui.Context) {
-	commits := placeholderCommits(c.Now())
+func (g *Git) graphSkeleton() {
+	commits := placeholderCommits(ui.Current().Now())
 	rows := git.Lanes(commits)
 	gw := graphWidth(rows)
-	list.Skeleton(c, "Loading commits", len(commits), func(i int) list.Item { return g.graphCommitItem(c, commits, rows, i, gw, nil) })
+	list.Skeleton("Loading commits", len(commits), func(i int) list.Item {
+		return g.graphCommitItem(graphEntry{key: commits[i].OID, commit: commits[i], file: commitRow, lane: rows[i], width: gw})
+	})
 }
 
-func todoSkeleton(c *ui.Context, label string) {
+func todoSkeleton(label string) {
 	options := todoOptions()
-	boxFrame(c, func() {
-		feedback.Skeleton(c, label, func() {
+	boxFrame(func() {
+		feedback.Skeleton(label, func() {
 			for i := range list.SkeletonRows {
-				choice := string(git.ActionPick)
-				rc := c.Key(i)
-				todoRow(rc).Children(func() { todoRowContent(rc, placeholderOID(i), placeholderSubject(i), &choice, options) })
+				choice := ui.NewSignal(string(git.ActionPick))
+				todoRow().Key(i).Children(func() {
+					todoRowContent(placeholderOID(i), func() string { return placeholderSubject(i) }, choice, options)
+				})
 			}
 		})
 	})
 }
 
-func pushSkeleton(c *ui.Context, label string) {
-	pushColumns(c, func() {
-		pushColumn(c, func() {
-			list.Skeleton(c, label, list.SkeletonRows, func(i int) list.Item {
-				return pushCommitItem(c, git.Commit{OID: placeholderOID(i), Subject: placeholderSubject(i), Author: placeholderWord(i), AuthorTime: placeholderTime(c.Now(), i)})
+func pushSkeleton(label string) {
+	c := ui.Current()
+	pushColumns(func() {
+		pushColumn(func() {
+			list.Skeleton(label, list.SkeletonRows, func(i int) list.Item {
+				return pushCommitItem(git.Commit{OID: placeholderOID(i), Subject: placeholderSubject(i), Author: placeholderWord(i), AuthorTime: placeholderTime(c.Now(), i)})
 			})
 		})
-		pushColumn(c, func() { filesSkeleton(c, label) })
+		pushColumn(func() { filesSkeleton(label) })
 	})
 }

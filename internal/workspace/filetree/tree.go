@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/fsutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,59 +18,99 @@ const newEntryName = "\x00new"
 type Tree struct {
 	Root      string
 	Hidden    func(path string) bool
-	state     ui.OutlineState[string]
 	dirs      map[string][]string
 	isDir     map[string]bool
-	row       int
-	pending   string
-	focus     bool
-	ignored   Ignored
-	clip      []string
-	cut       bool
-	edit      *edit
-	slot      ui.Rect
-	slotBuilt bool
 	chainTop  map[string]string
-	git       gitState
-	sel       ui.Selection[string]
-	find      *finder
-	history   history
-	top       int
 	rootErr   error
+	gen       *ui.Signal[int]
+	shown     *ui.Memo[snapshot]
+	open      *ui.Set[string]
+	chosen    *ui.Signal[string]
+	selection *ui.Set[string]
+	pending   *ui.Signal[string]
+	wantFocus *ui.Signal[bool]
+	ignored   *ui.Signal[Ignored]
+	clip      *ui.Signal[clipboard]
+	edit      *ui.Signal[*edit]
+	git       *ui.Signal[gitState]
+	find      finder
+	list      *ui.TreeElement[node, string]
+	top       int
+	shownHint int
+	history   history
+}
 
-	doubleClicked bool
+type node struct {
+	path        string
+	name        string
+	matches     []int
+	dir         bool
+	placeholder bool
+	folder      bool
+	editing     bool
+	muted       bool
+	git         token.GitStatus
+	count       int
+	tone        token.Tone
+}
+
+type snapshot struct {
+	roots   []node
+	kids    map[string][]node
+	order   []*node
+	index   map[string]int
+	rootErr error
+}
+
+type clipboard struct {
+	paths []string
+	cut   bool
 }
 
 type edit struct {
 	path        string
 	create      bool
 	folder      bool
-	value       string
-	err         string
-	checked     string
-	focused     bool
-	selected    bool
 	returnFocus bool
+	selected    bool
+	value       *ui.Signal[string]
+	err         *ui.Signal[string]
 }
 
 func New(root string, expanded []string) *Tree {
-	t := &Tree{Root: root, dirs: map[string][]string{}, isDir: map[string]bool{root: true}, row: -1, chainTop: map[string]string{}}
-	t.state.Generation = 1
-	t.state.List.Selected = &t.row
-	t.state.List.Selection = &t.sel
+	t := &Tree{
+		Root:      root,
+		dirs:      map[string][]string{},
+		isDir:     map[string]bool{root: true},
+		chainTop:  map[string]string{},
+		gen:       ui.NewSignal(0),
+		open:      ui.NewSet(expanded...),
+		chosen:    ui.NewSignal(""),
+		selection: ui.NewSet[string](),
+		pending:   ui.NewSignal(""),
+		wantFocus: ui.NewSignal(false),
+		ignored:   ui.NewSignalFunc(Ignored{}, nil),
+		clip:      ui.NewSignalFunc(clipboard{}, nil),
+		edit:      ui.NewSignal[*edit](nil),
+		git:       ui.NewSignalFunc(gitState{}, nil),
+		find:      newFinder(),
+	}
 	for _, p := range expanded {
-		t.state.Open.Add(p)
 		t.isDir[p] = true
 	}
+	t.shown = ui.NewMemoFunc(t.build, nil)
 	return t
 }
 
 func (t *Tree) Expanded() []string {
-	return slices.Sorted(t.state.Open.All())
+	return slices.Sorted(slices.Values(t.open.PeekKeys()))
 }
 
 func (t *Tree) TopRow() int {
-	if first, last := t.state.List.Visible(); last >= first {
+	if t.list == nil {
+		return t.top
+	}
+	if first, last := t.list.Visible(); last > first {
 		t.top = first
 	}
 	return t.top
@@ -77,12 +119,56 @@ func (t *Tree) TopRow() int {
 func (t *Tree) ScrollToRow(row int) {
 	if row > 0 {
 		t.top = row
-		t.state.List.ScrollTo(row, ui.Start)
+		if t.list != nil {
+			t.list.ScrollTo(row, s.Start)
+		}
 	}
 }
 
 func (t *Tree) IsDir(p string) bool {
 	return t.isDir[p]
+}
+
+func (t *Tree) invalidated() {
+	t.gen.Set(t.gen.Peek() + 1)
+}
+
+func (t *Tree) build() snapshot {
+	t.gen.Get()
+	sn := snapshot{kids: map[string][]node{}, index: make(map[string]int, t.shownHint), order: make([]*node, 0, t.shownHint)}
+	sn.roots = t.nodes(t.Root)
+	var walk func(nodes []node)
+	walk = func(nodes []node) {
+		for i := range nodes {
+			n := &nodes[i]
+			sn.index[n.path] = len(sn.order)
+			sn.order = append(sn.order, n)
+			if !n.dir {
+				continue
+			}
+			if !t.open.Has(n.path) {
+				sn.kids[n.path] = []node{}
+				continue
+			}
+			kids := t.nodes(n.path)
+			sn.kids[n.path] = kids
+			walk(kids)
+		}
+	}
+	walk(sn.roots)
+	t.shownHint = len(sn.order)
+	sn.rootErr = t.rootErr
+	return sn
+}
+
+func (t *Tree) nodes(dir string) []node {
+	rows := t.visibleRows(dir)
+	ph := t.placeholderPath()
+	out := make([]node, len(rows))
+	for i, p := range rows {
+		out[i] = node{path: p, name: t.name(p), dir: t.isDir[p], placeholder: p == ph}
+	}
+	return out
 }
 
 func (t *Tree) children(p string) []string {
@@ -99,8 +185,8 @@ func (t *Tree) children(p string) []string {
 
 func (t *Tree) rows(p string) []string {
 	kids := t.children(p)
-	if e := t.edit; e != nil && e.create && e.path == p {
-		return append([]string{t.placeholder()}, kids...)
+	if e := t.edit.Get(); e != nil && e.create && e.path == p {
+		return append([]string{placeholder(e)}, kids...)
 	}
 	return kids
 }
@@ -110,9 +196,10 @@ func (t *Tree) visibleRows(p string) []string {
 	if rows == nil {
 		return nil
 	}
+	q, ph := t.filter(), t.placeholderPath()
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
-		if r = t.compact(r); !t.hidden(r) {
+		if r = t.compact(r); !t.hidden(q, ph, r) {
 			out = append(out, r)
 		}
 	}
@@ -121,7 +208,10 @@ func (t *Tree) visibleRows(p string) []string {
 
 func (t *Tree) compact(p string) string {
 	top := p
-	for t.isDir[p] && (t.edit == nil || !t.edit.create || t.edit.path != p) {
+	for t.isDir[p] {
+		if e := t.edit.Get(); e != nil && e.create && e.path == p {
+			break
+		}
 		kids := t.children(p)
 		if len(kids) != 1 || !t.isDir[kids[0]] {
 			break
@@ -148,12 +238,15 @@ func (t *Tree) name(p string) string {
 	return filepath.ToSlash(rel)
 }
 
-func (t *Tree) placeholder() string {
-	return filepath.Join(t.edit.path, newEntryName)
+func placeholder(e *edit) string {
+	return filepath.Join(e.path, newEntryName)
 }
 
-func (t *Tree) isPlaceholder(p string) bool {
-	return t.edit != nil && t.edit.create && p == t.placeholder()
+func (t *Tree) placeholderPath() string {
+	if e := t.edit.Get(); e != nil && e.create {
+		return placeholder(e)
+	}
+	return ""
 }
 
 func (t *Tree) read(dir string) []string {
@@ -206,19 +299,18 @@ func (t *Tree) Invalidate(dir string) {
 			delete(t.dirs, p)
 		}
 	}
-	t.state.Generation++
+	t.invalidated()
 }
 
 func (t *Tree) InvalidateAll() {
 	clear(t.dirs)
-	t.state.Generation++
+	t.invalidated()
 }
 
 func (t *Tree) Selected() string {
-	if t.row < 0 || t.row >= t.state.Rows() {
-		return ""
-	}
-	if p := t.state.Item(t.row); !t.isPlaceholder(p) {
+	p := t.chosen.Get()
+	sn := t.shown.Get()
+	if i, ok := sn.index[p]; ok && !sn.order[i].placeholder {
 		return p
 	}
 	return ""
@@ -226,9 +318,9 @@ func (t *Tree) Selected() string {
 
 func (t *Tree) SelectedPaths() []string {
 	var out []string
-	for i := range t.state.Rows() {
-		if p := t.state.Item(i); t.sel.Has(p) && !t.isPlaceholder(p) {
-			out = append(out, p)
+	for _, n := range t.shown.Get().order {
+		if !n.placeholder && t.selection.Has(n.path) {
+			out = append(out, n.path)
 		}
 	}
 	if len(out) == 0 {
@@ -240,7 +332,7 @@ func (t *Tree) SelectedPaths() []string {
 }
 
 func (t *Tree) Targets(p string) []string {
-	if t.sel.Has(p) {
+	if t.selection.Has(p) {
 		return t.SelectedPaths()
 	}
 	return []string{p}
@@ -253,19 +345,18 @@ func outermost(paths []string) []string {
 	})
 }
 
-func (t *Tree) choose(row int) {
-	t.state.List.Choose(row)
-	t.sel.Clear()
-	t.sel.Add(t.state.Item(row))
+func (t *Tree) choose(p string) {
+	t.chosen.Set(p)
+	t.selection.Replace(p)
 }
 
 func (t *Tree) Reveal(p string) {
 	for dir := filepath.Dir(p); fsutil.Within(t.Root, dir) && dir != t.Root; dir = filepath.Dir(dir) {
-		t.state.Open.Add(dir)
+		t.open.Add(dir)
 		t.isDir[dir] = true
 	}
-	t.state.Generation++
-	t.pending = p
+	t.invalidated()
+	t.pending.Set(p)
 }
 
 func (t *Tree) Expand(dir string) {
@@ -273,74 +364,90 @@ func (t *Tree) Expand(dir string) {
 		return
 	}
 	t.Reveal(dir)
-	t.state.Open.Add(dir)
+	t.open.Add(dir)
 	t.isDir[dir] = true
 }
 
 func (t *Tree) CollapseAll() {
-	t.state.Open.Clear()
-	t.state.Generation++
+	t.open.Clear()
+	t.invalidated()
 }
 
 func (t *Tree) SetIgnored(s Ignored) {
-	t.ignored = s
+	t.ignored.Set(s)
+}
+
+func (t *Tree) Ignored() Ignored {
+	return t.ignored.Peek()
 }
 
 func (t *Tree) IsIgnored(p string) bool {
+	rel, ok := t.relOf(p)
+	return ok && t.ignored.Get().Has(rel)
+}
+
+func (t *Tree) relOf(p string) (string, bool) {
+	sep := string(filepath.Separator)
+	if rest, ok := strings.CutPrefix(p, t.Root); ok {
+		if sub, cut := strings.CutPrefix(rest, sep); (cut || strings.HasSuffix(t.Root, sep)) && !strings.Contains(sub, "..") {
+			return filepath.ToSlash(sub), sub != ""
+		}
+	}
 	rel, err := filepath.Rel(t.Root, p)
 	if err != nil || !filepath.IsLocal(rel) {
-		return false
+		return "", false
 	}
-	return t.ignored.Has(filepath.ToSlash(rel))
+	return filepath.ToSlash(rel), true
 }
 
 func (t *Tree) SetClipboard(paths []string, cut bool) {
-	t.clip, t.cut = slices.Clone(paths), cut
+	t.clip.Set(clipboard{paths: slices.Clone(paths), cut: cut})
 }
 
 func (t *Tree) Clipboard() ([]string, bool) {
-	return t.clip, t.cut
+	c := t.clip.Get()
+	return c.paths, c.cut
 }
 
 func (t *Tree) ClearClipboard() {
-	t.clip, t.cut = nil, false
-}
-
-func (t *Tree) isCut(p string) bool {
-	return t.cut && slices.Contains(t.clip, p)
+	t.clip.Set(clipboard{})
 }
 
 func (t *Tree) StartRename(p string) {
 	if p == "" || p == t.Root {
 		return
 	}
-	t.CancelEdit()
-	t.edit = &edit{path: p, value: filepath.Base(p)}
-	t.pending = p
+	t.endEdit(false)
+	t.edit.Set(&edit{path: p, value: ui.NewSignal(filepath.Base(p)), err: ui.NewSignal("")})
+	t.pending.Set(p)
 }
 
 func (t *Tree) StartCreate(dir string, folder, returnFocus bool) {
-	t.CancelEdit()
+	t.endEdit(false)
 	if dir != t.Root {
 		t.Expand(dir)
 	}
 	t.isDir[dir] = true
-	t.edit = &edit{path: dir, create: true, folder: folder, returnFocus: returnFocus}
-	t.state.Generation++
-	t.pending = t.placeholder()
+	e := &edit{path: dir, create: true, folder: folder, returnFocus: returnFocus, value: ui.NewSignal(""), err: ui.NewSignal("")}
+	t.edit.Set(e)
+	t.invalidated()
+	t.pending.Set(placeholder(e))
 }
 
 func (t *Tree) Editing() bool {
-	return t.edit != nil
+	return t.edit.Get() != nil
 }
 
 func (t *Tree) CancelEdit() {
-	if t.edit == nil {
+	t.endEdit(true)
+}
+
+func (t *Tree) endEdit(focus bool) {
+	if t.edit.Peek() == nil {
 		return
 	}
-	if t.edit.create {
-		t.state.Generation++
+	t.edit.Set(nil)
+	if focus {
+		t.wantFocus.Set(true)
 	}
-	t.edit = nil
-	t.focus = true
 }

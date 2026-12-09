@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,18 +33,14 @@ func (g *Git) fileHistory(rel string) {
 	g.h.OpenView(id, "History: "+name, g.historyView(id, rel))
 }
 
-func (g *Git) historyView(id, rel string) func(c *ui.Context) {
+func (g *Git) historyView(id, rel string) func() {
 	s, ok := g.histories[id]
 	if !ok {
 		s = newLogState(g, rel)
 		g.histories[id] = s
 	}
-	return func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			if g.gate(c) {
-				s.view(c)
-			}
-		})
+	return func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { g.gate(s.view) })
 	}
 }
 

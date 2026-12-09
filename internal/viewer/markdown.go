@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -18,15 +19,27 @@ const (
 	markdownScroll = "markdown-scroll"
 )
 
-var webSchemes = []string{"http://", "https://", "mailto:"}
+var (
+	webSchemes    = []string{"http://", "https://", "mailto:"}
+	markdownShape = style.Of(style.Grow(1), style.Width(style.Fill), style.Padding(token.PadBarText.Px(), token.PadBarText.Px()))
+)
+
+type markdownPhase int
+
+const (
+	markdownShown markdownPhase = iota
+	markdownFailed
+	markdownLoading
+	markdownEmpty
+)
 
 type markdownPane struct {
 	s        *State
 	opts     markdown.Options
-	source   string
-	size     int64
-	loading  bool
-	err      error
+	doc      *markdown.ViewElement
+	source   *ui.Signal[string]
+	loading  *ui.Signal[bool]
+	err      *ui.Signal[error]
 	gen      uint64
 	fromFile bool
 }
@@ -39,7 +52,7 @@ func newMarkdownPane(s *State) *markdownPane {
 }
 
 func newMarkdownSurface(s *State) *markdownPane {
-	p := &markdownPane{s: s}
+	p := &markdownPane{s: s, source: ui.NewSignal(""), loading: ui.NewSignal(false), err: ui.NewSignal[error](nil)}
 	p.opts = markdown.Options{
 		Theme:     &markdown.Theme{FontSize: s.opts.PreviewSize, CodeFont: s.opts.FontFamily},
 		OnLink:    p.link,
@@ -48,30 +61,28 @@ func newMarkdownSurface(s *State) *markdownPane {
 	return p
 }
 
-func (p *markdownPane) setText(text string) {
-	p.source, p.size = text, int64(len(text))
-}
+func (p *markdownPane) setText(text string) { p.source.Set(text) }
 
 func (p *markdownPane) load() {
 	p.gen++
 	gen := p.gen
 	path := p.s.path
-	p.loading, p.err = true, nil
+	p.loading.Set(true)
+	p.err.Set(nil)
 	applog.Go(func() {
 		data, err := os.ReadFile(path)
 		p.s.publish(func() {
 			if gen != p.gen {
 				return
 			}
-			p.loading = false
+			p.loading.Set(false)
 			if err != nil {
-				p.err = err
+				p.err.Set(err)
 				return
 			}
 			p.setText(string(data))
 		})
 	})
-	p.s.redraw()
 }
 
 func (p *markdownPane) reload() {
@@ -84,36 +95,50 @@ func (p *markdownPane) pause() {}
 
 func (p *markdownPane) close() { p.gen++ }
 
-func (p *markdownPane) controls(c *ui.Context) {}
+func (p *markdownPane) controls() {}
 
 func (p *markdownPane) info() string {
-	if p.loading || p.err != nil {
+	if p.loading.Get() || p.err.Get() != nil {
 		return ""
 	}
-	return joinInfo("Markdown", formatSize(p.size))
+	return joinInfo("Markdown", formatSize(int64(len(p.source.Get()))))
 }
 
-func (p *markdownPane) body(c *ui.Context) {
+func (p *markdownPane) phase() markdownPhase {
 	switch {
-	case p.err != nil:
-		detail.Failed(c, "Cannot read this file", p.err, p.load)
-	case p.loading && p.source == "":
-		detail.Loading(c, "Loading Markdown")
-	case strings.TrimSpace(p.source) == "":
-		message(c, "Nothing to preview", "Write some Markdown to see it here.", "", nil)
-	default:
-		ui.Scroll(c.Key(markdownScroll)).Grow(1).FillWidth().Padding(token.PadBarText.Px(), token.PadBarText.Px()).Role(ui.RoleArticle).Label(markdownLabel).Children(func() {
-			markdown.View(c, p.source, &p.opts)
-		})
+	case p.err.Get() != nil:
+		return markdownFailed
+	case p.loading.Get() && p.source.Get() == "":
+		return markdownLoading
+	case strings.TrimSpace(p.source.Get()) == "":
+		return markdownEmpty
 	}
+	return markdownShown
+}
+
+func (p *markdownPane) body() {
+	ui.DynamicOn(p.phase, func(phase markdownPhase) {
+		switch phase {
+		case markdownFailed:
+			detail.Failed("Cannot read this file", p.err.Peek(), p.load)
+		case markdownLoading:
+			detail.Loading("Loading Markdown")
+		case markdownEmpty:
+			message("Nothing to preview", "Write some Markdown to see it here.", "", nil)
+		default:
+			ui.ScrollView().Key(markdownScroll).Style(markdownShape).Role(ui.RoleArticle).Label(markdownLabel).Children(func() {
+				p.doc = markdown.View(p.source, &p.opts)
+			})
+		}
+	})
 }
 
 func (p *markdownPane) link(target string) {
 	switch {
 	case strings.HasPrefix(target, "#"):
-		p.opts.Anchor = target
-		p.opts.AnchorVersion++
-		p.s.redraw()
+		if p.doc != nil {
+			p.doc.ScrollToAnchor(target)
+		}
 	case hasWebScheme(target):
 		if ui.SafeToOpen(target) {
 			p.s.openURL(target)

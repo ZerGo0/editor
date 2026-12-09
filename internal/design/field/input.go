@@ -7,27 +7,29 @@ import (
 
 type InputOptions struct {
 	Placeholder string
-	Error       string
+	Error       func() string
 	Icon        *ui.SVG
 	Toggles     []Toggle
 	Actions     []Action
-	Disabled    bool
+	Disabled    func() bool
 	ReadOnly    bool
 	AutoFocus   bool
 	ID          string
 }
 
-func TextInput(c *ui.Context, label string, value *string, o InputOptions) ui.Element {
-	p := token.Of(c)
+func TextInput(label string, value *ui.Signal[string], o InputOptions) *ui.TextInputElement {
 	f := frame{label: label, error: o.Error, leading: o.Icon, toggles: o.Toggles, actions: o.Actions, disabled: o.Disabled}
-	return f.build(c, p, false, func() ui.Element {
-		in := ui.TextInputBase(c.Key(keyOf(o.ID, label)), value).Placeholder(o.Placeholder).ReadOnly(o.ReadOnly)
+	var in *ui.TextInputElement
+	f.build(token.Of(), false, func() ui.Element {
+		in = ui.TextInputBase(value).Placeholder(o.Placeholder).ReadOnly(o.ReadOnly)
+		in.Key(keyOf(o.ID, label))
 		dropSwallowed(in, value)
 		if o.AutoFocus {
 			in.AutoFocus()
 		}
-		return in
+		return in.Element
 	})
+	return in
 }
 
 func keyOf(id, label string) string {

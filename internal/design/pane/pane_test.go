@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,27 +14,33 @@ const (
 )
 
 func TestHeaderTogglesWithKeyboard(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		Section(c, "Outline", &open, SectionOptions{}, func(c *ui.Context) { ui.Text(c, "body") })
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		Section("Outline", open, SectionOptions{}, func() { ui.Text("body") })
 	}, testWidth, testHeight)
-	info, ok := tt.Access("Outline")
+	info, ok := tt.AccessNamed("Outline")
 	if !ok || !info.Expanded {
 		t.Fatalf("header = %+v, want an expanded control", info)
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if open {
+	if open.Peek() {
 		t.Fatal("Space does not collapse the section")
 	}
 	if _, ok := tt.Find("body"); ok {
 		t.Fatal("collapsed section still shows its body")
 	}
+	if info, _ := tt.AccessNamed("Outline"); info.Expanded {
+		t.Fatal("collapsed header still reports expanded")
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
 }
 
 func TestToolbarRole(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Toolbar(c, "Explorer Actions", func(c *ui.Context) { ui.Button(c, "New File") })
+	tt := ui.NewTester(func() {
+		Toolbar("Explorer Actions", func() { ui.Button("New File") })
 	}, testWidth, testHeight)
 	if _, ok := tt.AccessByRole(ui.RoleToolbar, "Explorer Actions"); !ok {
 		t.Fatal("toolbar has no toolbar role")
@@ -45,23 +52,26 @@ func stackPanes() []Pane {
 }
 
 func TestStackSashResizesWithKeysAndResetsEvenly(t *testing.T) {
-	var s StackState
-	tt := ui.NewTester(func(c *ui.Context) { Stack(c, &s, stackPanes()) }, testWidth, testHeight*2)
+	st := NewStackState()
+	tt := ui.NewTester(func() { Stack(&st, stackPanes()) }, testWidth, testHeight*2)
 	tt.Frame()
 	info, ok := tt.AccessByRole(ui.RoleSplitter, "Resize Alpha")
 	if !ok {
 		t.Fatal("the sash between the sections has no splitter label")
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(info.Bounds.Center())
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if s.Weights["a"] <= s.Weights["b"] {
-		t.Fatalf("Down did not grow the upper section: %v", s.Weights)
+	if w := st.Weights.Peek(); w["a"] <= w["b"] {
+		t.Fatalf("Down did not grow the upper section: %v", w)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if len(s.Weights) != 0 {
-		t.Fatalf("reset kept weights %v, want even sections", s.Weights)
+	if w := st.Weights.Peek(); len(w) != 0 {
+		t.Fatalf("reset kept weights %v, want even sections", w)
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads: %v", u)
 	}
 }
 
@@ -73,12 +83,12 @@ const (
 	splitDragIn  = 300
 )
 
-func splitBed(t *testing.T, size *float32, hidden *bool, o SplitOptions) (*ui.Tester, func() ui.Rect) {
+func splitBed(t *testing.T, size *ui.Signal[float32], hidden *ui.Signal[bool], o SplitOptions) (*ui.Tester, func() ui.Rect) {
 	t.Helper()
-	var s SplitState
+	var st SplitState
 	o.Label, o.Hidden, o.Snap, o.FirstMin = "Resize Side", hidden, SnapFirst, token.SidebarMinWidth
-	tt := ui.NewTester(func(c *ui.Context) {
-		Split(c, &s, size, o, func() { ui.Text(c, "side") }, func() { ui.Text(c, "main") }).Fill()
+	tt := ui.NewTester(func() {
+		Split(&st, size, o, func() { ui.Text("side") }, func() { ui.Text("main") }).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, splitWidth, splitHeight)
 	tt.Frame()
 	tt.Frame()
@@ -94,53 +104,50 @@ func splitBed(t *testing.T, size *float32, hidden *bool, o SplitOptions) (*ui.Te
 
 func dragSash(tt *ui.Tester, r ui.Rect, toX float32) {
 	y := r.Y + r.H/2
-	tt.Press(r.X+r.W/2, y)
-	tt.Frame()
-	tt.Move(toX, y)
-	tt.Frame()
+	tt.Press(ui.Point{X: r.X + r.W/2, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: toX, Y: y})
 }
 
 func TestSplitHidesTheSideDraggedPastHalfItsMinimumAndShowsItAgain(t *testing.T) {
-	size, hidden := float32(splitStart), false
-	tt, sash := splitBed(t, &size, &hidden, SplitOptions{})
+	size, hidden := ui.NewSignal(float32(splitStart)), ui.NewSignal(false)
+	tt, sash := splitBed(t, size, hidden, SplitOptions{})
 	r := sash()
 	dragSash(tt, r, splitDragOut)
-	if !hidden || tt.HasText("side") {
-		t.Fatalf("dragged to x=%d: hidden=%v, want the side hidden", splitDragOut, hidden)
+	if !hidden.Peek() || tt.HasText("side") {
+		t.Fatalf("dragged to x=%d: hidden=%v, want the side hidden", splitDragOut, hidden.Peek())
 	}
-	tt.Move(splitDragIn, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: splitDragIn, Y: r.Y + r.H/2})
 	tt.Frame()
-	tt.Frame()
-	tt.Release(splitDragIn, r.Y+r.H/2)
-	tt.Frame()
-	if hidden || !tt.HasText("side") {
+	tt.Release(ui.Point{X: splitDragIn, Y: r.Y + r.H/2})
+	if hidden.Peek() || !tt.HasText("side") {
 		t.Fatal("dragging back did not show the side again")
 	}
-	if size < splitDragIn-token.SashSize.Px() || size > splitDragIn+token.SashSize.Px() {
-		t.Fatalf("size = %v, want about %d", size, splitDragIn)
+	if v := size.Peek(); v < splitDragIn-token.SashSize.Px() || v > splitDragIn+token.SashSize.Px() {
+		t.Fatalf("size = %v, want about %d", v, splitDragIn)
 	}
 }
 
 func TestSplitStopsAtTheMinimumWithoutSnap(t *testing.T) {
-	size := float32(splitStart)
-	var s SplitState
-	tt := ui.NewTester(func(c *ui.Context) {
-		Split(c, &s, &size, SplitOptions{Label: "Resize Side", FirstMin: token.SidebarMinWidth, Reset: splitStart}, func() { ui.Text(c, "side") }, func() { ui.Text(c, "main") }).Fill()
+	size := ui.NewSignal(float32(splitStart))
+	var st SplitState
+	tt := ui.NewTester(func() {
+		Split(&st, size, SplitOptions{Label: "Resize Side", FirstMin: token.SidebarMinWidth, Reset: splitStart}, func() { ui.Text("side") }, func() { ui.Text("main") }).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, splitWidth, splitHeight)
 	tt.Frame()
 	tt.Frame()
 	info, _ := tt.AccessByRole(ui.RoleSplitter, "Resize Side")
 	dragSash(tt, info.Bounds, splitDragOut)
-	tt.Release(splitDragOut, info.Bounds.Y)
-	tt.Frame()
-	if size != token.SidebarMinWidth.Px() {
-		t.Fatalf("size = %v, want the minimum %v", size, token.SidebarMinWidth.Px())
+	tt.Release(ui.Point{X: splitDragOut, Y: info.Bounds.Y})
+	if v := size.Peek(); v != token.SidebarMinWidth.Px() {
+		t.Fatalf("size = %v, want the minimum %v", v, token.SidebarMinWidth.Px())
+	}
+	if total := st.Total(); total != splitWidth {
+		t.Fatalf("Total() = %v, want %d", total, splitWidth)
 	}
 	info, _ = tt.AccessByRole(ui.RoleSplitter, "Resize Side")
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(info.Bounds.Center())
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if size != splitStart {
-		t.Fatalf("reset size = %v, want %d", size, splitStart)
+	if v := size.Peek(); v != splitStart {
+		t.Fatalf("reset size = %v, want %d", v, splitStart)
 	}
 }

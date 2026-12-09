@@ -1,15 +1,15 @@
 package workspace
 
 import (
-	"cmp"
-
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 func (w *Workspace) wrapping(diff bool, path string) (on bool, column int) {
-	if override, ok := w.wrapOverrides[w.drawingTab]; ok && diff && w.drawingTab != "" {
-		return override, 0
+	if tab := w.diffTab(); diff && tab != "" {
+		if override, ok := w.wrapOverrides[tab]; ok {
+			return override, 0
+		}
 	}
 	s := w.settings
 	mode := s.String(settings.WordWrap)
@@ -27,11 +27,27 @@ func (w *Workspace) wrapping(diff bool, path string) (on bool, column int) {
 	return mode != settings.WrapOff, column
 }
 
-func (w *Workspace) wrapTarget() (path string, diff bool) {
-	if t := w.active.ActiveTab(); t != nil && t.Editor != nil {
-		return t.Path, false
+func (w *Workspace) diffTab() string {
+	if w.mountTab != "" {
+		return w.mountTab
 	}
-	return cmp.Or(w.diffPath, w.lastDiffPath), true
+	if t := w.active.ActiveTab(); t != nil && isVirtual(t.Path) {
+		return t.Path
+	}
+	return ""
+}
+
+func (w *Workspace) wrapTarget() (path string, diff bool) {
+	t := w.active.ActiveTab()
+	switch {
+	case t == nil:
+		return "", false
+	case t.Editor != nil:
+		return t.Path, false
+	case isVirtual(t.Path):
+		return t.Path, true
+	}
+	return "", false
 }
 
 func (w *Workspace) ToggleWordWrap() {
@@ -41,24 +57,21 @@ func (w *Workspace) ToggleWordWrap() {
 	}
 	if _, ok := w.wrapOverrides[path]; ok {
 		delete(w.wrapOverrides, path)
-		return
+	} else {
+		on, _ := w.wrapping(diff, path)
+		if w.wrapOverrides == nil {
+			w.wrapOverrides = map[string]bool{}
+		}
+		w.wrapOverrides[path] = !on
 	}
-	on, _ := w.wrapping(diff, path)
-	if w.wrapOverrides == nil {
-		w.wrapOverrides = map[string]bool{}
+	if t := w.active.ActiveTab(); t != nil && t.Editor != nil && !diff {
+		w.applyWrapping(t.Editor, path)
+		t.Editor.Refresh()
+		t.Editor.SetSelections(t.Editor.Selections()...)
+	} else {
+		w.configChanged()
 	}
-	w.wrapOverrides[path] = !on
-}
-
-func (w *Workspace) trackDiff(path string) {
-	key := cmp.Or(w.drawingTab, path)
-	if t := w.active.ActiveTab(); w.diffPath == "" || t != nil && t.Path == key {
-		w.diffPath = key
-	}
-}
-
-func (w *Workspace) nextDiffFrame() {
-	w.lastDiffPath, w.diffPath = w.diffPath, ""
+	w.layoutChanged()
 }
 
 func (w *Workspace) dropUnusedWrapping(open map[string]bool) {

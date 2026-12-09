@@ -1,26 +1,28 @@
 package resources
 
 import (
-	"embed"
+	_ "embed"
 	"fmt"
-	"io/fs"
-	"path"
 	"sync"
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	fontDir = "fonts"
-	fontExt = ".ttf"
-)
-
 //go:embed icon.svg
 var iconSVG []byte
 
-//go:embed fonts/*.ttf
-var fonts embed.FS
+//go:embed fonts/OpenMonoNerd-Regular.ttf
+var fontRegular []byte
+
+//go:embed fonts/OpenMonoNerd-Bold.ttf
+var fontBold []byte
+
+//go:embed fonts/OpenMonoNerd-Italic.ttf
+var fontItalic []byte
+
+//go:embed fonts/OpenMonoNerd-BoldItalic.ttf
+var fontBoldItalic []byte
 
 //go:embed skeleton/EditorSkeleton.ttf
 var skeletonFont []byte
@@ -44,7 +46,7 @@ func Logo() *ui.SVG {
 
 func RegisterFonts() error {
 	fontOnce.Do(func() {
-		fontErr = registerFonts(fonts)
+		fontErr = registerFonts([][]byte{fontRegular, fontBold, fontItalic, fontBoldItalic})
 		if fontErr == nil {
 			fontErr = registerSkeletonFont()
 		}
@@ -52,21 +54,10 @@ func RegisterFonts() error {
 	return fontErr
 }
 
-func registerFonts(fsys fs.FS) error {
-	entries, err := fs.ReadDir(fsys, fontDir)
-	if err != nil {
-		return fmt.Errorf("read bundled fonts: %w", err)
-	}
-	for _, e := range entries {
-		if path.Ext(e.Name()) != fontExt {
-			continue
-		}
-		data, err := fs.ReadFile(fsys, path.Join(fontDir, e.Name()))
-		if err != nil {
-			return fmt.Errorf("read font %s: %w", e.Name(), err)
-		}
+func registerFonts(faces [][]byte) error {
+	for i, data := range faces {
 		if err := ui.RegisterFont(data, token.FontEditor); err != nil {
-			return fmt.Errorf("register font %s: %w", e.Name(), err)
+			return fmt.Errorf("register bundled font %d: %w", i, err)
 		}
 	}
 	return nil

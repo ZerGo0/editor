@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,13 +34,16 @@ func logFixture(t *testing.T) (*Git, *fakeHost) {
 	return newFakeGit(t, r)
 }
 
-func openLog(t *testing.T, width int) *ui.Tester {
+func openLog(t *testing.T, width float32) *ui.Tester {
 	t.Helper()
 	g, h := logFixture(t)
 	tt := ui.NewTester(g.LogPanel, width, panelHeightPx)
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText(longSubject) || tt.HasText("First change") })
 	tt.Frame()
 	tt.Frame()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked signal reads: %v", u)
+	}
 	return tt
 }
 
@@ -87,7 +91,7 @@ func TestLogRowsKeepTheSubjectAndTruncateAuthor(t *testing.T) {
 	if !ok {
 		t.Fatalf("no subject row: %v", tt.Texts())
 	}
-	text, _ := ui.ShapeText(longSubject, ui.Font{Size: token.TextBody.Px()}, 0).Size()
+	text := ui.ShapeText(longSubject, style.FontSize(token.TextBody.Px()), 0).Width
 	if subject.W < text*subjectShare {
 		t.Errorf("the subject keeps %.1f px of %.1f", subject.W, text)
 	}
@@ -112,21 +116,21 @@ func TestLogRowsKeepTheSubjectBesideAGraph(t *testing.T) {
 	if !ok {
 		t.Fatal("no author column")
 	}
-	if subject := author.X - row.X - graphWidth(g.log.graph); subject < subjectMin() {
+	if subject := author.X - row.X - graphWidth(g.log.data.Peek().rows); subject < subjectMin() {
 		t.Errorf("the subject gets %.1f px before the author, want at least %.1f", subject, subjectMin())
 	}
 }
 
 func TestLogColumnsDropWhatDoesNotFit(t *testing.T) {
-	s := &logState{}
+	s := newLogState(nil, "")
 	if got := s.columns(0, 3); got != (logColumns{}) {
 		t.Errorf("an unmeasured list shows only the subject: %+v", got)
 	}
-	s.listWidth = narrowPanelW
+	s.listWidth.Set(narrowPanelW)
 	if got := s.columns(token.GraphLaneWidth.Px(), 3); got.author || got.date || got.hash {
 		t.Errorf("a narrow list drops the author, date and hash columns: %+v", got)
 	}
-	s.listWidth = float32(widePanelW)
+	s.listWidth.Set(widePanelW)
 	got := s.columns(token.GraphLaneWidth.Px(), 3)
 	if !got.author || !got.date || !got.hash || got.tags == 0 {
 		t.Errorf("a wide list shows every column: %+v", got)

@@ -18,20 +18,21 @@ const (
 func TestSideOpenStateRoundTripsThroughProjectState(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
-	first, second := hs.i.side.sections[0], hs.i.side.sections[1]
-	first.open, second.open = false, true
+	first, second := hs.i.side.Peek().sections[0], hs.i.side.Peek().sections[1]
+	first.Open.Set(false)
+	second.Open.Set(true)
 	snapshot := hs.h.ProjectState().Snapshot()
 
 	next := newHarness(t)
 	next.h.Project = session.NewMemento(snapshot)
 	next.ready(t)
-	got := next.i.side.sections
-	if got[0].open || !got[1].open {
-		t.Fatalf("open states %v %v, want false true", got[0].open, got[1].open)
+	got := next.i.side.Peek().sections
+	if got[0].Open.Peek() || !got[1].Open.Peek() {
+		t.Fatalf("open states %v %v, want false true", got[0].Open.Peek(), got[1].Open.Peek())
 	}
 	next.i.SetSettings(DefaultSettings())
-	if got := next.i.side.sections; got[0].open || !got[1].open {
-		t.Fatalf("new settings lost the open states: %v %v", got[0].open, got[1].open)
+	if got := next.i.side.Peek().sections; got[0].Open.Peek() || !got[1].Open.Peek() {
+		t.Fatalf("new settings lost the open states: %v %v", got[0].Open.Peek(), got[1].Open.Peek())
 	}
 }
 
@@ -63,7 +64,7 @@ func TestRestoredIssueDetailShowsSkeletonThenLoads(t *testing.T) {
 	ghtest.MustHaveText(t, tt, "Loading #5...")
 	hs.h.Pump(t, hs.i.ready)
 	tt.Frame()
-	hs.h.Pump(t, func() bool { d := hs.i.details[restoredIssueNumber]; return d != nil && d.loaded })
+	hs.h.Pump(t, func() bool { d := hs.i.details[restoredIssueNumber]; return d != nil && d.st.Peek().loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, restoredIssueTitle)
 	if hs.h.Views[restoredIssueID] == nil {

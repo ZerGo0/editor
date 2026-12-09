@@ -20,7 +20,7 @@ func (g *Git) promptToSaveFiles(mode SaveBeforeCommit, p savePrompt, next func(s
 		return
 	}
 	staged := map[string]bool{}
-	for _, f := range g.snap.status.Staged() {
+	for _, f := range g.status().Staged() {
 		staged[f.Path] = true
 	}
 	onlyStaged := mode == SaveBeforeCommitStaged || len(staged) > 0

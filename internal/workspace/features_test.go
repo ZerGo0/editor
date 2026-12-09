@@ -14,6 +14,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -245,10 +246,19 @@ func TestFolderSettingsOverrideUserSettings(t *testing.T) {
 	}
 }
 
+func decorateEachFrame(w *Workspace, tabs ...*layout.Tab) {
+	ui.OnFrame(func(ui.Frame) bool {
+		for _, tab := range tabs {
+			w.decorateCode(tab)
+		}
+		return true
+	}).Start()
+}
+
 func decoratedTester(w *Workspace, tab *layout.Tab) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		editor.View(c, tab.Editor).Fill()
-		w.decorateCode(c, tab)
+	tt := ui.NewTester(func() {
+		editor.View(tab.Editor).Style(style.Grow(1), style.Width(style.Fill))
+		decorateEachFrame(w, tab)
 	}, testViewW, testViewH)
 	tt.Frame()
 	tt.Frame()

@@ -3,7 +3,7 @@ package host
 import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -12,7 +12,7 @@ type Host interface {
 	Window() *mygo.Window
 	Update(fn func())
 	OpenAt(path string, line, col int)
-	OpenView(id, title string, view func(c *ui.Context))
+	OpenView(id, title string, view func())
 	CloseView(id string)
 	Notify(text string)
 	ShowError(title string, err error)
@@ -27,5 +27,5 @@ type Host interface {
 	UserDataDir() string
 	ProjectState() *session.Memento
 	GlobalState() *session.Memento
-	RestoreViews(prefix string, restore func(id, title string) (func(c *ui.Context), bool))
+	RestoreViews(prefix string, restore func(id, title string) (func(), bool))
 }

@@ -3,6 +3,7 @@ package gitui
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,7 +29,7 @@ func visibleLane(lane int) bool {
 	return lane < maxLanes
 }
 
-func drawGraphRow(p *ui.Painter, r ui.Rect, pal *token.Palette, bg ui.Color, row git.GraphRow, merge bool) {
+func drawGraphRow(p *ui.Painter, r ui.Rect, pal *token.Palette, bg s.Color, row git.GraphRow, merge bool) {
 	top, mid, bottom := r.Y, r.Y+r.H/half, r.Y+r.H
 	stroke := token.GraphLineWidth.Px()
 	for _, k := range row.Through {

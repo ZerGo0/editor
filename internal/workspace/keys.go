@@ -2,22 +2,26 @@ package workspace
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/keymap"
 	"github.com/ZerGo0/editor/internal/keymap/when"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const plainTextLanguage = "plaintext"
 
 type keyState struct {
-	pending     keymap.Chord
+	pending     *ui.Signal[keymap.Chord]
 	code        codeKey
+	stroke      keymap.Stroke
+	deferred    func()
 	swallowText bool
 	textFocus   bool
-	rootFocus   bool
+	main        ui.Element
 	cache       activeCache
 }
 
@@ -27,40 +31,63 @@ type activeCache struct {
 	active *keymap.Active
 }
 
-func (w *Workspace) shortcuts(c *ui.Context, call keyScope) {
-	km := w.env.Keys.Current
-	active := w.activeKeys(c)
-	shortcut := func(s keymap.Stroke) bool { return w.pressed(c, call, s) }
-	if len(w.keys.pending) > 0 {
-		for _, s := range active.Completions(w.keys.pending[0]) {
-			if shortcut(s) {
-				w.runChord(append(w.keys.pending, s))
-				return
-			}
-		}
-		if c.Shortcut(0, ui.KeyEscape) {
-			w.keys.pending = nil
-		}
-		return
+var escapeStroke = keymap.Stroke{Key: ui.KeyEscape}
+
+func newPendingChord() *ui.Signal[keymap.Chord] {
+	return ui.NewSignalFunc(keymap.Chord(nil), slices.Equal[keymap.Chord])
+}
+
+func (w *Workspace) mainKey(ev ui.KeyEvent) bool {
+	return w.fireStroke(keymap.StrokeFor(ui.InputEvent{Kind: ui.InputKeyDown, Key: ev.Key, Physical: ev.Physical, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat}))
+}
+
+func (w *Workspace) fireStroke(s keymap.Stroke) bool {
+	code := &w.keys.code
+	if code.taken {
+		return false
 	}
-	for _, s := range active.Prefixes() {
-		if shortcut(s) {
-			w.keys.pending = keymap.Chord{s}
-			return
+	act := w.strokeAction(s)
+	if act == nil {
+		return false
+	}
+	code.taken = true
+	if typesWithAlt(s) {
+		w.keys.deferred = act
+		return true
+	}
+	act()
+	return true
+}
+
+func (w *Workspace) strokeAction(s keymap.Stroke) func() {
+	km := w.env.Keys.Current
+	active := w.activeKeys()
+	if pending := w.keys.pending.Peek(); len(pending) > 0 {
+		switch {
+		case slices.Contains(active.Completions(pending[0]), s):
+			chord := append(slices.Clone(pending), s)
+			return func() { w.runChord(chord) }
+		case s == escapeStroke:
+			return func() { w.keys.pending.Set(nil) }
 		}
+		return nil
+	}
+	if slices.Contains(active.Prefixes(), s) {
+		return func() { w.keys.pending.Set(keymap.Chord{s}) }
 	}
 	for _, b := range active.Singles() {
-		if _, ok := keymap.EditorCommand(b.Command); ok && !b.Chord[0].ByCode() && w.editorRunsItsKeys() && !w.explorerFocused() {
+		if b.Chord[0] != s {
 			continue
 		}
-		if s, ok := km.MenuStroke(b.Command); ok && s == b.Chord[0] && w.env.Commands.InMenu(b.Command) {
+		if _, ok := keymap.EditorCommand(b.Command); ok && !s.ByCode() && w.editorRunsItsKeys() && !w.explorerFocused() {
 			continue
 		}
-		if shortcut(b.Chord[0]) {
-			w.run(b.Command)
-			return
+		if ms, ok := km.MenuStroke(b.Command); ok && ms == s && w.env.Commands.InMenu(b.Command) {
+			continue
 		}
+		return func() { w.run(b.Command) }
 	}
+	return nil
 }
 
 func (w *Workspace) editorRunsItsKeys() bool {
@@ -68,9 +95,9 @@ func (w *Workspace) editorRunsItsKeys() bool {
 	return t == nil || t.Editor == nil || t.Editor.Focused()
 }
 
-func (w *Workspace) activeKeys(c *ui.Context) *keymap.Active {
+func (w *Workspace) activeKeys() *keymap.Active {
 	km := w.env.Keys.Current
-	ctx := w.whenContext(c)
+	ctx := w.whenContext()
 	cache := &w.keys.cache
 	if cache.keymap != km || cache.active == nil || !maps.Equal(cache.ctx, ctx) {
 		*cache = activeCache{keymap: km, ctx: ctx, active: km.In(ctx)}
@@ -78,7 +105,8 @@ func (w *Workspace) activeKeys(c *ui.Context) *keymap.Active {
 	return cache.active
 }
 
-func (w *Workspace) whenContext(c *ui.Context) when.Context {
+func (w *Workspace) whenContext() when.Context {
+	c := w.windowContext()
 	editorFocus := w.focusedTab != nil && w.focusedTab.Editor != nil
 	editorText := editorFocus && w.focusedTab.Editor.Focused()
 	if c != nil {
@@ -101,8 +129,8 @@ func (w *Workspace) whenContext(c *ui.Context) when.Context {
 		"inputFocus":                textFocus && !editorFocus,
 		"sideBarFocus":              w.focus.side,
 		"panelFocus":                w.focus.panel,
-		"explorerViewletFocus":      w.focus.side && w.tools.side == ExplorerView,
-		"filesExplorerFocus":        w.focus.side && w.tools.side == ExplorerView,
+		"explorerViewletFocus":      w.focus.side && w.tools.side.Peek() == ExplorerView,
+		"filesExplorerFocus":        w.focus.side && w.tools.side.Peek() == ExplorerView,
 		"explorerResourceIsFolder":  w.selectionIsFolder(),
 		"listFocus":                 w.focus.side && !textFocus,
 		"editorIsOpen":              t != nil,
@@ -111,9 +139,9 @@ func (w *Workspace) whenContext(c *ui.Context) when.Context {
 		"multipleEditorGroups":      groups > 1,
 		"activeEditorIsPinned":      t != nil && t.Pinned,
 		"inQuickOpen":               w.palette.IsOpen() || w.searchOpen(),
-		"notificationCenterVisible": w.noteCenter,
+		"notificationCenterVisible": w.noteCenter.Peek(),
 		"notificationToastsVisible": w.toastsVisible(),
-		"sideBarVisible":            !w.sidebarHidden,
+		"sideBarVisible":            !w.sidebarHidden.Peek(),
 		"reviewEditorActive":        w.activeReview() != nil,
 		"textCompareEditorActive":   diffActive,
 		"isInDiffEditor":            inDiff,
@@ -150,8 +178,8 @@ func (w *Workspace) languageID(t *layout.Tab) string {
 }
 
 func (w *Workspace) runChord(chord keymap.Chord) {
-	w.keys.pending = nil
-	b, ok := w.env.Keys.Current.Resolve(chord, w.whenContext(nil))
+	w.keys.pending.Set(nil)
+	b, ok := w.env.Keys.Current.Resolve(chord, w.whenContext())
 	if !ok {
 		b, ok = w.env.Keys.Current.Lookup(chord)
 	}
@@ -162,20 +190,31 @@ func (w *Workspace) runChord(chord keymap.Chord) {
 	w.run(b.Command)
 }
 
-func (w *Workspace) editorInput(ev ui.InputEvent) bool {
+func (w *Workspace) editorStroke(ev editor.InputEvent) keymap.Stroke {
+	if s := w.keys.stroke; s.Key == ev.Key && s.Code == ev.Code && s.Mods == ev.Mods {
+		return s
+	}
+	return keymap.StrokeFor(ui.InputEvent{Kind: ui.InputKeyDown, Key: ev.Key, Code: ev.Code, Mods: ev.Mods})
+}
+
+func (w *Workspace) editorInput(ev editor.InputEvent) bool {
+	pending := w.keys.pending.Peek()
 	switch {
-	case ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && w.referenceSearchVisible():
+	case ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyEscape && w.referenceSearchVisible():
 		w.peek.view.Dismiss()
 		return true
-	case ev.Kind == ui.InputText && w.keys.swallowText:
+	case ev.Kind == editor.InputText && w.keys.swallowText:
 		w.keys.swallowText = false
 		return true
-	case ev.Kind != ui.InputKeyDown || len(w.keys.pending) == 0 || ev.Key == ui.KeyUnknown:
+	case ev.Kind != editor.InputKeyDown || len(pending) == 0 || ev.Key == ui.KeyUnknown:
 		return false
+	case ev.Key == ui.KeyEscape && ev.Mods == 0:
+		w.keys.pending.Set(nil)
+		return true
 	}
 	w.keys.swallowText = true
 	w.keys.code.taken = true
-	w.runChord(append(w.keys.pending, keymap.StrokeFor(ev)))
+	w.runChord(append(slices.Clone(pending), w.editorStroke(ev)))
 	return true
 }
 
@@ -184,8 +223,9 @@ func (w *Workspace) run(id string) {
 }
 
 func (w *Workspace) chordHint() string {
-	if len(w.keys.pending) == 0 {
+	pending := w.keys.pending.Get()
+	if len(pending) == 0 {
 		return ""
 	}
-	return "(" + w.keys.pending.Label() + ") was pressed. Waiting for the second key of the chord..."
+	return "(" + pending.Label() + ") was pressed. Waiting for the second key of the chord..."
 }

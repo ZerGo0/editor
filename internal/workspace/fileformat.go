@@ -61,39 +61,44 @@ func indentLabel(o indentOverride) string {
 
 func (w *Workspace) indentMenu(m *ui.Menu, tab *layout.Tab) {
 	cur := effectiveIndent(tab.Editor)
-	set := func(o indentOverride) {
-		w.indents[tab.Path] = o
-		w.focusTab = tab
+	pick := func(tabs bool, size int) func() {
+		return func() {
+			w.indents[tab.Path] = indentOverride{tabs: tabs, size: size}
+			w.indentsChanged(tab)
+		}
 	}
-	if m.Item("Indent Using Spaces").Radio(!cur.tabs).Chosen() {
-		set(indentOverride{tabs: false, size: cur.size})
-	}
-	if m.Item("Indent Using Tabs").Radio(cur.tabs).Chosen() {
-		set(indentOverride{tabs: true, size: cur.size})
-	}
+	m.Item("Indent Using Spaces").Radio(!cur.tabs).OnClick(pick(false, cur.size))
+	m.Item("Indent Using Tabs").Radio(cur.tabs).OnClick(pick(true, cur.size))
 	m.Separator()
 	for _, n := range tabSizes {
-		if m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).Chosen() {
-			set(indentOverride{tabs: cur.tabs, size: n})
-		}
+		m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).OnClick(pick(cur.tabs, n))
 	}
 	if _, ok := w.indents[tab.Path]; ok {
 		m.Separator()
-		if m.Item("Reset to Settings").Chosen() {
+		m.Item("Reset to Settings").OnClick(func() {
 			delete(w.indents, tab.Path)
-			w.focusTab = tab
-		}
+			w.indentsChanged(tab)
+		})
 	}
+}
+
+func (w *Workspace) indentsChanged(tab *layout.Tab) {
+	w.configChanged()
+	w.layoutChanged()
+	w.focusTab.Set(tab)
 }
 
 func (w *Workspace) lineEndingMenu(m *ui.Menu, tab *layout.Tab) {
 	buf := tab.Editor.Buffer
 	cur := buf.LineEnding()
 	for _, end := range []string{lineFeed, carriageReturnLF} {
-		if m.Item(lineEndingNames[end]).Radio(cur == end).Disabled(tab.Editor.ReadOnly).Chosen() && cur != end {
-			buf.SetLineEnding(end)
-			w.focusTab = tab
-		}
+		m.Item(lineEndingNames[end]).Radio(cur == end).Disabled(tab.Editor.ReadOnly).OnClick(func() {
+			if cur != end {
+				buf.SetLineEnding(end)
+				w.layoutChanged()
+				w.focusTab.Set(tab)
+			}
+		})
 	}
 }
 
@@ -128,5 +133,6 @@ func (w *Workspace) setLanguage(pick languagePick) {
 	if e := w.insights.problems[t.Path]; e != nil {
 		e.items = nil
 	}
-	w.focusTab = t
+	w.layoutChanged()
+	w.focusTab.Set(t)
 }

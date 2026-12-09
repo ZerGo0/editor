@@ -3,6 +3,7 @@ package feedback
 import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,40 +18,41 @@ type EmptyOptions struct {
 	OnLink   func()
 }
 
-func Empty(c *ui.Context, o EmptyOptions) ui.Element {
-	p := token.Of(c)
-	return ui.Column(c).FillWidth().Padding(token.PadEmpty.Px(), token.PadView.Px()).Gap(token.GapStack.Px()).AlignItems(ui.Center).
-		Children(func() {
-			ui.Column(c).MaxWidth(token.EmptyStateWidth.Px()).FillWidth().Gap(token.GapStack.Px()).AlignItems(ui.Center).Children(func() {
-				if o.Icon != nil {
-					ui.Icon(c, o.Icon).Size(token.IconSizeLarge.Px(), token.IconSizeLarge.Px()).TextColor(p.Text.Secondary).AccessHidden(true)
-				}
-				if o.Title != "" {
-					token.TextStrong.Apply(ui.Text(c, o.Title)).TextColor(p.Text.Primary).
-						TextAlign(ui.Center).Wrap().Role(ui.RoleHeading).Level(2)
-				}
-				if o.Message != "" {
-					token.TextParagraph.Apply(ui.Text(c, o.Message)).TextColor(p.Text.Secondary).TextAlign(ui.Center).Wrap()
-				}
-				if o.Code != "" {
-					token.TextMono.Apply(ui.Text(c, o.Code)).TextColor(p.Text.Primary).Selectable().Wrap().Background(p.Layer.Input).
-						Radius(token.RadiusControl.Px()).Padding(token.PadInputY.Px(), token.PadInputX.Px())
-				}
-				if o.Action != "" && o.OnAction != nil {
-					if action.Button(c, o.Action, action.ButtonOptions{Variant: action.Primary}).Margin(token.GapInline.Px(), 0, 0, 0).Clicked() {
-						o.OnAction()
-					}
-				}
-				if o.Link != "" && o.OnLink != nil {
-					if action.Button(c, o.Link, action.ButtonOptions{Variant: action.Ghost, Small: true}).Clicked() {
-						o.OnLink()
-					}
-				}
-			})
+var (
+	emptyShape   = s.Of(s.Width(s.Fill), s.Padding(token.PadEmpty.Px(), token.PadView.Px()), s.Gap(token.GapStack.Px()), s.Align(s.Center))
+	emptyContent = s.Of(s.MaxWidth(token.EmptyStateWidth.Px()), s.Width(s.Fill), s.Gap(token.GapStack.Px()), s.Align(s.Center))
+	emptyIcon    = s.Of(s.Width(token.IconSizeLarge.Px()), s.Height(token.IconSizeLarge.Px()))
+	emptyCode    = s.Of(token.TextMono.Attr(), s.Radius(token.RadiusControl.Px()), s.Padding(token.PadInputY.Px(), token.PadInputX.Px()))
+	emptyAction  = s.Margin(token.GapInline.Px(), 0, 0, 0)
+)
+
+func Empty(o EmptyOptions) ui.Element {
+	p := token.Of()
+	return ui.Column().Style(emptyShape).Children(func() {
+		ui.Column().Style(emptyContent).Children(func() {
+			if o.Icon != nil {
+				ui.Icon(o.Icon).Style(emptyIcon, s.TextColor(p.Text.Secondary)).AccessHidden(true)
+			}
+			if o.Title != "" {
+				ui.Text(o.Title).Style(token.TextStrong.Attr(), s.TextColor(p.Text.Primary), s.TextAlign(s.Center)).Role(ui.RoleHeading).Level(2)
+			}
+			if o.Message != "" {
+				ui.Text(o.Message).Style(token.TextParagraph.Attr(), s.TextColor(p.Text.Secondary), s.TextAlign(s.Center))
+			}
+			if o.Code != "" {
+				ui.Text(o.Code).Style(emptyCode, s.TextColor(p.Text.Primary), s.Background(p.Layer.Input)).Selectable()
+			}
+			if o.Action != "" && o.OnAction != nil {
+				action.Button(o.Action, action.ButtonOptions{Variant: action.Primary}).Style(emptyAction).OnClick(o.OnAction)
+			}
+			if o.Link != "" && o.OnLink != nil {
+				action.Button(o.Link, action.ButtonOptions{Variant: action.Ghost, Small: true}).OnClick(o.OnLink)
+			}
 		})
+	})
 }
 
-func Error(c *ui.Context, title string, err error, retry func()) ui.Element {
+func Error(title string, err error, retry func()) ui.Element {
 	message := ""
 	if err != nil {
 		message = err.Error()
@@ -59,5 +61,5 @@ func Error(c *ui.Context, title string, err error, retry func()) ui.Element {
 	if retry != nil {
 		o.Action, o.OnAction = "Retry", retry
 	}
-	return Empty(c, o).Role(ui.RoleAlert).Label(title)
+	return Empty(o).Role(ui.RoleAlert).Label(title)
 }

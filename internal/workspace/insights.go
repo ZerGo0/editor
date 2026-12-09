@@ -1,9 +1,7 @@
 package workspace
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/field"
@@ -13,7 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/jsonc"
 	"github.com/ZerGo0/editor/internal/problems"
 	"github.com/ZerGo0/editor/internal/todo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -31,27 +29,28 @@ type problemEntry struct {
 }
 
 type insightState struct {
-	todos        *todo.Index
-	todoList     insights.List
-	problemList  insights.List
-	problems     map[string]*problemEntry
-	problemsGen  uint64
-	configErrors string
-	configShown  map[string]string
+	todos       *todo.Index
+	todosSeen   uint64
+	todoList    *insights.List
+	problemList *insights.List
+	problems    map[string]*problemEntry
+	configShown map[string]string
 }
 
 func (w *Workspace) initInsights() {
 	w.insights.todos = todo.NewIndex()
+	w.insights.todoList = insights.NewList()
+	w.insights.problemList = insights.NewList()
 	w.insights.problems = map[string]*problemEntry{}
 	w.insights.configShown = map[string]string{}
 	w.addPanel(toolView{id: ProblemsPanel, title: "Problems", command: "workbench.actions.view.problems", icon: icons.Problems, view: w.problemsView, badge: w.problemCount, actions: w.problemsActions, focus: w.insights.problemList.Focus})
 	w.addPanel(toolView{id: TODOPanel, title: "TODO", command: "todo.show", icon: icons.Todo, view: w.todoView, badge: w.todoCount, actions: w.todoActions, focus: w.insights.todoList.Focus})
 }
 
-func (w *Workspace) todoView(c *ui.Context) {
-	x := w.insights.todos
-	w.insights.todoList.View(c, "TODO", "No TODO comments in this project.", x.Generation(), func() []insights.Group {
-		files := x.Files()
+func (w *Workspace) todoView() {
+	w.insights.todoList.View("TODO", "No TODO comments in this project.", func() []insights.Group {
+		w.activity.Get()
+		files := w.insights.todos.Files()
 		groups := make([]insights.Group, len(files))
 		for i, f := range files {
 			groups[i].Path = f.Path
@@ -63,14 +62,14 @@ func (w *Workspace) todoView(c *ui.Context) {
 	}, w.rel, w.OpenAt)
 }
 
-func (w *Workspace) problemsActions(c *ui.Context) {
-	field.SearchInput(c, problemsFilter, &w.insights.problemList.Filter, field.SearchOptions{Placeholder: "Filter (text, path)"}).
-		Width(token.SettingsNavWidth.Px())
-	w.iconButton(c, icons.CollapseAll, collapseLabel, "", false, w.insights.problemList.CollapseAll)
+func (w *Workspace) problemsActions() {
+	field.SearchInput(problemsFilter, w.insights.problemList.Filter, field.SearchOptions{Placeholder: "Filter (text, path)"}).
+		Style(s.Width(token.SettingsNavWidth.Px()))
+	w.iconButton(icons.CollapseAll, collapseLabel, "", nil, w.insights.problemList.CollapseAll)
 }
 
-func (w *Workspace) todoActions(c *ui.Context) {
-	w.iconButton(c, icons.CollapseAll, collapseLabel, "", false, w.insights.todoList.CollapseAll)
+func (w *Workspace) todoActions() {
+	w.iconButton(icons.CollapseAll, collapseLabel, "", nil, w.insights.todoList.CollapseAll)
 }
 
 func (w *Workspace) problemMarker(p string) (int, token.Tone) {
@@ -86,6 +85,13 @@ func (w *Workspace) problemMarker(p string) (int, token.Tone) {
 		}
 	}
 	return len(e.items), tone
+}
+
+func (w *Workspace) todosChanged() bool {
+	generation := w.insights.todos.Generation()
+	changed := generation != w.insights.todosSeen
+	w.insights.todosSeen = generation
+	return changed
 }
 
 func (w *Workspace) todoCount() int {
@@ -121,22 +127,11 @@ func (w *Workspace) configProblems() []insights.Group {
 	return out
 }
 
-func (w *Workspace) problemsView(c *ui.Context) {
-	config := w.configProblems()
-	key := w.insights.problemsGen
-	var sig strings.Builder
-	for _, g := range config {
-		for _, e := range g.Entries {
-			fmt.Fprintf(&sig, "%s:%d:%d;", e.Title, e.Line, e.Col)
-		}
-	}
-	if s := sig.String(); s != w.insights.configErrors {
-		w.insights.configErrors = s
-		w.insights.problemsGen++
-		key = w.insights.problemsGen
-	}
-	w.insights.problemList.View(c, "Problems", "No problems in open files.", key, func() []insights.Group {
-		groups := config
+func (w *Workspace) problemsView() {
+	w.insights.problemList.View("Problems", "No problems in open files.", func() []insights.Group {
+		w.activity.Get()
+		w.config.Get()
+		groups := w.configProblems()
 		for _, t := range w.tabs() {
 			e := w.insights.problems[t.Path]
 			if e == nil || len(e.items) == 0 || containsGroup(groups, t.Path) {
@@ -204,7 +199,6 @@ func (w *Workspace) updateProblems() {
 			w.updateQuietly(func() bool {
 				changed := !slices.Equal(e.items, items)
 				e.running, e.version, e.items = false, version, items
-				w.insights.problemsGen++
 				w.applyDiagnostics(path)
 				return changed
 			})
@@ -213,7 +207,6 @@ func (w *Workspace) updateProblems() {
 	for path := range w.insights.problems {
 		if _, ok := w.docs[path]; !ok {
 			delete(w.insights.problems, path)
-			w.insights.problemsGen++
 		}
 	}
 }

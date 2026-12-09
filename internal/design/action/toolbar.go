@@ -2,9 +2,10 @@ package action
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func Toolbar(c *ui.Context, name string) ui.Element {
-	return ui.Row(c).Gap(token.GapTight.Px()).AlignItems(ui.Center).Shrink(0).Role(ui.RoleToolbar).Label(name + " Actions")
+func Toolbar(name string) ui.Element {
+	return ui.Row().Style(s.Gap(token.GapTight.Px()), s.Align(s.Center), s.NoShrink(true)).Role(ui.RoleToolbar).Label(name + " Actions")
 }

@@ -1,15 +1,26 @@
 package action
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-type menuOpen struct{}
+var menuBelowEnd = ui.Placement{Align: s.End, Offset: token.Space4.Px()}
 
-func PopoverMenu(c *ui.Context, anchor ui.Element, menu func(m *ui.Menu), o ui.PopoverMenuButtonOptions) ui.Element {
+func PopoverMenu(anchor ui.Element, menu func(m *ui.Menu), o ui.PopoverMenuButtonOptions) ui.Element {
 	if o.Open == nil {
-		o.Open = ui.Local(anchor, menuOpen{}, func() bool { return false })
+		o.Open = ui.NewSignal(false)
 	}
-	if *o.Open && !c.WindowActive() {
-		*o.Open = false
-	}
+	closeWhenInactive(o.Open)
 	return anchor.KeepFocus().PopoverMenuButton(menu, o)
+}
+
+func closeWhenInactive(open *ui.Signal[bool]) {
+	active := ui.Current().WindowActive()
+	ui.Watch(active.Get, func(on, _ bool) {
+		if !on {
+			open.Set(false)
+		}
+	})
 }

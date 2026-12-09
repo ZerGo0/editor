@@ -2,7 +2,6 @@ package multidiff
 
 import (
 	"errors"
-	"strconv"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/action"
@@ -14,6 +13,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/viewer"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -28,105 +28,307 @@ const (
 	diffsLabelPrefix = "Diffs of "
 )
 
-func (v *View) Render(c *ui.Context, o Options) {
-	v.frame++
-	v.builds = 0
+var (
+	fillShape  = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	growShape  = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	fullWidth  = s.Of(s.Width(s.Fill))
+	mediaShape = s.Of(s.Width(s.Fill), s.Height(token.MediaDiffHeight.Px()))
+	markShape  = s.Of(s.Position(s.Absolute), s.Left(0), s.Width(token.BorderWidth.Px()))
+)
+
+type processKey struct {
+	requests, rev, mounts uint64
+	wanted                bool
+}
+
+type bodyKind uint8
+
+const (
+	bodyNote bodyKind = iota
+	bodyLarge
+	bodyFailure
+	bodyMedia
+	bodyLoading
+	bodyEmpty
+	bodyDiff
+)
+
+type bodyKey struct {
+	kind       bodyKind
+	gen        int
+	whitespace bool
+	media      *viewer.Compare
+	state      *editor.DiffState
+	texts      diffmode.Texts
+	layout     int
+	wrap       bool
+}
+
+type driveKey struct {
+	rev, tick uint64
+	mode      git.WhitespaceMode
+	live      *editor.Buffer
+}
+
+func (v *View) Render(o Options) {
+	c := ui.Current()
 	v.opts = o
-	if v.dirty {
-		v.layoutRows()
+	v.post = c.Post
+	root := ui.Column().Key("multidiff").Style(fillShape)
+	v.root = root
+	size := root.Size()
+	v.width = func() float32 { return size.Get().Width }
+	root.OnShortcut(0, ui.KeyF7, func() { v.step(1) })
+	root.OnShortcut(ui.Shift, ui.KeyF7, func() { v.step(-1) })
+	root.OnShortcut(ui.Alt, ui.KeyF5, func() { v.step(1) })
+	root.OnShortcut(ui.Alt|ui.Shift, ui.KeyF5, func() { v.step(-1) })
+	ui.Watch(func() processKey {
+		return processKey{requests: v.requests.Get(), rev: v.rev.Get(), mounts: v.mounts.Get(), wanted: v.focus.wanted.Get()}
+	}, func(processKey, processKey) { v.queue() })
+	ui.OnCleanup(func() { v.root, v.post = ui.Element{}, nil })
+	root.Children(func() {
+		v.toolbar(o)
+		ui.Show(v.treeShown, func() {
+			ui.Split(v.tree.width, v.sidebar, func() { v.stack(o) }).Reset(token.SidebarMinWidth.Px()).Style(growShape)
+		}, func() { v.stack(o) })
+	})
+}
+
+func (v *View) later(fn func()) {
+	if v.post != nil {
+		v.post(fn)
 	}
-	v.updateTop()
+}
+
+func (v *View) queue() {
+	if !v.queued && v.post != nil {
+		v.queued = true
+		v.post(v.process)
+	}
+}
+
+func (v *View) process() {
+	v.queued = false
 	if v.revealPath != "" {
 		if key, ok := v.keyOfPath(v.revealPath); ok {
 			v.reveal, v.revealPath = key, ""
 		}
 	}
-	if v.reveal != "" {
-		if v.focus.wanted {
+	if v.reveal != "" && v.list != nil && v.list.Valid() {
+		if v.focus.wanted.Peek() {
 			v.focus.key = v.reveal
 		}
+		v.currentRows()
 		if i, ok := v.headerRow[v.reveal]; ok {
-			v.stack.scrollTo(i)
+			v.list.ScrollTo(i, s.Start)
 		}
 		v.reveal = ""
 	}
-	root := ui.Column(c.Key("multidiff")).Fill()
-	v.width = root.Bounds().W
-	v.focus.within = root.FocusWithin()
-	root.OnShortcut(0, ui.KeyF7, func() { v.step(1) })
-	root.OnShortcut(ui.Shift, ui.KeyF7, func() { v.step(-1) })
-	root.OnShortcut(ui.Alt, ui.KeyF5, func() { v.step(1) })
-	root.OnShortcut(ui.Alt|ui.Shift, ui.KeyF5, func() { v.step(-1) })
-	root.Children(func() {
-		v.toolbar(c, o)
-		if v.treeShown() {
-			ui.Split(c, &v.tree.width, func() { v.sidebar(c) }, func() { v.stackView(c, o) }).SplitReset(token.SidebarMinWidth.Px()).Grow(1).FillWidth().MinHeight(0)
-		} else {
-			v.stackView(c, o)
+	if !v.focus.wanted.Peek() {
+		return
+	}
+	if f := v.claimant(); f != nil {
+		f.state.Focus()
+		v.focus.key = ""
+		v.focus.wanted.Set(false)
+		v.Reveal(f.entry.Key)
+	}
+}
+
+func (v *View) claimant() *File {
+	if key := v.focus.key; key != "" {
+		if f := v.files[key]; f != nil && f.shown {
+			return f
+		}
+		return nil
+	}
+	for i := max(v.top.Peek(), 0); i < len(v.entries); i++ {
+		if f := v.files[v.entries[i].Key]; f != nil && f.shown {
+			return f
+		}
+	}
+	return nil
+}
+
+func (v *View) header(f *File, o Options) {
+	e := f.entry
+	ui.DynamicOn(func() [2]int { return v.counts(f) }, func(n [2]int) {
+		h := filediff.HeaderOptions{
+			Path: e.Path, OldPath: e.OldPath, Status: e.Status, Adds: n[0], Dels: n[1],
+			Open: func() bool {
+				v.rev.Get()
+				return v.isOpen(e)
+			},
+			OnToggle: func() { v.setOpen(e, !v.isOpen(e)) },
+			Actions:  func() { v.actions(e, o) },
+		}
+		if o.Viewed != nil {
+			h.Viewed = func() bool {
+				v.rev.Get()
+				return o.Viewed.IsViewed(o.Set, e)
+			}
+			h.OnViewed = func(on bool) {
+				o.Viewed.SetViewed(o.Set, e, on)
+				v.setOpen(e, !on)
+			}
+		}
+		filediff.Header(h)
+	})
+}
+
+func (v *View) counts(f *File) [2]int {
+	e := f.entry
+	if e.Adds == CountUnknown {
+		f.rev.Get()
+		if f.state != nil {
+			adds, dels := f.state.Stats()
+			return [2]int{adds, dels}
+		}
+	}
+	return [2]int{e.Adds, e.Dels}
+}
+
+func (v *View) actions(e *Entry, o Options) {
+	if e.Actions != nil {
+		e.Actions()
+	}
+	if o.OpenFile != nil && e.Status != token.GitDeleted {
+		action.IconButton(icons.File, "Open File", action.IconOptions{ID: "open-file"}).OnClick(func() { o.OpenFile(e.Path) })
+	}
+	c := ui.Current()
+	action.IconButton(icons.Copy, "Copy Path", action.IconOptions{ID: "copy-path"}).OnClick(func() { c.WriteClipboard(e.Path) })
+}
+
+func (v *View) body(f *File, o Options) {
+	f.mounted++
+	f.used = v.nextUse()
+	ui.OnCleanup(func() { f.mounted-- })
+	ui.Watch(func() driveKey {
+		k := driveKey{rev: f.rev.Get(), tick: v.tick.Get(), mode: diffmode.Session.Whitespace.Get()}
+		if live := f.entry.Live; live != nil {
+			k.live = live()
+		}
+		return k
+	}, func(driveKey, driveKey) { v.drive(f, o) })
+	ui.DynamicOn(func() *diffmode.Engine {
+		f.rev.Get()
+		return f.engine
+	}, func(eng *diffmode.Engine) {
+		if eng != nil {
+			eng.Follow()
 		}
 	})
+	filediff.Body(func() {
+		ui.DynamicOn(func() bodyKey { return v.bodyKey(f, o) }, func(k bodyKey) { v.bodyOf(f, k, o) })
+	})
+}
+
+func (v *View) drive(f *File, o Options) {
+	e := f.entry
+	if v.files[e.Key] != f || e.noted() || e.large() && !f.forced || f.err != nil {
+		return
+	}
+	if e.Live != nil && f.ready && e.Live() != f.liveBuf {
+		f.drop()
+	}
+	if !f.ready {
+		v.request(f, o)
+	}
+	if f.media != nil {
+		return
+	}
+	if f.ready && f.stale {
+		f.engine.SetSource(f.source(o))
+		f.stale = false
+	}
+	if !f.ready && !f.stale {
+		return
+	}
+	if f.state != nil && (f.mode == diffmode.Session.Whitespace.Peek() || e.Patch == nil) {
+		return
+	}
+	if !v.spend() {
+		return
+	}
+	if f.engine != nil {
+		f.engine.Close()
+	}
+	f.build(o)
+	v.Stats.Built++
 	v.evict()
 }
 
-func (v *View) rowKey(i int) any {
-	rw := v.rows[i]
-	e := &v.entries[rw.entry]
-	switch rw.kind {
-	case rowHeader:
-		return "h:" + e.Key
-	case rowBody:
-		return "b:" + e.Key
+func (v *View) spend() bool {
+	if v.builds == 0 {
+		v.later(func() {
+			v.builds = 0
+			bump(v.tick)
+		})
 	}
-	return "s:" + strconv.Itoa(rw.entry) + e.Key
+	if v.builds >= buildsPerFrame {
+		return false
+	}
+	v.builds++
+	return true
 }
 
-func (v *View) header(c *ui.Context, e *Entry, o Options) {
-	f := v.files[e.Key]
-	adds, dels := e.Adds, e.Dels
-	if adds == CountUnknown && f.state != nil {
-		adds, dels = f.state.Stats()
+func (v *View) bodyKey(f *File, o Options) bodyKey {
+	f.rev.Get()
+	e := f.entry
+	switch {
+	case e.noted():
+		return bodyKey{kind: bodyNote}
+	case e.large() && !f.forced:
+		return bodyKey{kind: bodyLarge}
+	case f.err != nil:
+		return bodyKey{kind: bodyFailure, gen: f.gen}
+	case f.media != nil:
+		return bodyKey{kind: bodyMedia, media: f.media}
 	}
-	h := filediff.HeaderOptions{
-		Path: e.Path, OldPath: e.OldPath, Status: e.Status, Adds: adds, Dels: dels,
-		Open:     v.isOpen(e),
-		OnToggle: func() { v.setOpen(e, !v.isOpen(e)) },
-		Actions:  func(c *ui.Context) { v.actions(c, e, o) },
+	d, eng := f.state, f.engine
+	if d == nil || eng == nil || e.Patch == nil && !eng.Ready() {
+		return bodyKey{kind: bodyLoading}
 	}
-	if o.Viewed != nil {
-		h.Viewed = o.Viewed.IsViewed(o.Set, e)
-		h.OnViewed = func(on bool) {
-			o.Viewed.SetViewed(o.Set, e, on)
-			v.setOpen(e, !on)
+	if len(d.Hunks()) == 0 && !d.Comparing() && !e.Whole {
+		return bodyKey{kind: bodyEmpty, whitespace: diffmode.Session.Whitespace.Get() != git.WhitespaceNone}
+	}
+	return bodyKey{kind: bodyDiff, state: d, texts: eng.Texts(), layout: v.layout.Get(), wrap: wrapsOf(o, e)}
+}
+
+func wrapsOf(o Options, e *Entry) bool {
+	if o.Configure == nil {
+		return false
+	}
+	probe := new(editor.DiffState)
+	o.Configure(probe, e.Path)
+	return probe.Wrap
+}
+
+func (v *View) bodyOf(f *File, k bodyKey, o Options) {
+	e := f.entry
+	switch k.kind {
+	case bodyNote:
+		v.note(firstNonEmpty(e.Note, string(viewer.ErrBinary)))
+	case bodyLarge:
+		feedback.Empty(feedback.EmptyOptions{Title: largeNote, Action: loadDiffLabel, OnAction: func() {
+			f.forced = true
+			f.changed()
+		}})
+	case bodyFailure:
+		v.failure(f, o)
+	case bodyMedia:
+		k.media.View().Style(mediaShape)
+	case bodyLoading:
+		v.placeholder(f, o)
+	case bodyEmpty:
+		if k.whitespace {
+			v.note(whitespaceNote)
+		} else {
+			v.note(emptyNote)
 		}
+	default:
+		v.diff(f, o)
 	}
-	filediff.Header(c, h)
-}
-
-func (v *View) actions(c *ui.Context, e *Entry, o Options) {
-	if e.Actions != nil {
-		e.Actions(c)
-	}
-	if o.OpenFile != nil && e.Status != token.GitDeleted {
-		action.IconButton(c, icons.File, "Open File", action.IconOptions{ID: "open-file"}).OnClick(func() { o.OpenFile(e.Path) })
-	}
-	action.IconButton(c, icons.Copy, "Copy Path", action.IconOptions{ID: "copy-path"}).OnClick(func() { c.WriteClipboard(e.Path) })
-}
-
-func (v *View) body(c *ui.Context, e *Entry, o Options) {
-	f := v.files[e.Key]
-	f.used = v.frame
-	filediff.Body(c, func() {
-		switch {
-		case e.noted():
-			v.note(c, firstNonEmpty(e.Note, string(viewer.ErrBinary)))
-		case e.large() && !f.forced:
-			feedback.Empty(c, feedback.EmptyOptions{Title: largeNote, Action: loadDiffLabel, OnAction: func() { f.forced = true }})
-		case f.err != nil:
-			v.failure(c, e, f, o)
-		default:
-			v.diff(c, e, f, o)
-		}
-	})
 }
 
 func firstNonEmpty(a, b string) string {
@@ -136,27 +338,31 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func (v *View) note(c *ui.Context, text string) {
-	feedback.Empty(c, feedback.EmptyOptions{Title: text})
+func (v *View) note(text string) {
+	feedback.Empty(feedback.EmptyOptions{Title: text})
 }
 
-func (v *View) failure(c *ui.Context, e *Entry, f *File, o Options) {
+func (v *View) failure(f *File, o Options) {
 	var note Note
 	if errors.As(f.err, &note) {
-		v.note(c, string(note))
+		v.note(string(note))
 		return
 	}
-	feedback.Error(c, "Cannot load the diff of "+e.Path, f.err, func() { f.drop(); v.request(f, o) })
+	feedback.Error("Cannot load the diff of "+f.entry.Path, f.err, func() {
+		f.drop()
+		v.request(f, o)
+	})
 }
 
-func (v *View) placeholder(c *ui.Context, e *Entry, o Options) {
-	ui.Column(c).FillWidth().Height(v.placeholderHeight(v.files[e.Key])).Clip().Children(func() {
-		feedback.DiffSkeleton(c, loadingLabel, e.Adds, e.Dels, func(d *editor.DiffState) { v.configure(d, e, o) })
+func (v *View) placeholder(f *File, o Options) {
+	e := f.entry
+	ui.Column().Style(fullWidth, s.Height(v.placeholderHeight(f)), s.Overflow(s.Clip)).Children(func() {
+		feedback.DiffSkeleton(loadingLabel, e.Adds, e.Dels, func(d *editor.DiffState) { v.configure(d, e, o) })
 	})
 }
 
 func (v *View) configure(d *editor.DiffState, e *Entry, o Options) {
-	d.Layout = editor.DiffLayout(v.layout)
+	d.Layout = editor.DiffLayout(v.layout.Peek())
 	d.FitContent = true
 	d.RenderFindBar = findwidget.Render
 	if o.Configure != nil {
@@ -167,75 +373,52 @@ func (v *View) configure(d *editor.DiffState, e *Entry, o Options) {
 	}
 }
 
-func (v *View) diff(c *ui.Context, e *Entry, f *File, o Options) {
-	if e.Live != nil && f.ready && e.Live() != f.liveBuf {
-		f.drop()
-	}
-	if !f.ready {
-		v.request(f, o)
-	}
-	if f.media != nil {
-		f.media.View(c.Key("media:" + e.Key)).FillWidth().Height(token.MediaDiffHeight.Px())
-		return
-	}
-	if f.ready && f.stale {
-		f.engine.SetSource(f.source(o))
-		f.stale = false
-	}
-	if !f.ready && !f.stale {
-		v.placeholder(c, e, o)
-		return
-	}
-	if f.state == nil || f.mode != diffmode.Session.Whitespace && e.Patch != nil {
-		if v.builds >= buildsPerFrame {
-			c.Invalidate()
-			v.placeholder(c, e, o)
-			return
-		}
-		if f.engine != nil {
-			f.engine.Close()
-		}
-		f.build(o)
-		v.builds++
-		v.Stats.Built++
-	}
-	d, eng := f.state, f.engine
-	eng.Refresh()
-	if e.Patch == nil && !eng.Ready() {
-		v.placeholder(c, e, o)
-		return
-	}
-	if len(d.Hunks()) == 0 && !d.Comparing() && !e.Whole {
-		if diffmode.Session.Whitespace != git.WhitespaceNone {
-			v.note(c, whitespaceNote)
-		} else {
-			v.note(c, emptyNote)
-		}
-		return
-	}
+func (v *View) diff(f *File, o Options) {
+	e, d, eng := f.entry, f.state, f.engine
 	v.configure(d, e, o)
-	v.pinFindBar(d, e, f)
-	if e.Frame != nil {
-		e.Frame(d, eng)
+	var el ui.Element
+	v.pinFindBar(f, d, &el)
+	if e.Mount != nil {
+		e.Mount(d, eng)
 	}
-	var base []editor.DiffAnnotation
-	if e.Annotations != nil {
-		base = e.Annotations(d)
-	}
-	d.Annotations = eng.Annotations(base)
-	v.marker(c, e, f)
-	if v.focus.claim(e.Key, d) {
-		v.reveal = e.Key
-	}
-	el := editor.DiffView(c.Key("diff:"+e.Key), d).FillWidth().Label(diffLabelPrefix + e.Path)
-	if h := el.Bounds().H; h > 0 {
-		f.height = h
-	}
-	v.revealMatch(c, e, f, d)
-	v.selectionBar(c, e, f, d, el)
-	if el.FocusWithin() {
-		v.focus.caret = e.Key
-	}
+	ui.WatchFunc(func() []editor.DiffAnnotation {
+		f.rev.Get()
+		var base []editor.DiffAnnotation
+		if annotate := f.entry.Annotations; annotate != nil {
+			base = annotate(d)
+		}
+		return eng.Annotations(base)
+	}, func(a, _ []editor.DiffAnnotation) {
+		d.Annotations = a
+		d.Refresh()
+	}, nil)
+	f.find = findTrack{side: d.ActiveSide(), caret: d.Cursor()}
+	ui.Box().Style(fullWidth).Children(func() {
+		el = editor.DiffView(d).Style(fullWidth).Label(diffLabelPrefix + e.Path)
+		markY, markH := ui.NewSignal[float32](0), ui.NewSignal[float32](0)
+		mark := ui.Box().Style(markShape, s.Top(markY.Get), s.Height(markH.Get)).AccessHidden(true)
+		f.mark = func(y, h float32, align s.Alignment) {
+			markY.Set(max(y, 0))
+			markH.Set(h)
+			mark.ScrollIntoView(ui.ScrollIntoViewOptions{Align: align})
+		}
+		v.selectionBar(f, d, el)
+	})
+	size := el.Size()
+	ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
+		if h > 0 {
+			f.height = h
+		}
+	})
+	ui.Watch(el.FocusWithin, func(in, _ bool) {
+		if in {
+			v.focus.caret = f.entry.Key
+		}
+	})
+	f.shown = true
+	v.later(func() { bump(v.mounts) })
+	ui.OnCleanup(func() { f.shown, f.mark = false, nil })
+	v.followNav(f)
 }
 
 func (v *View) request(f *File, o Options) {
@@ -274,29 +457,33 @@ func (v *View) request(f *File, o Options) {
 				err = Note(notice)
 			}
 			f.loading, f.err = false, err
-			if err != nil {
-				return
+			if err == nil {
+				f.show(media)
+				if media == nil {
+					f.src = &diffmode.Source{Old: oldText, New: newText, Live: live}
+				}
+				f.ready = true
 			}
-			f.show(media)
-			if media == nil {
-				f.src = &diffmode.Source{Old: oldText, New: newText, Live: live}
-			}
-			f.ready = true
+			f.changed()
 		})
 	})
 }
 
-func (v *View) summary() (files, adds, dels int) {
+type summary struct{ files, adds, dels int }
+
+func (v *View) summary() summary {
+	v.rev.Get()
+	var sm summary
 	for i := range v.entries {
 		e := &v.entries[i]
 		if !e.isFile() {
 			continue
 		}
-		files++
+		sm.files++
 		if e.Adds != CountUnknown {
-			adds += e.Adds
-			dels += e.Dels
+			sm.adds += e.Adds
+			sm.dels += e.Dels
 		}
 	}
-	return files, adds, dels
+	return sm
 }

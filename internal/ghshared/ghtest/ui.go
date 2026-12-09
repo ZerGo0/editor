@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,6 +25,29 @@ func MustHaveText(t *testing.T, tt *ui.Tester, texts ...string) {
 	}
 }
 
+func MustBeDisabled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if a, ok := tt.AccessByRole(ui.RoleButton, label); !ok || !a.Disabled {
+		t.Fatalf("%s must start disabled: %+v %v", label, a, ok)
+	}
+}
+
+func SubmitComment(t *testing.T, tt *ui.Tester, draft *ui.Signal[string], text string) {
+	t.Helper()
+	draft.Set(text)
+	tt.Frame()
+	MustClick(t, tt, "Add Comment")
+}
+
+func FailComment(t *testing.T, h *FakeHost, tt *ui.Tester, draft *ui.Signal[string], busy *ui.Signal[string], text string) {
+	t.Helper()
+	SubmitComment(t, tt, draft, text)
+	h.PumpFailure(t, busy)
+	if draft.Peek() != text {
+		t.Errorf("a failed comment must keep the draft, got %q", draft.Peek())
+	}
+}
+
 func MustClick(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {
@@ -32,36 +55,27 @@ func MustClick(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
-func NaturalWidth(text string, width, height int) float32 {
-	var natural float32
-	probe := ui.NewTester(func(c *ui.Context) {
-		natural, _ = c.MeasureText(0, ui.Span{Text: text, Size: token.TextBody.Px(), Weight: token.TextBody.Weight()})
-	}, width, height)
-	probe.Frame()
-	return natural
-}
-
-func SideTester(actions, view, overlay func(*ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Children(func() { actions(c) })
-			view(c)
+func SideTester(actions, view, overlay func()) *ui.Tester {
+	return ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Row().Children(func() { actions() })
+			view()
 		})
 		if overlay != nil {
-			overlay(c)
+			overlay()
 		}
 	}, SideWidth, SideHeight)
 }
 
-func StatusTester(items func(*ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { ui.Row(c).Children(func() { items(c) }) }, SideWidth, StatusHeight)
+func StatusTester(items func()) *ui.Tester {
+	return ui.NewTester(func() { ui.Row().Children(func() { items() }) }, SideWidth, StatusHeight)
 }
 
-func (h *FakeHost) ViewTester(id string, overlay func(*ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { h.Views[id](c) })
+func (h *FakeHost) ViewTester(id string, overlay func()) *ui.Tester {
+	return ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { h.Views[id]() })
 		if overlay != nil {
-			overlay(c)
+			overlay()
 		}
 	}, DetailWidth, DetailHeight)
 }

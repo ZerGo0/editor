@@ -11,11 +11,37 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type submoduleState struct {
 	listState[git.Submodule]
+}
+
+type submoduleKind int
+
+const (
+	submoduleFailed submoduleKind = iota
+	submoduleLoading
+	submoduleEmpty
+	submoduleShown
+)
+
+func newSubmoduleState() submoduleState {
+	return submoduleState{listState: newListState[git.Submodule](false)}
+}
+
+func (s *submoduleState) kind() submoduleKind {
+	switch {
+	case s.err.Get() != nil:
+		return submoduleFailed
+	case s.loading.Get() && s.items.Get() == nil:
+		return submoduleLoading
+	case len(s.items.Get()) == 0:
+		return submoduleEmpty
+	}
+	return submoduleShown
 }
 
 const submoduleClean byte = ' '
@@ -36,13 +62,12 @@ func (g *Git) openSubmodules() {
 	if !g.ready() {
 		return
 	}
-	g.submodules = submoduleState{listState: openList[git.Submodule]()}
+	g.submodules.reopen()
 	g.loadSubmodules()
 }
 
 func (g *Git) loadSubmodules() {
 	s := &g.submodules
-	s.gen++
 	gen, r := s.begin(), g.repo
 	applog.Go(func() {
 		items, err := r.Submodules(g.ctx)
@@ -50,36 +75,30 @@ func (g *Git) loadSubmodules() {
 	})
 }
 
-func (g *Git) submodulesDialog(c *ui.Context) {
+func (g *Git) submodulesDialog() {
 	s := &g.submodules
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(c, &s.open, "Submodules", token.DialogWidth, func() {
-		switch {
-		case s.err != nil:
-			errorState(c, "Cannot list the submodules", s.err, g.loadSubmodules)
-		case s.loading && s.items == nil:
-			boxedSkeleton(c, "Loading submodules", func(i int) list.Item {
-				return submoduleItem(git.Submodule{Path: placeholderPath(i), OID: placeholderOID(i), Status: submoduleClean})
-			})
-		case len(s.items) == 0:
-			emptyState(c, "No submodules", "This repository has no submodules.")
-		default:
-			items := s.items
-			s.list.Key = func(i int) any { return items[i].Path }
-			s.list.Selected = &s.selected
-			boxedList(c, list.ViewOptions{Label: "Submodules", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return submoduleItem(items[i]) })
-		}
-		busy := g.busy != ""
-		dialog.Actions(c, func() {
-			if button(c, "Update", len(s.items) == 0 || busy) {
-				g.updateSubmodules()
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Submodules", token.DialogWidth, func() {
+		ui.DynamicOn(s.kind, func(k submoduleKind) {
+			switch k {
+			case submoduleFailed:
+				errorState("Cannot list the submodules", s.err.Peek(), g.loadSubmodules)
+			case submoduleLoading:
+				boxedSkeleton("Loading submodules", func(i int) list.Item {
+					return submoduleItem(git.Submodule{Path: placeholderPath(i), OID: placeholderOID(i), Status: submoduleClean})
+				})
+			case submoduleEmpty:
+				emptyState("No submodules", "This repository has no submodules.")
+			default:
+				boxedList(s.rows, listRowKey[git.Submodule],
+					list.ViewOptions[listRow[git.Submodule], int]{Label: "Submodules", Select: s.selected, RowLabel: func(r listRow[git.Submodule]) string { return r.Item.Path }},
+					func(r listRow[git.Submodule]) list.Item { return submoduleItem(r.Item) })
 			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
-				s.open = false
-			}
+		})
+		dialog.Actions(func() {
+			button("Update", s.emptyOr(g.isBusy), g.updateSubmodules)
+			design.Spacer()
+			button("Close", nil, func() { s.open.Set(false) })
 		})
 	})
 }
@@ -102,12 +121,12 @@ func (g *Git) updateSubmodules() {
 func submoduleItem(m git.Submodule) list.Item {
 	it := list.Item{Label: m.Path, Icon: icons.Folder, Description: shortHash(m.OID)}
 	status := submoduleStatus(m.Status)
-	it.Trailing = func(c *ui.Context) {
+	it.Trailing = func() {
 		if m.Status != submoduleClean && m.Status != 0 {
-			badge.Tag(c, status, badge.TagOptions{Tone: token.ToneWarning})
+			badge.Tag(status, badge.TagOptions{Tone: token.ToneWarning})
 			return
 		}
-		secondary(c, status).SingleLine()
+		secondary(status).Style(style.SingleLine(true))
 	}
 	return it
 }

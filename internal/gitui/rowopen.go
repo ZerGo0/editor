@@ -42,7 +42,7 @@ func (g *Git) openRowDiff(r changeRow) {
 func (g *Git) openRowDiffWith(r changeRow, preview, focus bool) {
 	name := path.Base(r.file.Path)
 	switch {
-	case !g.settings.OpenDiffOnClick || r.untracked() || r.group == groupChanges && r.file.WorkTree == codeAdded:
+	case !g.settings.Peek().OpenDiffOnClick || r.untracked() || r.group == groupChanges && r.file.WorkTree == codeAdded:
 		g.openWorking(r.file.Path, preview, focus)
 	case r.group == groupMerge:
 		if _, err := os.Stat(g.paths.abs(r.file.Path)); err != nil {

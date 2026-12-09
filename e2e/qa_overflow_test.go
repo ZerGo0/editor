@@ -49,8 +49,8 @@ var overflowAllow = []qa.Allow{
 	{Rule: ruleWording + "/" + qa.RuleTitleCase, Role: "button", LabelPrefix: "Re-run ", Reason: githubRowLabelReason},
 	{Rule: ruleWording + "/" + qa.RuleTitleCase, Role: "button", LabelPrefix: "Cancel ", Reason: githubRowLabelReason},
 
-	{Rule: qa.RuleTextCut, View: "scm", Role: "text", LabelPrefix: demoLongOutgoing, Context: "narrow-sidebar", Reason: "internal/design/list: at the 170 px side bar the row keeps the 60% of its width for the subject that list.TitleShare asks, which is less than the 60% of the 11 pt text this check asks for"},
-	{Rule: qa.RuleTextCut, View: "scm", Role: "text", LabelPrefix: demoLongOutgoing, Context: "smallest-window", Reason: "internal/design/list: the smallest window uses the same 170 px side bar, see above"},
+	{Rule: qa.RuleTextCut, Role: "text", LabelPrefix: demoLongOutgoing, Context: "narrow-sidebar", Reason: "internal/design/list: at the 170 px side bar the row keeps the 60% of its width for the subject that list.TitleShare asks, which is less than the 60% of the 11 pt text this check asks for; the Source Control side bar stays open in the views after scm, so the first view whose snapshot has the loaded rows (scm, or graph when the log loads late) reports it"},
+	{Rule: qa.RuleTextCut, Role: "text", LabelPrefix: demoLongOutgoing, Context: "smallest-window", Reason: "internal/design/list: the smallest window uses the same 170 px side bar, see above"},
 	{Rule: qa.RuleTextCut, View: "search-all", Role: "text", LabelPrefix: "internal/a-very-long-directory-name", Reason: "internal/search/finder: the file name keeps its space first and the directory of the same file row is cut with an ellipsis as Go to File does"},
 }
 

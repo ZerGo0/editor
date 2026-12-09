@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/multidiff"
 	"github.com/ZerGo0/editor/internal/review"
+	"github.com/egoist/mygo/ui"
 )
 
 var errNoRepository = errors.New("This folder is not a Git repository.")
@@ -14,15 +15,16 @@ type ReviewChanges struct {
 	g    *Git
 	t    *patchTab
 	mode review.DiffMode
-	base string
+	base *ui.Signal[string]
 }
 
 func (g *Git) ReviewChanges(mode review.DiffMode, base string, decorate func([]multidiff.Entry) []multidiff.Entry) *ReviewChanges {
-	rc := &ReviewChanges{g: g, mode: mode, base: base}
-	rc.t = &patchTab{g: g, id: "git-review:" + string(mode), title: review.DescribeDiff(mode, base), view: multidiff.New(), decorate: decorate}
+	rc := &ReviewChanges{g: g, mode: mode, base: ui.NewSignal(base)}
+	rc.t = newPatchTab(g, "git-review:"+string(mode), review.DescribeDiff(mode, base), multidiff.New())
+	rc.t.decorate = decorate
 	rc.t.prepare = rc.prepare
 	g.reviews = append(g.reviews, rc.t)
-	if g.snap.status != nil {
+	if g.status() != nil {
 		rc.t.reload()
 	}
 	return rc
@@ -30,7 +32,7 @@ func (g *Git) ReviewChanges(mode review.DiffMode, base string, decorate func([]m
 
 func (rc *ReviewChanges) prepare() {
 	g, t := rc.g, rc.t
-	rows := changeGroups(g.snap.status)
+	rows := changeGroups(g.status())
 	untracked := untrackedRows(rows[groupChanges])
 	switch rc.mode {
 	case review.DiffStaged:
@@ -44,7 +46,7 @@ func (rc *ReviewChanges) prepare() {
 	case review.DiffLastCommit:
 		t.load = func(ctx context.Context, r repo) ([]patchItem, error) { return commitItems(ctx, r, headRev) }
 	case review.DiffBranch:
-		base := rc.base
+		base := rc.base.Peek()
 		t.load = func(ctx context.Context, r repo) ([]patchItem, error) {
 			if base == "" {
 				base = r.DefaultBranch(ctx)
@@ -64,8 +66,8 @@ func (rc *ReviewChanges) prepare() {
 }
 
 func (rc *ReviewChanges) setBase(base string) {
-	rc.base = base
-	rc.t.title = review.DescribeDiff(rc.mode, base)
+	rc.base.Set(base)
+	rc.t.title.Set(review.DescribeDiff(rc.mode, base))
 }
 
 func untrackedRows(rows []changeRow) []changeRow {
@@ -99,18 +101,18 @@ func (rc *ReviewChanges) View() *multidiff.View { return rc.t.view }
 
 func (rc *ReviewChanges) Options() multidiff.Options { return rc.t.options() }
 
-func (rc *ReviewChanges) Base() string { return rc.base }
+func (rc *ReviewChanges) Base() string { return rc.base.Get() }
 
-func (rc *ReviewChanges) Title() string { return rc.t.title }
+func (rc *ReviewChanges) Title() string { return rc.t.title.Get() }
 
 func (rc *ReviewChanges) Status() (loaded, loading bool, err error) {
-	switch rc.g.phase {
+	switch rc.g.phase.Get() {
 	case phaseNoGit, phaseNoRepo:
 		return true, false, errNoRepository
 	case phaseError:
-		return true, false, rc.g.openErr
+		return true, false, rc.g.openErr.Get()
 	}
-	return rc.t.loaded, rc.t.loading, rc.t.err
+	return rc.t.loaded.Get(), rc.t.loading.Get(), rc.t.err.Get()
 }
 
 func (rc *ReviewChanges) Reload() { rc.t.reload() }

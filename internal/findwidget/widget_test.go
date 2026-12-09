@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -23,8 +24,8 @@ type harness struct {
 }
 
 func editorTester(st *editor.State) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { editor.View(c, st).Grow(1) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { editor.View(st).Style(s.Grow(1)) })
 	}, testW, testH)
 	tt.Frame()
 	return tt
@@ -42,8 +43,11 @@ func (h *harness) open(cmd editor.Command) {
 	h.st.Run(cmd)
 	h.tt.Frame()
 	h.tt.Frame()
-	if !h.tt.Focused(findLabel) {
+	if !h.field(findLabel).Focused {
 		h.t.Fatalf("the query field does not have the focus after opening the bar: %q", h.tt.Texts())
+	}
+	if got := h.tt.Untracked(); len(got) != 0 {
+		h.t.Fatalf("untracked reads in the find bar: %v", got)
 	}
 }
 
@@ -74,9 +78,9 @@ func (h *harness) field(label string) ui.AccessInfo {
 func (h *harness) focusReplace() {
 	h.t.Helper()
 	b := h.field(replaceLabel).Bounds
-	h.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	h.tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	h.tt.Frame()
-	if !h.tt.Focused(replaceLabel) {
+	if !h.field(replaceLabel).Focused {
 		h.t.Fatal("the replace field does not take the focus")
 	}
 }
@@ -310,7 +314,7 @@ func TestSeeding(t *testing.T) {
 	if got := h.field(findLabel).Value; got != "alpha" {
 		t.Fatalf("query %q from a single-line selection, want alpha", got)
 	}
-	if info, _ := h.tt.Access(FindInSelection.Label); info.Checked {
+	if info, _ := h.tt.AccessNamed(FindInSelection.Label); info.Checked {
 		t.Fatal("a single-line selection turned on Find in Selection")
 	}
 	h.key(0, ui.KeyEscape)
@@ -318,7 +322,7 @@ func TestSeeding(t *testing.T) {
 	m := newHarness(t, "alpha beta\ngamma\nalpha", false)
 	m.st.Select(0, len("alpha beta\ngamma"))
 	m.open(editor.Find)
-	if info, _ := m.tt.Access(FindInSelection.Label); !info.Checked {
+	if info, _ := m.tt.AccessNamed(FindInSelection.Label); !info.Checked {
 		t.Fatal("a multi-line selection did not turn on Find in Selection")
 	}
 	m.tt.Type("alpha")
@@ -336,7 +340,7 @@ func TestToggleShortcuts(t *testing.T) {
 		label string
 	}{{ui.KeyC, matchCase.Label}, {ui.KeyW, wholeWord.Label}, {ui.KeyR, useRegexp.Label}, {ui.KeyL, FindInSelection.Label}} {
 		h.key(ui.Alt|ui.Cmd, tc.key)
-		if info, _ := h.tt.Access(tc.label); !info.Checked {
+		if info, _ := h.tt.AccessNamed(tc.label); !info.Checked {
 			t.Errorf("Alt+Cmd+%v did not turn on %s", tc.key, tc.label)
 		}
 	}

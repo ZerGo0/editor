@@ -3,6 +3,7 @@ package issueui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -14,6 +15,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,28 +35,39 @@ type createDraft struct {
 }
 
 type createForm struct {
-	title     string
-	body      string
-	labels    []string
-	assignees []string
-	milestone string
-	busy      string
+	title     *ui.Signal[string]
+	body      *ui.Signal[string]
+	labels    *ui.Signal[[]string]
+	assignees *ui.Signal[[]string]
+	milestone *ui.Signal[string]
+	busy      *ui.Signal[string]
 	err       string
+}
+
+func newCreateForm(draft createDraft) *createForm {
+	return &createForm{
+		title:     ui.NewSignal(draft.title),
+		body:      ui.NewSignal(draft.body),
+		labels:    ui.NewSignalFunc[[]string](nil, slices.Equal),
+		assignees: ui.NewSignalFunc[[]string](nil, slices.Equal),
+		milestone: ui.NewSignal(noMilestoneOption),
+		busy:      ui.NewSignal(""),
+	}
 }
 
 func (i *Issues) openCreate(draft createDraft) {
 	if !i.requireReady() {
 		return
 	}
-	if i.create == nil || draft != (createDraft{}) {
-		i.create = &createForm{title: draft.title, body: draft.body, milestone: noMilestoneOption}
+	if i.create.Peek() == nil || draft != (createDraft{}) {
+		i.create.Set(newCreateForm(draft))
 	}
 	i.ensureMeta()
 	i.Host.OpenView(createViewID, createViewTitle, i.createView)
 }
 
 func (f *createForm) blocked() string {
-	if trimmed(f.title) == "" {
+	if trimmed(f.title.Get()) == "" {
 		return "Enter a title."
 	}
 	return ""
@@ -65,22 +78,22 @@ func (i *Issues) submitCreate(f *createForm) {
 		return
 	}
 	in := github.IssueInput{
-		Title:     trimmed(f.title),
-		Body:      f.body,
-		Labels:    f.labels,
-		Assignees: f.assignees,
-		Milestone: i.meta.milestoneNumber(f.milestone),
+		Title:     trimmed(f.title.Peek()),
+		Body:      f.body.Peek(),
+		Labels:    f.labels.Peek(),
+		Assignees: f.assignees.Peek(),
+		Milestone: i.meta.Peek().milestoneNumber(f.milestone.Peek()),
 	}
 	be, repo := i.be, i.repo
 	f.err = ""
-	i.Act(&f.busy, "Creating issue", "Cannot create the issue", func(ctx context.Context) (func(), error) {
+	i.Act(f.busy, "Creating issue", "Cannot create the issue", func(ctx context.Context) (func(), error) {
 		issue, err := be.CreateIssue(ctx, repo, in)
 		if err != nil {
 			return nil, err
 		}
 		return func() {
-			if i.create == f {
-				i.create = nil
+			if i.create.Peek() == f {
+				i.create.Set(nil)
 			}
 			i.Host.CloseView(createViewID)
 			i.markListsStale()
@@ -90,57 +103,65 @@ func (i *Issues) submitCreate(f *createForm) {
 	})
 }
 
-func (i *Issues) createView(c *ui.Context) {
-	if i.Closed {
-		return
-	}
-	f := i.create
-	detail.Page(c, func() {
-		detail.Body(c, createViewTitle, token.FormMaxWidth, func() {
-			design.Text(c, createViewTitle, token.TextHeading)
-			switch {
-			case f == nil:
-				ghshared.MutedText(c, "Use Create Issue in the Issues view to start a new issue.")
-			case !i.ready():
-				ghshared.StateView(c, i.StateMessage(i.repo.Host), i.Connect)
-			default:
-				i.createFields(c, f)
-			}
+type createKey struct {
+	closed bool
+	ready  bool
+	form   *createForm
+}
+
+func (i *Issues) createView() {
+	ui.DynamicOn(func() createKey { return createKey{closed: i.Closed(), ready: i.ready(), form: i.create.Get()} }, func(k createKey) {
+		if k.closed {
+			return
+		}
+		detail.Page(func() {
+			detail.Body(createViewTitle, token.FormMaxWidth, func() {
+				design.Text(createViewTitle, token.TextHeading)
+				switch {
+				case k.form == nil:
+					ghshared.MutedText("Use Create Issue in the Issues view to start a new issue.")
+				case !k.ready:
+					i.ConnectionView(func() github.Remote { return i.repo })
+				default:
+					i.createFields(k.form)
+				}
+			})
 		})
 	})
 }
 
-func (i *Issues) createFields(c *ui.Context, f *createForm) {
-	detail.Field(c, "Title", func() {
-		field.TextInput(c, "Title", &f.title, field.InputOptions{Placeholder: "Issue title", AutoFocus: true, ID: "title"})
+func (i *Issues) createFields(f *createForm) {
+	detail.Field("Title", func() {
+		field.TextInput("Title", f.title, field.InputOptions{Placeholder: "Issue title", AutoFocus: true, ID: "title"})
 	})
-	detail.Field(c, "Description", func() {
-		field.TextArea(c, "Description", &f.body, field.AreaOptions{Placeholder: "Describe the issue (Markdown is supported)", MinLines: createBodyLines, ID: "body"})
+	detail.Field("Description", func() {
+		field.TextArea("Description", f.body, field.AreaOptions{Placeholder: "Describe the issue (Markdown is supported)", MinLines: createBodyLines, ID: "body"})
 	})
-	if i.meta.loading {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
-			feedback.Spinner(c, "Loading labels, people and milestones")
-			ghshared.MutedText(c, "Loading labels, people and milestones...")
+	ui.Show(func() bool { return i.meta.Get().loading }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px())).Children(func() {
+			feedback.Spinner("Loading labels, people and milestones")
+			ghshared.MutedText("Loading labels, people and milestones...")
 		})
-	}
-	if i.meta.err != nil {
-		ghshared.ErrorNotice(c, fmt.Errorf("Some choices could not be loaded: %s", ghshared.ErrorText(i.meta.err)), i.loadMeta)
-	}
-	detail.Field(c, "Labels", func() {
-		ui.TokenField(c.Key("labels"), &f.labels, i.meta.labelNames()).Placeholder("Add a label").Label("Labels")
 	})
-	detail.Field(c, "Assignees", func() {
-		ui.TokenField(c.Key("assignees"), &f.assignees, i.meta.userLogins()).Placeholder("Add a person").Label("Assignees")
+	ui.DynamicOn(func() error { return i.meta.Get().err }, func(err error) {
+		if err != nil {
+			ghshared.ErrorNotice(fmt.Errorf("Some choices could not be loaded: %s", ghshared.ErrorText(err)), i.loadMeta)
+		}
 	})
-	detail.Field(c, "Milestone", func() {
-		action.Select(c, "Milestone", &f.milestone, ghshared.Options(i.meta.milestoneOptions()), action.SelectOptions{ID: "milestone"})
+	detail.Field("Labels", func() {
+		ui.TokenField(f.labels, func() []string { return i.meta.Get().labelNames() }).Placeholder("Add a label").Label("Labels")
 	})
-	blocked := f.blocked()
+	detail.Field("Assignees", func() {
+		ui.TokenField(f.assignees, func() []string { return i.meta.Get().userLogins() }).Placeholder("Add a person").Label("Assignees")
+	})
+	detail.Field("Milestone", func() {
+		action.Select("Milestone", f.milestone, func() []action.Option[string] { return ghshared.Options(i.meta.Get().milestoneOptions()) }, action.SelectOptions{ID: "milestone"})
+	})
 	if f.err != "" {
-		feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneError, Text: f.err})
+		feedback.Notice(feedback.NoticeOptions{Tone: token.ToneError, Text: f.err})
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(token.GapControl.Px()).Children(func() {
-		ghshared.CreateFooter(c, f.busy, blocked).Label("Create issue").OnClick(func() { i.submitCreate(f) })
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(token.GapControl.Px())).Children(func() {
+		ghshared.CreateFooter(f.busy.Get, f.blocked).Label("Create issue").OnClick(func() { i.submitCreate(f) })
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/ZerGo0/editor/internal/command"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/gitui"
 	"github.com/ZerGo0/editor/internal/history"
 	"github.com/ZerGo0/editor/internal/issueui"
@@ -251,7 +252,7 @@ func (a *App) zoom(step int) {
 		level = a.settings.Int(settings.ZoomLevel) + step
 	}
 	if err := a.settings.Set(settings.ZoomLevel, level); err != nil {
-		go mygo.Dialog.Error("Cannot change the zoom", err.Error())
+		go desktop.Error("Cannot change the zoom", err.Error())
 	}
 	a.settingsChanged()
 }

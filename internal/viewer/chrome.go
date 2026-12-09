@@ -11,6 +11,7 @@ import (
 	dpane "github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,44 +20,40 @@ const (
 	toolbarLabel  = "Viewer actions"
 )
 
-func (s *State) View(c *ui.Context) ui.Element {
-	s.svc = c.Services()
-	p := token.Of(c)
-	col := ui.Column(c).Fill().Background(p.Layer.Editor)
-	col.Children(func() {
-		s.header(c)
-		s.pane.body(c)
-		s.footer(c)
+var (
+	viewShape   = style.Of(style.Width(style.Fill), style.Height(style.Fill))
+	headerShape = style.Of(style.Padding(0, token.PadRow.Px()), style.Width(style.Fill), style.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
+	footerShape = style.Of(style.Height(token.StatusBarHeight.Px()), style.Padding(0, token.PadBarText.Px()), style.NoShrink(true), style.Width(style.Fill),
+		style.Align(style.Center), style.BorderWidth(token.BorderWidth.Px(), 0, 0, 0))
+	overlayShape = style.Of(style.Position(style.Absolute), style.Top(token.GapControl.Px()), style.Right(token.GapControl.Px()))
+)
+
+func (s *State) View() ui.Element {
+	p := token.Of()
+	return ui.Column().Style(viewShape, style.Background(p.Layer.Editor)).Ref(&s.root).Children(func() {
+		s.header()
+		s.pane.body()
+		s.footer()
 	})
-	return col
 }
 
-func (s *State) header(c *ui.Context) {
-	p := token.Of(c)
-	dpane.Toolbar(c, toolbarLabel, func(c *ui.Context) {
-		s.pane.controls(c)
-		design.Spacer(c)
-		if action.IconClicked(c, icons.Reveal, "Reveal in Finder", action.IconOptions{ID: "reveal"}) {
-			s.reveal()
-		}
-		if action.Button(c, "Open With Default App", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "open-default"}).Clicked() {
-			s.openDefault()
-		}
-		if action.Button(c, "Copy Path", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "copy-path"}).Clicked() {
-			s.copyPath(c)
-		}
-	}).Padding(0, token.PadRow.Px()).FillWidth().Background(p.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default)
+func (s *State) header() {
+	p := token.Of()
+	dpane.Toolbar(toolbarLabel, func() {
+		s.pane.controls()
+		design.Spacer()
+		action.IconButton(icons.Reveal, "Reveal in Finder", action.IconOptions{ID: "reveal"}).OnClick(s.reveal)
+		action.Button("Open With Default App", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "open-default"}).OnClick(s.openDefault)
+		action.Button("Copy Path", action.ButtonOptions{Variant: action.Ghost, Small: true, ID: "copy-path"}).OnClick(s.copyPath)
+	}).Style(headerShape, style.Background(p.Layer.Panel), style.BorderColor(p.Border.Default))
 }
 
-func (s *State) footer(c *ui.Context) {
-	text := s.pane.info()
-	if text == "" {
-		return
-	}
-	p := token.Of(c)
-	ui.Row(c).Height(token.StatusBarHeight.Px()).Padding(0, token.PadBarText.Px()).Shrink(0).FillWidth().AlignItems(ui.Center).Background(p.Layer.Panel).
-		BorderWidth(token.BorderWidth.Px(), 0, 0, 0).BorderColor(p.Border.Default).Children(func() {
-		design.Text(c, text, token.TextCaption).SingleLine()
+func (s *State) footer() {
+	p := token.Of()
+	ui.Show(func() bool { return s.pane.info() != "" }, func() {
+		ui.Row().Style(footerShape, style.Background(p.Layer.Panel), style.BorderColor(p.Border.Default)).Children(func() {
+			design.Text(s.pane.info, token.TextCaption).Style(style.SingleLine(true))
+		})
 	})
 }
 
@@ -72,9 +69,25 @@ func joinInfo(parts ...string) string {
 	return strings.Join(kept, infoSeparator)
 }
 
-func message(c *ui.Context, title, description, actionLabel string, onAction func()) {
-	detail.Centered(c, func() {
-		feedback.Empty(c, feedback.EmptyOptions{Title: title, Message: description, Action: actionLabel, OnAction: onAction})
+func message(title, description, actionLabel string, onAction func()) {
+	detail.Centered(func() {
+		feedback.Empty(feedback.EmptyOptions{Title: title, Message: description, Action: actionLabel, OnAction: onAction})
+	})
+}
+
+type playKey struct{ playing, focused bool }
+
+func playButton(id string, playing, disabled func() bool, toggle func()) {
+	var button ui.Element
+	ui.DynamicOn(func() playKey { return playKey{playing: playing(), focused: ui.Untrack(button.Focused)} }, func(k playKey) {
+		label, icon := "Play", icons.Play
+		if k.playing {
+			label, icon = "Pause", icons.Pause
+		}
+		button = action.IconButton(icon, label, action.IconOptions{ID: id, Disabled: disabled}).OnClick(toggle)
+		if k.focused {
+			button.AutoFocus()
+		}
 	})
 }
 

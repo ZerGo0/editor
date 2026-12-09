@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,32 +16,47 @@ const (
 	testHeight = 400
 )
 
+func static(items []Item) func() []Item {
+	return func() []Item { return items }
+}
+
+func viewSingleFile(onClose func()) {
+	View("Go to File", NewState(), static([]Item{{Label: "a.go"}}), Options{OnClose: onClose})
+}
+
 func TestKeyboard(t *testing.T) {
 	items := []Item{{Label: "a.go"}, {Label: "b.go"}, {Label: "c.go"}}
-	s := &State{}
-	var last Result
-	tt := ui.NewTester(func(c *ui.Context) {
-		if r := View(c, "Go to File", s, items, Options{}); r.Accepted >= 0 || r.Closed {
-			last = r
-		}
+	accepted, alt, closed := none, false, false
+	tt := ui.NewTester(func() {
+		View("Go to File", NewState(), static(items), Options{
+			OnAccept: func(i int, a bool) { accepted, alt = i, a },
+			OnClose:  func() { closed = true },
+		})
 	}, testWidth, testHeight)
 	if _, ok := tt.AccessByRole(ui.RoleDialog, "Go to File"); !ok {
 		t.Fatal("quick input has no dialog role")
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if last.Accepted != 1 {
-		t.Fatalf("accepted %d, want 1", last.Accepted)
+	if accepted != 1 || alt {
+		t.Fatalf("accepted %d alt %v, want 1 without alt", accepted, alt)
+	}
+	tt.Key(ui.Super, ui.KeyEnter)
+	if accepted != 1 || !alt {
+		t.Fatalf("Cmd+Enter accepted %d alt %v, want 1 with alt", accepted, alt)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if !last.Closed {
+	if !closed {
 		t.Fatal("Escape does not close the quick input")
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads: %v", u)
 	}
 }
 
 func TestRowReadsKeys(t *testing.T) {
 	items := []Item{{Label: "Go to File...", Keys: "⌘P"}}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "Command Palette", &State{}, items, Options{}) }, testWidth, testHeight)
+	tt := ui.NewTester(func() { View("Command Palette", NewState(), static(items), Options{}) }, testWidth, testHeight)
 	for _, a := range tt.AccessAll() {
 		if a.Name == "Go to File..." && a.Description == "⌘P" {
 			return
@@ -50,13 +66,14 @@ func TestRowReadsKeys(t *testing.T) {
 }
 
 func TestEmptyList(t *testing.T) {
-	s := &State{Selected: 4}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "Go to File", s, nil, Options{}) }, testWidth, testHeight)
+	st := NewState()
+	st.Selected.Set(4)
+	tt := ui.NewTester(func() { View("Go to File", st, static(nil), Options{}) }, testWidth, testHeight)
 	if _, ok := tt.Find(defaultEmpty); !ok {
 		t.Fatal("empty quick input shows no message")
 	}
-	if s.Selected != none {
-		t.Fatalf("selected = %d on an empty list", s.Selected)
+	if got := st.Selected.Peek(); got != none {
+		t.Fatalf("selected = %d on an empty list", got)
 	}
 }
 
@@ -66,31 +83,27 @@ const (
 	sideWidth     = 140
 )
 
-var seenBar ui.Rect
-
-func titleBarWithPick(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).FillWidth().Height(token.TitleBarHeight.Px()).AlignItems(ui.Center).Padding(0, token.PadRow.Px()).Gap(token.GapControl.Px()).Children(func() {
-			ui.Box(c).Width(sideWidth).Shrink(0)
-			chrome.CommandCenter(c, "editor", centerCommand, nil)
-			ui.Box(c).Width(sideWidth).Shrink(0)
-		})
-	})
-	seenBar = chrome.CommandCenterBounds(c)
-	View(c, panelLabel, &State{}, []Item{{Label: "Go"}}, Options{})
-}
-
 func panelAndBar(t *testing.T, width int) (panel, bar ui.Rect) {
 	t.Helper()
 	action.SetCommands(nil)
-	tt := ui.NewTester(titleBarWithPick, width, testHeight)
+	var center ui.Element
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(token.TitleBarHeight.Px()), s.Align(s.Center), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapControl.Px())).Children(func() {
+				ui.Box().Style(s.Width(sideWidth), s.NoShrink(true))
+				center = chrome.CommandCenter("editor", centerCommand, nil)
+				ui.Box().Style(s.Width(sideWidth), s.NoShrink(true))
+			})
+		})
+		View(panelLabel, NewState(), static([]Item{{Label: "Go"}}), Options{})
+	}, float32(width), testHeight)
 	tt.Frame()
 	tt.Frame()
 	p, ok := tt.AccessByRole(ui.RoleDialog, panelLabel)
 	if !ok {
 		t.Fatal("no quick input panel")
 	}
-	return p.Bounds, seenBar
+	return p.Bounds, center.Bounds()
 }
 
 func TestPanelMatchesTheCommandCenterBar(t *testing.T) {
@@ -128,6 +141,21 @@ func TestPanelUsesItsMinimumWidthCenteredOnANarrowBar(t *testing.T) {
 	}
 }
 
+func TestPanelIsCenteredBelowTheTitleBarWithoutACommandCenter(t *testing.T) {
+	tt := ui.NewTester(func() { View(panelLabel, NewState(), static([]Item{{Label: "Go"}}), Options{}) }, testWidth, testHeight)
+	tt.Frame()
+	p, ok := tt.AccessByRole(ui.RoleDialog, panelLabel)
+	if !ok {
+		t.Fatal("no quick input panel")
+	}
+	if p.Bounds.W != token.QuickInputWidth.Px() || p.Bounds.Y != token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px() {
+		t.Fatalf("panel %+v, want %v wide at y %v", p.Bounds, token.QuickInputWidth.Px(), token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px())
+	}
+	if d := p.Bounds.X + p.Bounds.W/2 - testWidth/2; math.Abs(float64(d)) > 1 {
+		t.Fatalf("panel is off the window centre by %v", d)
+	}
+}
+
 func TestAnchoredPanelStaysInsideTheWindow(t *testing.T) {
 	f, ok := anchored(ui.Rect{X: 10, Y: 6, W: 100, H: 22}, ui.Rect{W: 400, H: 300})
 	if !ok || f.x < 0 || f.x+f.w > 400 || f.w != token.QuickInputMinWidth.Px() {
@@ -140,7 +168,7 @@ func TestAnchoredPanelStaysInsideTheWindow(t *testing.T) {
 
 func TestLongLabelWithoutDescriptionIsNotCappedAtHalfThePanel(t *testing.T) {
 	const long = "Current Line: 1, Character: 1. Type a line number between 1 and 101 to navigate to."
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "Go to Line", &State{}, []Item{{Label: long}}, Options{}) }, testWidth, testHeight)
+	tt := ui.NewTester(func() { View("Go to Line", NewState(), static([]Item{{Label: long}}), Options{}) }, testWidth, testHeight)
 	tt.Frame()
 	text, ok := tt.AccessByRole(ui.RoleText, long)
 	if !ok {
@@ -153,11 +181,7 @@ func TestLongLabelWithoutDescriptionIsNotCappedAtHalfThePanel(t *testing.T) {
 
 func TestClosesWhenTheWindowDeactivates(t *testing.T) {
 	closed := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if View(c, "Go to File", &State{}, []Item{{Label: "a.go"}}, Options{}).Closed {
-			closed = true
-		}
-	}, testWidth, testHeight)
+	tt := ui.NewTester(func() { viewSingleFile(func() { closed = true }) }, testWidth, testHeight)
 	tt.Frame()
 	tt.SetWindowActive(false)
 	tt.Frame()
@@ -168,23 +192,21 @@ func TestClosesWhenTheWindowDeactivates(t *testing.T) {
 
 func TestFocusMovesInAtOnceAndReturnsToTheOpener(t *testing.T) {
 	const fieldLabel = "Notes"
-	var text string
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.TextInputBase(c.Key("notes"), &text).Label(fieldLabel)
-		if open && View(c, "Go to File", &State{}, []Item{{Label: "a.go"}}, Options{}).Closed {
-			open = false
-		}
+	text := ui.NewSignal("")
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.TextInputBase(text).Label(fieldLabel)
+		ui.Show(open, func() { viewSingleFile(func() { open.Set(false) }) })
 	}, testWidth, testHeight)
 	tt.Frame()
-	notes, _ := tt.Access(fieldLabel)
-	tt.ClickAt(notes.Bounds.X+notes.Bounds.W/2, notes.Bounds.Y+notes.Bounds.H/2)
+	notes, _ := tt.AccessNamed(fieldLabel)
+	tt.ClickAt(notes.Bounds.Center())
 	tt.Frame()
-	open = true
+	open.Set(true)
 	tt.Frame()
 	tt.Type("x")
-	if text != "" {
-		t.Fatalf("typing went to the field behind the quick input: %q", text)
+	if got := text.Peek(); got != "" {
+		t.Fatalf("typing went to the field behind the quick input: %q", got)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -193,21 +215,71 @@ func TestFocusMovesInAtOnceAndReturnsToTheOpener(t *testing.T) {
 		t.Fatal("Escape did not give the focus back to the field that had it")
 	}
 	tt.Type("y")
-	if text != "y" {
-		t.Fatalf("the field did not get the typing back: %q", text)
+	if got := text.Peek(); got != "y" {
+		t.Fatalf("the field did not get the typing back: %q", got)
 	}
 }
 
 func TestClickingARowKeepsTheFocusInTheInput(t *testing.T) {
 	items := []Item{{Label: "a.go"}, {Label: "b.go"}}
-	s := &State{}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, "Go to File", s, items, Options{}) }, testWidth, testHeight)
+	st := NewState()
+	accepted := none
+	tt := ui.NewTester(func() {
+		View("Go to File", st, static(items), Options{OnAccept: func(i int, _ bool) { accepted = i }})
+	}, testWidth, testHeight)
 	tt.Frame()
-	row, _ := tt.Access("b.go")
-	tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	row, _ := tt.AccessNamed("b.go")
+	tt.ClickAt(row.Bounds.Center())
 	tt.Frame()
+	if accepted != 1 {
+		t.Fatalf("a click on a row accepted %d, want 1", accepted)
+	}
 	tt.Type("z")
-	if s.Query != "z" {
-		t.Fatalf("the typing did not reach the input after a click on a row: %q", s.Query)
+	if got := st.Query.Peek(); got != "z" {
+		t.Fatalf("the typing did not reach the input after a click on a row: %q", got)
+	}
+}
+
+func TestRowActionRunsWithoutAcceptingTheRow(t *testing.T) {
+	const more = "More Actions"
+	items := []Item{{Label: "main", Action: &Action{Label: more}}, {Label: "dev", Action: &Action{Label: more}}}
+	accepted, pressed := none, none
+	tt := ui.NewTester(func() {
+		View("Checkout", NewState(), static(items), Options{
+			OnAccept: func(i int, _ bool) { accepted = i },
+			OnAction: func(i int) { pressed = i },
+		})
+	}, testWidth, testHeight)
+	tt.Frame()
+	shown := 0
+	for _, a := range tt.AccessAll() {
+		if a.Name == more {
+			shown++
+		}
+	}
+	if shown != 1 {
+		t.Fatalf("%d row actions show, want only the selected row's", shown)
+	}
+	if err := tt.Click(more); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if pressed != 0 || accepted != none {
+		t.Fatalf("action pressed %d accepted %d, want the action of row 0 and no accept", pressed, accepted)
+	}
+}
+
+func TestTypingSelectsTheFirstRow(t *testing.T) {
+	items := []Item{{Label: "a.go"}, {Label: "b.go"}}
+	st := NewState()
+	tt := ui.NewTester(func() { View("Go to File", st, static(items), Options{}) }, testWidth, testHeight)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	if got := st.Selected.Peek(); got != 1 {
+		t.Fatalf("Down selected %d, want 1", got)
+	}
+	tt.Type("a")
+	if got := st.Selected.Peek(); got != 0 {
+		t.Fatalf("typing left row %d selected, want 0", got)
 	}
 }

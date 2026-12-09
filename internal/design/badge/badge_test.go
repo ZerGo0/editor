@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,14 +25,14 @@ func TestHexColor(t *testing.T) {
 	if _, ok := hexColor("fff"); ok {
 		t.Error("short hex accepted")
 	}
-	if c, ok := hexColor("d73a4a"); !ok || c != ui.RGB(0xd7, 0x3a, 0x4a) {
+	if c, ok := hexColor("d73a4a"); !ok || c != s.RGB(0xd7, 0x3a, 0x4a) {
 		t.Errorf("hexColor = %v %v", c, ok)
 	}
 }
 
 func TestLongTagEndsWithEllipsis(t *testing.T) {
 	long := strings.Repeat("feature/very-long-branch-name-", 4)
-	tt := ui.NewTester(func(c *ui.Context) { Tag(c, long, TagOptions{}) }, testWidth, testHeight)
+	tt := ui.NewTester(func() { Tag(long, TagOptions{}) }, testWidth, testHeight)
 	var tag ui.AccessInfo
 	for _, a := range tt.AccessAll() {
 		if a.Name == long {
@@ -50,13 +51,16 @@ func TestLongTagEndsWithEllipsis(t *testing.T) {
 }
 
 func TestTagShowsTextAndCount(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			Tag(c, "bug", TagOptions{Hex: "d73a4a"})
-			Count(c, 1200, CountOptions{})
+	tt := ui.NewTester(func() {
+		ui.Row().Children(func() {
+			Tag("bug", TagOptions{Hex: "d73a4a"})
+			Count(1200, CountOptions{})
 		})
 	}, 200, 60)
 	if !tt.HasText("bug") || !tt.HasText("999+") {
 		t.Errorf("texts %q", tt.Texts())
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads %v", u)
 	}
 }

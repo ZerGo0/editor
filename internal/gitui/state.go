@@ -31,11 +31,13 @@ type snapshot struct {
 }
 
 type refresher struct {
-	timer   *time.Timer
-	running bool
-	again   bool
-	gen     int
-	retries int
+	timer     *time.Timer
+	running   bool
+	again     bool
+	full      bool
+	unwatched bool
+	gen       int
+	retries   int
 }
 
 func (r *refresher) stop() {
@@ -45,10 +47,16 @@ func (r *refresher) stop() {
 }
 
 func (g *Git) DiskChanged() {
-	g.scheduleRefresh()
+	g.refresh.full = g.refresh.full || g.refresh.unwatched
+	g.startRefreshTimer()
 }
 
 func (g *Git) scheduleRefresh() {
+	g.refresh.full = true
+	g.startRefreshTimer()
+}
+
+func (g *Git) startRefreshTimer() {
 	if !g.ready() || g.closed {
 		return
 	}
@@ -56,10 +64,15 @@ func (g *Git) scheduleRefresh() {
 		g.refresh.timer.Reset(refreshDelay)
 		return
 	}
-	g.refresh.timer = time.AfterFunc(refreshDelay, func() { g.post(g.refreshNow) })
+	g.refresh.timer = time.AfterFunc(refreshDelay, func() { g.post(g.refreshPending) })
 }
 
 func (g *Git) refreshNow() {
+	g.refresh.full = true
+	g.refreshPending()
+}
+
+func (g *Git) refreshPending() {
 	if !g.ready() {
 		return
 	}
@@ -67,6 +80,9 @@ func (g *Git) refreshNow() {
 		g.refresh.again = true
 		return
 	}
+	prev := g.snap.Peek()
+	full := g.refresh.full || prev.status == nil
+	g.refresh.full = false
 	g.refresh.running = true
 	g.refresh.gen++
 	gen, r := g.refresh.gen, g.repo
@@ -76,11 +92,12 @@ func (g *Git) refreshNow() {
 			g.post(func() {
 				g.refresh.running = false
 				g.refresh.retries++
-				g.scheduleRefresh()
+				g.refresh.full = g.refresh.full || full
+				g.startRefreshTimer()
 			})
 			return
 		}
-		snap := loadSnapshot(g.ctx, r)
+		snap := loadSnapshot(g.ctx, r, prev, full)
 		g.post(func() {
 			g.refresh.running, g.refresh.retries = false, 0
 			if gen == g.refresh.gen {
@@ -88,7 +105,7 @@ func (g *Git) refreshNow() {
 			}
 			if g.refresh.again {
 				g.refresh.again = false
-				g.refreshNow()
+				g.refreshPending()
 			}
 		})
 	})
@@ -99,10 +116,13 @@ func locked(gitDir string) bool {
 	return err == nil
 }
 
-func loadSnapshot(ctx context.Context, r repo) snapshot {
+func loadSnapshot(ctx context.Context, r repo, prev snapshot, full bool) snapshot {
 	st, err := r.Status(ctx)
 	if err != nil {
 		return snapshot{err: err}
+	}
+	if !full {
+		return snapshot{status: st, op: prev.op, branches: prev.branches, remotes: prev.remotes}
 	}
 	op, err := r.State(ctx)
 	if err != nil {
@@ -120,9 +140,11 @@ func loadSnapshot(ctx context.Context, r repo) snapshot {
 }
 
 func (g *Git) applySnapshot(s snapshot) {
-	old := g.snap.status
-	g.snap = s
+	old := g.snap.Peek().status
+	g.snap.Set(s)
+	g.reblameChanged()
 	g.reloadGroupTabs()
+	g.reloadChangedDiffTabs(old, s.status)
 	if g.statusHook != nil {
 		var files []git.FileStatus
 		if s.status != nil {
@@ -154,6 +176,7 @@ func (g *Git) headChanged() {
 		g.headHook()
 	}
 	g.bases = map[string]*baseEntry{}
+	g.caret.entries = map[string]*blameEntry{}
 	g.reblameAll()
 	if g.log.started {
 		g.log.reload()
@@ -161,15 +184,24 @@ func (g *Git) headChanged() {
 	g.reloadGraphIfStarted()
 }
 
+func (g *Git) status() *git.Status { return g.snap.Get().status }
+
+func (g *Git) opState() git.RepoState { return g.snap.Get().op }
+
+func (g *Git) branchList() []git.Branch { return g.snap.Get().branches }
+
+func (g *Git) remoteList() []git.Remote { return g.snap.Get().remotes }
+
 func (g *Git) currentBranch() string {
-	if g.snap.status == nil {
+	st := g.status()
+	if st == nil {
 		return ""
 	}
-	return g.snap.status.Branch
+	return st.Branch
 }
 
 func (g *Git) headLabel() string {
-	st := g.snap.status
+	st := g.status()
 	switch {
 	case st == nil:
 		return ""

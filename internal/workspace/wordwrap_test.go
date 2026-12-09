@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -69,7 +71,7 @@ func openWrapEditor(t *testing.T, set map[string]any) (*Workspace, *ui.Tester, *
 	tt := ui.NewTester(w.View, testWideW, testViewH)
 	frames(tt, 2)
 	tab, _ := openTab(t, w, filepath.Join(w.Root, wrapFile))
-	w.focusTab = tab
+	w.focusTab.Set(tab)
 	frames(tt, wrapFramesAfter)
 	return w, tt, tab.Editor
 }
@@ -78,12 +80,26 @@ func newWrapDiff(w *Workspace, layout editor.DiffLayout, fit bool) (*editor.Diff
 	return newWrapDiffOf(w, wrapFile, layout, fit)
 }
 
+func diffTabPath(file string) string { return virtualPrefix + "diff/" + file }
+
+func activateDiff(w *Workspace, file string) {
+	p := diffTabPath(file)
+	w.virtual[p] = &virtualTab{title: file, view: func() {}}
+	w.OpenFile(p, false, true)
+}
+
 func newWrapDiffOf(w *Workspace, file string, layout editor.DiffLayout, fit bool) (*editor.DiffState, *ui.Tester) {
 	d := &editor.DiffState{Old: editor.NewBuffer(wrapText), New: editor.NewBuffer(strings.Replace(wrapText, "end", "END", 1)), Layout: layout, FitContent: fit}
-	tt := ui.NewTester(func(c *ui.Context) {
-		w.shortcuts(c, scopeMain)
-		w.ConfigureDiff(d, filepath.Join(w.Root, file))
-		editor.DiffView(c, d).Fill()
+	tt := ui.NewTester(func() {
+		w.registerModalShortcuts()
+		ui.Current().Root().ObserveInput(w.observeInput)
+		ui.Watch(w.config.Get, func(int, int) {
+			w.mountTab = diffTabPath(file)
+			defer func() { w.mountTab = "" }()
+			w.ConfigureDiff(d, filepath.Join(w.Root, file))
+			d.Refresh()
+		})
+		editor.DiffView(d).Style(style.Grow(1), style.Width(style.Fill))
 	}, testWideW, testViewH)
 	frames(tt, wrapFramesAfter)
 	return d, tt
@@ -91,6 +107,7 @@ func newWrapDiffOf(w *Workspace, file string, layout editor.DiffLayout, fit bool
 
 func TestEditorWrapFollowsTheSetting(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for mode, want := range map[string]bool{settings.WrapOff: false, settings.WrapOn: true, settings.WrapColumn: true, settings.WrapBounded: true} {
 		_, _, st := openWrapEditor(t, map[string]any{settings.WordWrap: mode})
 		if got := editorWraps(st); got != want {
@@ -101,6 +118,7 @@ func TestEditorWrapFollowsTheSetting(t *testing.T) {
 
 func TestWrapColumnWrapsNarrowerThanTheEditor(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	_, _, wide := openWrapEditor(t, map[string]any{settings.WordWrap: settings.WrapOn})
 	_, _, narrow := openWrapEditor(t, map[string]any{settings.WordWrap: settings.WrapBounded, settings.WordWrapColumn: 20})
 	if narrow.LineTop(1) <= wide.LineTop(1) {
@@ -110,6 +128,7 @@ func TestWrapColumnWrapsNarrowerThanTheEditor(t *testing.T) {
 
 func TestAltZTogglesTheEditorAndStaysToggled(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, start := range []string{settings.WrapOff, settings.WrapOn} {
 		w, tt, st := openWrapEditor(t, map[string]any{settings.WordWrap: start})
 		before := editorWraps(st)
@@ -132,8 +151,21 @@ func TestAltZTogglesTheEditorAndStaysToggled(t *testing.T) {
 	}
 }
 
+func TestAltZKeepsTheSelection(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	w, tt, st := openWrapEditor(t, nil)
+	st.Select(2, 7)
+	want := st.Selections()
+	toggleWrap(w, tt)
+	if got := st.Selections(); !slices.Equal(got, want) {
+		t.Fatalf("Alt+Z changed the selections from %v to %v", want, got)
+	}
+}
+
 func TestSecondAltZGoesBackToTheSetting(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt, st := openWrapEditor(t, nil)
 	toggleWrap(w, tt)
 	toggleWrap(w, tt)
@@ -143,6 +175,7 @@ func TestSecondAltZGoesBackToTheSetting(t *testing.T) {
 	if err := w.env.Settings.Set(settings.WordWrap, settings.WrapOn); err != nil {
 		t.Fatal(err)
 	}
+	w.SettingsChanged()
 	frames(tt, wrapFramesAfter)
 	if !editorWraps(st) {
 		t.Fatal("after two Alt+Z the file does not follow editor.wordWrap")
@@ -151,6 +184,7 @@ func TestSecondAltZGoesBackToTheSetting(t *testing.T) {
 
 func TestDiffWrapFollowsTheSettings(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	cases := []struct {
 		name string
 		set  map[string]any
@@ -176,10 +210,12 @@ func TestDiffWrapFollowsTheSettings(t *testing.T) {
 
 func TestAltZTogglesADiffAndStaysToggled(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	layouts := map[string]editor.DiffLayout{"split": editor.DiffSplit, "unified": editor.DiffUnified}
 	for name, layout := range layouts {
 		for _, fit := range []bool{false, true} {
 			w := newWrapWorkspace(t, nil)
+			activateDiff(w, wrapFile)
 			d, tt := newWrapDiff(w, layout, fit)
 			d.Focus()
 			frames(tt, wrapFramesAfter)
@@ -208,13 +244,14 @@ func toggleWrap(w *Workspace, tt *ui.Tester) {
 
 func TestAltZWrapsOnlyTheFocusedFile(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt, first := openWrapEditor(t, nil)
 	toggleWrap(w, tt)
 	if !editorWraps(first) {
 		t.Fatal("Alt+Z did not wrap the focused file")
 	}
 	second, _ := openTab(t, w, filepath.Join(w.Root, otherWrapFile))
-	w.focusTab = second
+	w.focusTab.Set(second)
 	frames(tt, wrapFramesAfter)
 	if editorWraps(second.Editor) {
 		t.Fatal("Alt+Z in one file wrapped another file")
@@ -232,6 +269,7 @@ func TestAltZWrapsOnlyTheFocusedFile(t *testing.T) {
 
 func TestWrapOverrideFollowsTheFileIntoADiffAndEndsWhenItCloses(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt, st := openWrapEditor(t, nil)
 	toggleWrap(w, tt)
 	if !editorWraps(st) {
@@ -254,7 +292,9 @@ func TestWrapOverrideFollowsTheFileIntoADiffAndEndsWhenItCloses(t *testing.T) {
 
 func TestAltZInADiffWrapsOnlyThatFile(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w := newWrapWorkspace(t, nil)
+	activateDiff(w, wrapFile)
 	d, tt := newWrapDiffOf(w, wrapFile, editor.DiffSplit, false)
 	other, _ := newWrapDiffOf(w, otherWrapFile, editor.DiffSplit, false)
 	d.Focus()
@@ -270,6 +310,7 @@ func TestAltZInADiffWrapsOnlyThatFile(t *testing.T) {
 
 func TestViewStateFollowsTheFocusedFileAndIsPublishedOnChange(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt, _ := openWrapEditor(t, nil)
 	var published []ViewState
 	w.OnViewState = func(s ViewState) { published = append(published, s) }
@@ -288,6 +329,7 @@ func TestViewStateFollowsTheFocusedFileAndIsPublishedOnChange(t *testing.T) {
 
 func TestToggleWordWrapInAMultiFileDiffWrapsEveryFileOfTheTab(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w := newWrapWorkspace(t, nil)
 	tt := ui.NewTester(w.View, testWideW, testViewH)
 	frames(tt, 2)
@@ -295,12 +337,12 @@ func TestToggleWordWrapInAMultiFileDiffWrapsEveryFileOfTheTab(t *testing.T) {
 		return &editor.DiffState{Old: editor.NewBuffer(wrapText), New: editor.NewBuffer(strings.Replace(wrapText, "end", "END", 1)), Layout: editor.DiffSplit, FitContent: true}
 	}
 	first, second := newDiff(), newDiff()
-	w.OpenView("changes", "Changes", func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
+	w.OpenView("changes", "Changes", func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			w.ConfigureDiff(first, filepath.Join(w.Root, wrapFile))
-			editor.DiffView(c.Key("first"), first).FillWidth()
+			editor.DiffView(first).Key("first").Style(style.Width(style.Fill))
 			w.ConfigureDiff(second, filepath.Join(w.Root, otherWrapFile))
-			editor.DiffView(c.Key("second"), second).FillWidth()
+			editor.DiffView(second).Key("second").Style(style.Width(style.Fill))
 		})
 	})
 	frames(tt, wrapFramesAfter)

@@ -17,19 +17,23 @@ const (
 	searchFontQuery = "font"
 )
 
-func newSettingsBed(t *testing.T, width int) (*SettingsView, *ui.Tester) {
+func newSettingsBed(t *testing.T, width float32) (*SettingsView, *ui.Tester) {
 	t.Helper()
-	v := &SettingsView{Store: settings.Load(filepath.Join(t.TempDir(), "settings.json")), OpenJSON: func() {}}
+	v := NewSettingsView(settings.Load(filepath.Join(t.TempDir(), "settings.json")), nil, func() {}, nil)
 	tt := ui.NewTester(v.View, width, testViewHeight)
 	tt.Frame()
 	tt.Frame()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
 	return v, tt
 }
 
 func TestSettingsHideCategoryListWhenNarrowAndOfferAPicker(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	_, tt := newSettingsBed(t, narrowViewWidth)
-	if _, ok := tt.Access(categoriesLabel); !ok {
+	if _, ok := tt.AccessNamed(categoriesLabel); !ok {
 		t.Fatalf("no category picker in %v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleList, categoriesLabel); ok {
@@ -42,6 +46,7 @@ func TestSettingsHideCategoryListWhenNarrowAndOfferAPicker(t *testing.T) {
 
 func TestSettingsKeepCategoryListWhenWide(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	_, tt := newSettingsBed(t, wideViewWidth)
 	if _, ok := tt.AccessByRole(ui.RoleList, categoriesLabel); !ok {
 		t.Fatal("no category list in a wide view")
@@ -50,8 +55,9 @@ func TestSettingsKeepCategoryListWhenWide(t *testing.T) {
 
 func TestSettingsSearchKeepsCategoriesWithMatches(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	v, tt := newSettingsBed(t, wideViewWidth)
-	v.query = searchFontQuery
+	v.query.Set(searchFontQuery)
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleList, categoriesLabel); !ok {
@@ -113,12 +119,13 @@ func controlFor(tt *ui.Tester, title string) (ui.AccessInfo, bool) {
 
 func TestInvalidInputStaysInlineAndKeepsTheDraft(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	v, tt := newSettingsBed(t, wideViewWidth)
 	in, ok := controlFor(tt, "Font Size")
 	if !ok {
 		t.Fatalf("no Font Size input in %v", tt.Texts())
 	}
-	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
+	tt.ClickAt(in.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("abc")
 	tt.Frame()
@@ -129,11 +136,11 @@ func TestInvalidInputStaysInlineAndKeepsTheDraft(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Enter a whole number.") || v.drafts[settings.FontSize] != "abc" {
-		t.Fatalf("the draft was dropped: %q %v", v.drafts[settings.FontSize], tt.Texts())
+	if !tt.HasText("Enter a whole number.") || v.drafts.Peek()[settings.FontSize] != "abc" {
+		t.Fatalf("the draft was dropped: %q %v", v.drafts.Peek()[settings.FontSize], tt.Texts())
 	}
-	if v.err != "" || v.Store.Int(settings.FontSize) != 16 {
-		t.Fatalf("err %q, font size %d", v.err, v.Store.Int(settings.FontSize))
+	if v.err.Peek() != "" || v.Store.Int(settings.FontSize) != 16 {
+		t.Fatalf("err %q, font size %d", v.err.Peek(), v.Store.Int(settings.FontSize))
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Key(0, ui.KeyBackspace)
@@ -151,30 +158,77 @@ func TestInvalidInputStaysInlineAndKeepsTheDraft(t *testing.T) {
 	}
 }
 
+func TestClearedFieldDoesNotHintAValueThatIsNotSaved(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newSettingsBed(t, wideViewWidth)
+	v.apply(v.Store.Set(settings.FontSize, 20))
+	tt.Frame()
+	tt.Frame()
+	in, _ := controlFor(tt, "Font Size")
+	tt.ClickAt(in.Bounds.Center())
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Enter a whole number.") {
+		t.Fatalf("no inline error for the empty field: %v", tt.Texts())
+	}
+	in, _ = controlFor(tt, "Font Size")
+	if in.Placeholder != "20" {
+		t.Errorf("the empty field hints %q while 20 is saved", in.Placeholder)
+	}
+}
+
+func TestInvalidDraftDoesNotSurviveReopening(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newSettingsBed(t, wideViewWidth)
+	in, _ := controlFor(tt, "Line Height")
+	tt.ClickAt(in.Bounds.Center())
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("2,5")
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !tt.HasText("Enter a number.") {
+		t.Fatalf("no inline error: %v", tt.Texts())
+	}
+	tt.Close()
+	reopened := ui.NewTester(v.View, wideViewWidth, testViewHeight)
+	reopened.Frame()
+	reopened.Frame()
+	if reopened.HasText("Enter a number.") {
+		t.Errorf("the draft outlived the closed view: %v", v.drafts.Peek())
+	}
+}
+
 func TestEscapeClearsTheInlineError(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	v, tt := newSettingsBed(t, wideViewWidth)
 	in, _ := controlFor(tt, "Font Size")
-	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
+	tt.ClickAt(in.Bounds.Center())
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("abc")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText("Enter a whole number.") || v.drafts[settings.FontSize] == "abc" {
+	if tt.HasText("Enter a whole number.") || v.drafts.Peek()[settings.FontSize] == "abc" {
 		t.Fatalf("Escape keeps the error: %v %v", v.drafts, tt.Texts())
 	}
 }
 
 func TestBrokenFileShowsOneBannerAndDisablesControls(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte("{\n  \"editor.fontSize\": 14,\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	opened := false
-	v := &SettingsView{Store: settings.Load(path), OpenJSON: func() { opened = true }}
+	v := NewSettingsView(settings.Load(path), nil, func() { opened = true }, nil)
 	tt := ui.NewTester(v.View, wideViewWidth, testViewHeight)
 	tt.Frame()
 	tt.Frame()
@@ -208,8 +262,30 @@ func TestBrokenFileShowsOneBannerAndDisablesControls(t *testing.T) {
 
 func TestSelectShowsReadableLabels(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	_, tt := newSettingsBed(t, wideViewWidth)
 	if tt.HasText("wordWrapColumn") || tt.HasText("onExitAndWindowClose") {
 		t.Fatalf("raw option values show: %v", tt.Texts())
+	}
+}
+
+func TestSettingsFollowTheFileWhenItChangesOutside(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newSettingsBed(t, wideViewWidth)
+	if in, _ := controlFor(tt, "Font Size"); in.Value != "16" {
+		t.Fatalf("Font Size shows %q, want 16", in.Value)
+	}
+	if err := settings.Load(v.Store.Path).Set(settings.FontSize, 20); err != nil {
+		t.Fatal(err)
+	}
+	v.Store.Reload()
+	v.Refresh()
+	tt.Frame()
+	if in, _ := controlFor(tt, "Font Size"); in.Value != "20" {
+		t.Fatalf("Font Size shows %q after the file changed, want 20", in.Value)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, resetLabel+" Font Size"); !ok {
+		t.Fatal("no Reset button for the setting the file changed")
 	}
 }

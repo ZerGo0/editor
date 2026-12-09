@@ -8,8 +8,8 @@ import (
 )
 
 func tabStripPixels(tabs []Tab, selected int) []byte {
-	tt := ui.NewTester(func(c *ui.Context) {
-		TabStrip(c, &selected, tabs, TabStripOptions{Label: "Editors"})
+	tt := ui.NewTester(func() {
+		TabStrip(ui.NewSignal(selected), func() []Tab { return tabs }, TabStripOptions{Label: "Editors"})
 	}, testWidth, testHeight)
 	tt.Frame()
 	return tt.Image().Pix

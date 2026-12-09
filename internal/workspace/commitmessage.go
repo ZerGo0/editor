@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/search/finder"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,17 +32,17 @@ func (w *Workspace) finishCommitMessages(open map[string]bool) {
 	}
 }
 
-func (w *Workspace) commitMessageActions(c *ui.Context, tab *layout.Tab) {
+func (w *Workspace) commitMessageActions(tab *layout.Tab) {
 	if _, ok := w.commitMessages[tab.Path]; !ok {
 		return
 	}
-	ui.Row(c).Absolute().Right(token.PadPanel.Px()).Bottom(token.PadPanel.Px()).Gap(token.GapControl.Px()).Children(func() {
-		if action.Button(c, discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).Clicked() {
+	ui.Row().Style(s.Position(s.Absolute), s.Right(token.PadPanel.Px()), s.Bottom(token.PadPanel.Px()), s.Gap(token.GapControl.Px())).Children(func() {
+		action.Button(discardCommitMessageLabel, action.ButtonOptions{Variant: action.Secondary}).OnClick(func() {
 			w.closeCommitMessage(tab.Path, true)
-		}
-		if action.Button(c, acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).Clicked() {
+		})
+		action.Button(acceptCommitMessageLabel, action.ButtonOptions{Variant: action.Primary}).OnClick(func() {
 			w.closeCommitMessage(tab.Path, false)
-		}
+		})
 	})
 }
 

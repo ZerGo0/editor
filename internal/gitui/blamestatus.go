@@ -30,13 +30,17 @@ const (
 
 var blameToken = regexp.MustCompile(`\$\{(.+?)\}`)
 
+type blameEntry struct {
+	key    string
+	loaded bool
+	failed bool
+	lines  map[int]git.BlameLine
+	head   *editor.Buffer
+}
+
 type caretBlame struct {
-	rel, oid string
-	gen      int
-	loaded   bool
-	failed   bool
-	lines    map[int]git.BlameLine
-	head     *editor.Buffer
+	rev      *ui.Signal[int]
+	entries  map[string]*blameEntry
 	headDiff *editor.DiffState
 	workDiff *editor.DiffState
 	deco     *editor.State
@@ -52,44 +56,69 @@ func (l lineBlame) committed() bool {
 	return l.line.OID != ""
 }
 
-func (g *Git) BlameStatusItem(c *ui.Context) {
-	s := g.settings
+type blameShown struct {
+	st      *editor.State
+	line    int
+	version uint64
+	deco    string
+	status  bool
+	text    string
+	tip     string
+	oid     string
+}
+
+func (g *Git) caretBlameShown() blameShown {
+	s := g.settings.Get()
 	if !s.BlameStatusBar && !s.BlameDecoration {
-		g.decorateBlame(nil, "")
-		return
+		return blameShown{}
 	}
 	path, st := g.h.ActivePath(), g.h.ActiveEditor()
 	b, ok := g.caretBlameAt(path, st)
 	if !ok {
-		g.decorateBlame(nil, "")
-		return
+		return blameShown{}
 	}
+	now := time.Now()
+	shown := blameShown{}
 	if s.BlameDecoration {
-		text := b.text
+		shown.st, shown.line, shown.version = st, st.CursorPos().Line, st.Buffer.Version()
+		shown.deco = b.text
 		if b.committed() {
-			text = g.formatBlame(s.BlameDecorationTemplate, b.line, time.Now())
+			shown.deco = g.formatBlame(s.BlameDecorationTemplate, b.line, now)
 		}
-		g.decorateBlame(st, text)
-	} else {
-		g.decorateBlame(nil, "")
 	}
-	if !s.BlameStatusBar {
-		return
+	if s.BlameStatusBar {
+		shown.status, shown.text = true, b.text
+		if b.committed() {
+			shown.text = g.formatBlame(s.BlameStatusTemplate, b.line, now)
+			shown.tip = g.blameTooltip(b.line, now)
+			shown.oid = b.line.OID
+		}
 	}
-	opts := chrome.StatusOptions{Icon: icons.Commit, Label: blameStatusName, Tooltip: blameStatusName, ID: blameStatusID}
-	text := b.text
-	if b.committed() {
-		now := time.Now()
-		text = g.formatBlame(s.BlameStatusTemplate, b.line, now)
-		opts.Tooltip = g.blameTooltip(b.line, now)
-		oid := b.line.OID
-		opts.OnClick = func() { g.openCommitOID(oid) }
-	}
-	chrome.StatusItem(c, text, opts)
+	return shown
+}
+
+func (g *Git) BlameStatusItem() {
+	shown := ui.NewMemo(g.caretBlameShown)
+	ui.Watch(shown.Get, func(v, _ blameShown) { g.decorateBlame(v.st, v.deco) })
+	ui.DynamicOn(func() blameShown { return statusPart(shown.Get()) }, func(v blameShown) {
+		if !v.status {
+			return
+		}
+		opts := chrome.StatusOptions{Icon: icons.Commit, Label: blameStatusName, Tooltip: blameStatusName, ID: blameStatusID}
+		if v.oid != "" {
+			opts.Tooltip = v.tip
+			opts.OnClick = func() { g.openCommitOID(v.oid) }
+		}
+		chrome.StatusItem(v.text, opts)
+	})
+}
+
+func statusPart(v blameShown) blameShown {
+	return blameShown{status: v.status, text: v.text, tip: v.tip, oid: v.oid}
 }
 
 func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
-	if !g.ready() || g.snap.status == nil || g.snap.status.OID == "" || st == nil || st.Buffer == nil || path == "" {
+	if !g.ready() || g.status() == nil || g.status().OID == "" || st == nil || st.Buffer == nil || path == "" {
 		return lineBlame{}, false
 	}
 	rel, ok := g.paths.rel(path)
@@ -97,36 +126,56 @@ func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
 		return lineBlame{}, false
 	}
 	cb := &g.caret
-	if !g.loadCaretBlame(rel, g.snap.status.OID) || cb.failed {
+	base := g.Base(path)
+	e := g.loadCaretBlame(rel)
+	if e == nil || !e.loaded || e.failed {
 		return lineBlame{}, false
 	}
 	buf, line := st.Buffer, st.CursorPos().Line
-	if base := g.Base(path); base != nil {
+	if base != nil {
 		cb.workDiff = sameDiff(cb.workDiff, base, buf)
 		if containsLine(cb.workDiff.Hunks(), line) {
 			return lineBlame{text: notCommittedText}, true
 		}
 	}
-	cb.headDiff = sameDiff(cb.headDiff, cb.head, buf)
+	cb.headDiff = sameDiff(cb.headDiff, e.head, buf)
 	hunks := cb.headDiff.Hunks()
 	if containsLine(hunks, line) {
 		return lineBlame{text: notCommittedStagedText}, true
 	}
-	bl, ok := cb.lines[originalLine(hunks, line)]
+	bl, ok := e.lines[originalLine(hunks, line)]
 	return lineBlame{line: bl}, ok
 }
 
-func (g *Git) loadCaretBlame(rel, oid string) bool {
+func (g *Git) loadCaretBlame(rel string) *blameEntry {
 	cb := &g.caret
-	if cb.rel == rel && cb.oid == oid {
-		return cb.loaded
+	cb.rev.Get()
+	facts := g.statusFacts()
+	oid, staged := g.status().OID, facts.staged[rel] || facts.conflicted[rel]
+	key := fmt.Sprintf("%s:%t", oid, staged)
+	if e := cb.entries[rel]; e != nil && e.key == key {
+		return e
 	}
-	cb.gen++
-	gen := cb.gen
-	cb.rel, cb.oid, cb.loaded, cb.failed, cb.lines, cb.head, cb.headDiff, cb.workDiff = rel, oid, false, false, nil, nil, nil, nil
+	var head *editor.Buffer
+	if !staged {
+		base := g.bases[rel]
+		if base == nil || base.loading && base.buf == nil {
+			return nil
+		}
+		head = base.buf
+	}
+	if _, ok := cb.entries[rel]; !ok {
+		evictOne(cb.entries, maxBases)
+	}
+	e := &blameEntry{key: key, head: head}
+	cb.entries[rel] = e
 	r := g.repo
 	applog.Go(func() {
-		data, err := r.Show(g.ctx, oid, rel)
+		var data []byte
+		var err error
+		if head == nil {
+			data, err = r.Show(g.ctx, oid, rel)
+		}
 		var lines []git.BlameLine
 		switch {
 		case errors.Is(err, git.ErrNotFound):
@@ -135,18 +184,21 @@ func (g *Git) loadCaretBlame(rel, oid string) bool {
 			lines, err = r.Blame(g.ctx, rel, oid, nil)
 		}
 		g.post(func() {
-			if gen != cb.gen {
+			if cb.entries[rel] != e {
 				return
 			}
-			cb.loaded, cb.failed = true, err != nil
-			cb.head = editor.NewBuffer(string(data))
-			cb.lines = make(map[int]git.BlameLine, len(lines))
+			defer cb.rev.Set(cb.rev.Peek() + 1)
+			e.loaded, e.failed = true, err != nil
+			if e.head == nil {
+				e.head = editor.NewBuffer(string(data))
+			}
+			e.lines = make(map[int]git.BlameLine, len(lines))
 			for _, bl := range lines {
-				cb.lines[bl.Line-1] = bl
+				e.lines[bl.Line-1] = bl
 			}
 		})
 	})
-	return false
+	return nil
 }
 
 func sameDiff(d *editor.DiffState, old, cur *editor.Buffer) *editor.DiffState {
@@ -209,7 +261,7 @@ func (g *Git) annotatedState(st *editor.State) bool {
 }
 
 func (g *Git) shortHashLength() int {
-	return max(g.settings.ShortHashLength, defaultShortHashLength)
+	return max(g.settings.Get().ShortHashLength, defaultShortHashLength)
 }
 
 func (g *Git) formatBlame(template string, bl git.BlameLine, now time.Time) string {

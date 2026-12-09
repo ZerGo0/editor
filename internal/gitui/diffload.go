@@ -73,7 +73,7 @@ func (s diffSource) title() string {
 }
 
 func (g *Git) diffTitle(s diffSource) string {
-	if st := g.snap.status; st != nil && (s.kind == diffWorkTree || s.kind == diffStaged) {
+	if st := g.status(); st != nil && (s.kind == diffWorkTree || s.kind == diffStaged) {
 		for _, f := range st.Files {
 			if f.Path == s.path && (s.kind == diffWorkTree && f.WorkTree == codeDeleted || s.kind == diffStaged && f.Index == codeDeleted) {
 				name, _ := splitPath(s.path)

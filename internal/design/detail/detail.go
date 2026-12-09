@@ -7,116 +7,135 @@ import (
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	headerShape   = s.Of(s.Width(s.Fill), s.NoShrink(true), s.Padding(token.PadPanel.Px(), token.PadView.Px()), s.Gap(token.GapControl.Px()), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
+	headerRow     = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px()))
+	wrapRow       = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(token.GapControl.Px()))
+	busyBar       = s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0))
+	bodyColumn    = s.Of(s.Width(s.Fill), s.Padding(token.PadView.Px()), s.Gap(token.GapSection.Px()))
+	centered      = s.Of(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center))
+	cardShape     = s.Of(s.Width(s.Fill), s.Radius(token.RadiusCard.Px()), s.BorderWidth(token.BorderWidth.Px()))
+	cardHead      = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(token.GapControl.Px()), s.Padding(token.GapInline.Px(), token.PadPanel.Px()), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0), s.Radius(token.RadiusCard.Px(), token.RadiusCard.Px(), 0, 0))
+	cardBody      = s.Of(s.Width(s.Fill), s.Padding(token.PadPanel.Px()), s.Gap(token.GapControl.Px()))
+	trailing      = s.Of(s.Align(s.Center), s.NoShrink(true))
+	propertyLabel = s.Of(token.TextLabel.Attr(), s.Width(token.LabelColumnWidth.Px()), s.NoShrink(true))
+	fieldColumn   = s.Of(s.Width(s.Fill), s.Gap(token.GapInline.Px()))
+	commentShape  = s.Of(s.Width(s.Fill), s.Padding(token.GapControl.Px(), token.PadPanel.Px()), s.Gap(token.GapControl.Px()), s.Radius(token.RadiusCard.Px()), s.BorderWidth(token.BorderWidth.Px()))
+	iconWrapRow   = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(token.GapRowIcon.Px()))
+	headingNumber = s.Of(token.TextHeading.Attr(), s.SingleLine(true), s.NoShrink(true))
+	headingTitle  = s.Of(token.TextHeading.Attr(), s.Grow(1), s.MinWidth(0))
+	cardTitle     = s.Of(token.TextStrong.Attr(), s.SingleLine(true))
+	activityActor = s.Of(token.TextLabel.Attr(), s.FontWeight(s.Weight(token.WeightSemibold)))
 )
 
 type HeaderOptions struct {
 	Title   string
 	Number  int
-	Editor  func(c *ui.Context)
-	Actions func(c *ui.Context)
-	Meta    func(c *ui.Context)
-	Toolbar func(c *ui.Context)
-	Busy    bool
+	Editor  func()
+	Actions func()
+	Meta    func()
+	Toolbar func()
+	Busy    func() bool
 }
 
-func Header(c *ui.Context, o HeaderOptions) ui.Element {
-	p := token.Of(c)
-	col := ui.Column(c.Key("detail-header")).FillWidth().Shrink(0).Padding(token.PadPanel.Px(), token.PadView.Px()).Gap(token.GapControl.Px()).
-		Background(p.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default)
+func Header(o HeaderOptions) ui.Element {
+	p := token.Of()
+	col := ui.Column().Key("detail-header").Style(headerShape, s.Background(p.Layer.Panel), s.BorderColor(p.Border.Default))
 	col.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
+		ui.Row().Style(headerRow).Children(func() {
 			if o.Editor != nil {
-				o.Editor(c)
+				o.Editor()
 			} else {
-				token.TextHeading.Apply(ui.Text(c, o.Title)).TextColor(p.Text.Primary).Wrap().Grow(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
+				ui.Text(o.Title).Style(headingTitle, s.TextColor(p.Text.Primary)).Role(ui.RoleHeading).Level(1)
 			}
 			if o.Number > 0 {
-				token.TextHeading.Apply(ui.Text(c, "#"+strconv.Itoa(o.Number))).TextColor(p.Text.Secondary).SingleLine().Shrink(0)
+				ui.Text("#"+strconv.Itoa(o.Number)).Style(headingNumber, s.TextColor(p.Text.Secondary))
 			}
 			if o.Actions != nil {
-				action.Toolbar(c, o.Title).Children(func() { o.Actions(c) })
+				action.Toolbar(o.Title).Children(o.Actions)
 			}
 		})
 		if o.Meta != nil {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapControl.Px()).Children(func() { o.Meta(c) })
+			ui.Row().Style(wrapRow).Children(o.Meta)
 		}
 		if o.Toolbar != nil {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapControl.Px()).Role(ui.RoleToolbar).Label(o.Title + " Toolbar").Children(func() { o.Toolbar(c) })
+			ui.Row().Style(wrapRow).Role(ui.RoleToolbar).Label(o.Title + " Toolbar").Children(o.Toolbar)
 		}
-		if o.Busy {
-			feedback.ProgressBar(c, o.Title).Absolute().Left(0).Right(0).Bottom(0)
+		if o.Busy != nil {
+			ui.Show(o.Busy, func() { feedback.ProgressBar(o.Title).Style(busyBar) })
 		}
 	})
 	return col
 }
 
-func Body(c *ui.Context, label string, width token.Size, body func()) ui.Element {
-	scroll := ui.Scroll(c).Grow(1).FillWidth().Label(label)
+func Body(label string, width token.Size, body func()) ui.Element {
+	scroll := ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Label(label)
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(width.Px()).Padding(token.PadView.Px()).Gap(token.GapSection.Px()).Children(body)
+		ui.Column().Style(bodyColumn, s.MaxWidth(width.Px())).Children(body)
 	})
 	return scroll
 }
 
-func Page(c *ui.Context, body func()) ui.Element {
-	p := token.Of(c)
-	return ui.Column(c).Fill().Background(p.Layer.Editor).Children(body)
+func Page(body func()) ui.Element {
+	p := token.Of()
+	return ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Layer.Editor)).Children(body)
 }
 
-func Centered(c *ui.Context, body func()) ui.Element {
-	return ui.Column(c).Grow(1).FillWidth().Center().Children(body)
+func Centered(body func()) ui.Element {
+	return ui.Column().Style(centered).Children(body)
 }
 
-func Loading(c *ui.Context, label string) ui.Element {
-	return Centered(c, func() { feedback.LoadingPane(c, label) })
+func Loading(label string) ui.Element {
+	return Centered(func() { feedback.LoadingPane(label) })
 }
 
-func Failed(c *ui.Context, title string, err error, retry func()) ui.Element {
-	return Centered(c, func() { feedback.Error(c, title, err, retry) })
+func Failed(title string, err error, retry func()) ui.Element {
+	return Centered(func() { feedback.Error(title, err, retry) })
 }
 
 type CardOptions struct {
 	Count   int
-	Actions func(c *ui.Context)
+	Actions func()
 }
 
-func Card(c *ui.Context, title string, o CardOptions, body func()) ui.Element {
-	p := token.Of(c)
-	card := ui.Column(c.Key("card:"+title)).FillWidth().Radius(token.RadiusCard.Px()).Border(token.BorderWidth.Px(), p.Border.Default).Role(ui.RoleGroup).Label(title)
+func Card(title string, o CardOptions, body func()) ui.Element {
+	p := token.Of()
+	card := ui.Column().Key("card:"+title).Style(cardShape, s.BorderColor(p.Border.Default)).Role(ui.RoleGroup).Label(title)
 	card.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Padding(token.GapInline.Px(), token.PadPanel.Px()).
-			Background(p.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).
-			Radius(token.RadiusCard.Px(), token.RadiusCard.Px(), 0, 0).Children(func() {
-			token.TextStrong.Apply(ui.Text(c, title)).TextColor(p.Text.Primary).SingleLine().Role(ui.RoleHeading).Level(2)
+		ui.Row().Style(cardHead, s.Background(p.Layer.Panel), s.BorderColor(p.Border.Default)).Children(func() {
+			ui.Text(title).Style(cardTitle, s.TextColor(p.Text.Primary)).Role(ui.RoleHeading).Level(2)
 			if o.Count > 0 {
-				badge.Count(c, o.Count, badge.CountOptions{})
+				badge.Count(o.Count, badge.CountOptions{})
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(s.Grow(1))
 			if o.Actions != nil {
-				ui.Row(c).Gap(token.GapControl.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { o.Actions(c) })
+				ui.Row().Style(trailing, s.Gap(token.GapControl.Px())).Children(o.Actions)
 			}
 		})
-		ui.Column(c).FillWidth().Padding(token.PadPanel.Px()).Gap(token.GapControl.Px()).Children(body)
+		ui.Column().Style(cardBody).Children(body)
 	})
 	return card
 }
 
-func Property(c *ui.Context, label string, values, action func(c *ui.Context)) ui.Element {
-	p := token.Of(c)
-	return ui.Row(c.Key("property:" + label)).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapControl.Px()).Children(func() {
-		token.TextLabel.Apply(ui.Text(c, label)).TextColor(p.Text.Secondary).Width(token.LabelColumnWidth.Px()).Shrink(0)
-		values(c)
+func Property(label string, values, action func()) ui.Element {
+	p := token.Of()
+	return ui.Row().Key("property:" + label).Style(wrapRow).Children(func() {
+		ui.Text(label).Style(propertyLabel, s.TextColor(p.Text.Secondary))
+		values()
 		if action != nil {
-			action(c)
+			action()
 		}
 	})
 }
 
-func Field(c *ui.Context, label string, control func()) ui.Element {
-	p := token.Of(c)
-	return ui.Column(c.Key("field:" + label)).FillWidth().Gap(token.GapInline.Px()).Role(ui.RoleGroup).Label(label).Children(func() {
-		token.TextLabel.Apply(ui.Text(c, label)).TextColor(p.Text.Secondary)
+func Field(label string, control func()) ui.Element {
+	p := token.Of()
+	return ui.Column().Key("field:" + label).Style(fieldColumn).Role(ui.RoleGroup).Label(label).Children(func() {
+		token.TextLabel.Apply(ui.Text(label)).Style(s.TextColor(p.Text.Secondary))
 		control()
 	})
 }
@@ -125,24 +144,23 @@ type CommentOptions struct {
 	Author  string
 	Verb    string
 	Time    string
-	Actions func(c *ui.Context)
+	Actions func()
 }
 
-func Comment(c *ui.Context, o CommentOptions, body func()) ui.Element {
-	p := token.Of(c)
-	card := ui.Column(c).FillWidth().Padding(token.GapControl.Px(), token.PadPanel.Px()).Gap(token.GapControl.Px()).Radius(token.RadiusCard.Px()).
-		Border(token.BorderWidth.Px(), p.Border.Default).Role(ui.RoleArticle).Label(o.Author + " " + o.Verb)
+func Comment(o CommentOptions, body func()) ui.Element {
+	p := token.Of()
+	card := ui.Column().Style(commentShape, s.BorderColor(p.Border.Default)).Role(ui.RoleArticle).Label(o.Author + " " + o.Verb)
 	card.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapRowIcon.Px()).Children(func() {
-			badge.Avatar(c, o.Author, token.AvatarSize)
-			token.TextStrong.WholeText(c, o.Author).TextColor(p.Text.Primary).SingleLine()
-			token.TextLabel.WholeText(c, o.Verb).TextColor(p.Text.Secondary).SingleLine()
+		ui.Row().Style(iconWrapRow).Children(func() {
+			badge.Avatar(o.Author, token.AvatarSize)
+			token.TextStrong.WholeText(o.Author).Style(s.TextColor(p.Text.Primary), s.SingleLine(true))
+			token.TextLabel.WholeText(o.Verb).Style(s.TextColor(p.Text.Secondary), s.SingleLine(true))
 			if o.Time != "" {
-				token.TextLabel.WholeText(c, o.Time).TextColor(p.Text.Secondary).SingleLine()
+				token.TextLabel.WholeText(o.Time).Style(s.TextColor(p.Text.Secondary), s.SingleLine(true))
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(s.Grow(1))
 			if o.Actions != nil {
-				ui.Row(c).Gap(token.GapTight.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { o.Actions(c) })
+				ui.Row().Style(trailing, s.Gap(token.GapTight.Px())).Children(o.Actions)
 			}
 		})
 		if body != nil {
@@ -152,11 +170,11 @@ func Comment(c *ui.Context, o CommentOptions, body func()) ui.Element {
 	return card
 }
 
-func Activity(c *ui.Context, actor, text, when string) ui.Element {
-	p := token.Of(c)
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapRowIcon.Px()).Children(func() {
-		token.TextLabel.Apply(ui.Text(c, actor)).FontWeight(token.WeightSemibold).TextColor(p.Text.Primary)
-		token.TextLabel.Apply(ui.Text(c, text)).TextColor(p.Text.Secondary)
-		token.TextLabel.Apply(ui.Text(c, when)).TextColor(p.Text.Muted)
+func Activity(actor, text, when string) ui.Element {
+	p := token.Of()
+	return ui.Row().Style(iconWrapRow).Children(func() {
+		ui.Text(actor).Style(activityActor, s.TextColor(p.Text.Primary))
+		ui.Text(text).Style(token.TextLabel.Attr(), s.TextColor(p.Text.Secondary))
+		ui.Text(when).Style(token.TextLabel.Attr(), s.TextColor(p.Text.Muted))
 	})
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"path/filepath"
 
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/keymap"
 	"github.com/ZerGo0/editor/internal/shellcmd"
@@ -343,7 +344,7 @@ func (a *App) recentItems() []*mygo.MenuItem {
 
 func (a *App) clearRecent(*mygo.MenuItem, *mygo.Window) {
 	a.store.State.Recent = nil
-	mygo.App.ClearRecentDocuments()
+	desktop.ClearRecentDocuments()
 	a.saveSession()
 	a.refreshMenu()
 }

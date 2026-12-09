@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -20,6 +21,7 @@ import (
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/plural"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,65 +44,89 @@ var autoMergeChoices = []string{"Do not enable auto-merge", "Auto-merge with a m
 
 var autoMergeMethods = []string{"", github.MergeMethodMerge, github.MergeMethodSquash, github.MergeMethodRebase}
 
+type compareState struct {
+	base    string
+	loading bool
+	err     error
+	files   []github.PRFile
+	commits []string
+}
+
 type createForm struct {
-	title          string
-	body           string
-	base           string
-	draft          bool
-	assignMe       bool
-	autoMergeLabel string
-	reviewers      []string
-	labels         []string
-	assignees      []string
-	milestone      string
-	bases          []string
-	loading        bool
-	err            error
-	busy           string
+	title          *ui.Signal[string]
+	body           *ui.Signal[string]
+	base           *ui.Signal[string]
+	autoMergeLabel *ui.Signal[string]
+	draft          *ui.Signal[bool]
+	assignMe       *ui.Signal[bool]
+	reviewers      *ui.Signal[[]string]
+	labels         *ui.Signal[[]string]
+	assignees      *ui.Signal[[]string]
+	milestone      *ui.Signal[string]
+	bases          *ui.Signal[[]string]
+	loading        *ui.Signal[bool]
+	err            *ui.Signal[error]
+	busy           *ui.Signal[string]
+	pushNeed       *ui.Signal[bool]
+	cmp            *ui.Signal[compareState]
 	gen            int
 	branch         branchInfo
-	pushNeed       bool
 	typedBody      bool
-	cmpFor         string
-	cmpLoading     bool
-	cmpErr         error
-	cmpFiles       []github.PRFile
-	cmpCommits     []string
 	cmpGen         int
 	milestones     map[string]int
 }
 
 func (p *PRs) openCreate() {
-	if p.Phase != ghshared.PhaseReady {
+	if p.Phase() != ghshared.PhaseReady {
 		p.Host.Notify(p.StateMessage(p.repo.Host).Title)
 		return
 	}
-	if p.branch.Name == "" {
+	branch := p.branch.Peek()
+	if branch.Name == "" {
 		p.Host.Notify("Check out a branch before creating a pull request.")
 		return
 	}
-	f := p.createForm
-	if f == nil || f.branch.Name != p.branch.Name {
-		p.createForm = p.newCreateForm()
+	f := p.createForm.Peek()
+	if f == nil || f.branch.Name != branch.Name {
+		p.createForm.Set(p.newCreateForm())
 	}
-	p.Host.OpenView(createViewID, createViewTitle, func(c *ui.Context) { p.createView(c) })
+	p.Host.OpenView(createViewID, createViewTitle, func() { p.createView() })
 }
 
 func (p *PRs) newCreateForm() *createForm {
-	f := &createForm{title: p.branch.Subject, milestones: map[string]int{}, autoMergeLabel: autoMergeChoices[0]}
+	f := &createForm{
+		title:          ui.NewSignal(p.branch.Peek().Subject),
+		body:           ui.NewSignal(""),
+		base:           ui.NewSignal(""),
+		autoMergeLabel: ui.NewSignal(autoMergeChoices[0]),
+		draft:          ui.NewSignal(false),
+		assignMe:       ui.NewSignal(false),
+		reviewers:      ui.NewSignalFunc[[]string](nil, nil),
+		labels:         ui.NewSignalFunc[[]string](nil, nil),
+		assignees:      ui.NewSignalFunc[[]string](nil, nil),
+		milestone:      ui.NewSignal(""),
+		bases:          ui.NewSignalFunc[[]string](nil, nil),
+		loading:        ui.NewSignal(false),
+		err:            ui.NewSignalFunc[error](nil, nil),
+		busy:           ui.NewSignal(""),
+		pushNeed:       ui.NewSignal(false),
+		cmp:            ui.NewSignalFunc(compareState{}, nil),
+		milestones:     map[string]int{},
+	}
 	p.loadCreateBases(f)
 	p.loadTemplate(f)
 	return f
 }
 
 func (p *PRs) branchUpdated() {
-	f := p.createForm
-	if f == nil || f.branch.Name == p.branch.Name {
+	f := p.createForm.Peek()
+	name := p.branch.Peek().Name
+	if f == nil || f.branch.Name == name {
 		return
 	}
-	p.createForm = nil
-	if p.branch.Name != "" {
-		p.createForm = p.newCreateForm()
+	p.createForm.Set(nil)
+	if name != "" {
+		p.createForm.Set(p.newCreateForm())
 	}
 }
 
@@ -119,8 +145,8 @@ func (p *PRs) loadTemplate(f *createForm) {
 	applog.Go(func() {
 		text := readTemplate(root)
 		p.Post(func() {
-			if text != "" && !f.typedBody && f.body == "" {
-				f.body = text
+			if text != "" && !f.typedBody && f.body.Peek() == "" {
+				f.body.Set(text)
 			}
 		})
 	})
@@ -133,9 +159,11 @@ func (p *PRs) targetRemote() string {
 func (p *PRs) loadCreateBases(f *createForm) {
 	f.gen++
 	gen := f.gen
-	f.loading, f.err = true, nil
-	f.branch = p.branch
-	local, branch := p.local, p.branch
+	f.loading.Set(true)
+	f.err.Set(nil)
+	branch := p.branch.Peek()
+	f.branch = branch
+	local := p.local
 	remote := p.targetRemote()
 	applog.Go(func() {
 		branches, err := local.Branches(p.Ctx)
@@ -147,10 +175,12 @@ func (p *PRs) loadCreateBases(f *createForm) {
 			if gen != f.gen {
 				return
 			}
-			f.loading, f.err, f.bases = false, err, bases
-			f.pushNeed = branch.Upstream == ""
-			if len(bases) > 0 && !slices.Contains(bases, f.base) {
-				f.base = bases[0]
+			f.loading.Set(false)
+			f.err.Set(err)
+			f.bases.Set(bases)
+			f.pushNeed.Set(branch.Upstream == "")
+			if len(bases) > 0 && !slices.Contains(bases, f.base.Peek()) {
+				f.base.Set(bases[0])
 			}
 		})
 	})
@@ -159,8 +189,8 @@ func (p *PRs) loadCreateBases(f *createForm) {
 func (p *PRs) loadCompare(f *createForm) {
 	f.cmpGen++
 	gen := f.cmpGen
-	base := f.base
-	f.cmpFor, f.cmpLoading, f.cmpErr = base, true, nil
+	base := f.base.Peek()
+	f.cmp.Set(compareState{base: base, loading: true})
 	local, be, repo, branch := p.local, p.be, p.repo, f.branch
 	remote := p.targetRemote()
 	pushed := branch.Upstream != ""
@@ -185,20 +215,20 @@ func (p *PRs) loadCompare(f *createForm) {
 			if gen != f.cmpGen {
 				return
 			}
-			f.cmpLoading, f.cmpErr, f.cmpCommits, f.cmpFiles = false, err, subjects, files
+			f.cmp.Set(compareState{base: base, err: err, commits: subjects, files: files})
 		})
 	})
 }
 
 func (f *createForm) blocked() string {
 	switch {
-	case f.loading:
+	case f.loading.Get():
 		return "Loading branches."
-	case trimmed(f.title) == "":
+	case trimmed(f.title.Get()) == "":
 		return "Enter a title."
-	case f.base == "":
+	case f.base.Get() == "":
 		return "Choose a base branch."
-	case f.base == f.branch.HeadRef:
+	case f.base.Get() == f.branch.HeadRef:
 		return "The base branch must differ from the branch being compared."
 	}
 	return ""
@@ -213,15 +243,15 @@ func (p *PRs) submitCreate(f *createForm) {
 	if remote == "" {
 		remote = p.targetRemote()
 	}
-	opts := github.CreateOptions{Title: trimmed(f.title), Body: f.body, Head: headSpec(repo, branch), Base: f.base, Draft: f.draft}
-	push := f.pushNeed
-	reviewers, labels, assignees := slices.Clone(f.reviewers), slices.Clone(f.labels), slices.Clone(f.assignees)
-	if f.assignMe && p.viewer != "" && !slices.Contains(assignees, p.viewer) {
+	opts := github.CreateOptions{Title: trimmed(f.title.Peek()), Body: f.body.Peek(), Head: headSpec(repo, branch), Base: f.base.Peek(), Draft: f.draft.Peek()}
+	push := f.pushNeed.Peek()
+	reviewers, labels, assignees := slices.Clone(f.reviewers.Peek()), slices.Clone(f.labels.Peek()), slices.Clone(f.assignees.Peek())
+	if f.assignMe.Peek() && p.viewer != "" && !slices.Contains(assignees, p.viewer) {
 		assignees = append(assignees, p.viewer)
 	}
-	milestone := f.milestones[f.milestone]
-	autoMethod := autoMergeMethodFor(f.autoMergeLabel)
-	p.Act(&f.busy, "Creating pull request", "Cannot create pull request", func(ctx context.Context) (func(), error) {
+	milestone := f.milestones[f.milestone.Peek()]
+	autoMethod := autoMergeMethodFor(f.autoMergeLabel.Peek())
+	p.Act(f.busy, "Creating pull request", "Cannot create pull request", func(ctx context.Context) (func(), error) {
 		if push {
 			if err := local.Push(ctx, git.PushOptions{Remote: remote, Branch: branch.Name, SetUpstream: true}); err != nil {
 				return nil, fmt.Errorf("push %s: %w", branch.Name, err)
@@ -258,10 +288,12 @@ func (p *PRs) submitCreate(f *createForm) {
 			warn("auto-merge", be.SetAutoMerge(ctx, pr.NodeID, autoMethod, true))
 		}
 		return func() {
-			p.createForm = nil
+			p.createForm.Set(nil)
 			p.Host.CloseView(createViewID)
-			p.current = currentPR{pr: &pr, loaded: true, gen: p.current.gen + 1}
-			p.branch.Upstream = remote + "/" + branch.Name
+			p.current.Set(currentPR{pr: &pr, loaded: true, gen: p.current.Peek().gen + 1})
+			upstream := p.branch.Peek()
+			upstream.Upstream = remote + "/" + branch.Name
+			p.branch.Set(upstream)
 			p.Host.Notify(fmt.Sprintf("Created #%d", pr.Number))
 			p.openPR(pr.Number, &pr)
 			if len(warnings) > 0 {
@@ -271,97 +303,109 @@ func (p *PRs) submitCreate(f *createForm) {
 	})
 }
 
-func (p *PRs) createView(c *ui.Context) {
-	if p.Closed {
-		return
-	}
-	f := p.createForm
-	detail.Page(c, func() {
-		detail.Body(c, createViewTitle, token.FormMaxWidth, func() {
-			design.Text(c, createViewTitle, token.TextHeading)
-			if f == nil {
-				ghshared.MutedText(c, "Check out a branch, then open this view again.")
-				return
-			}
-			p.createFields(c, f)
+func (p *PRs) createView() {
+	ui.Show(func() bool { return !p.Closed() }, func() {
+		detail.Page(func() {
+			detail.Body(createViewTitle, token.FormMaxWidth, func() {
+				design.Text(createViewTitle, token.TextHeading)
+				ui.DynamicOn(p.createForm.Get, func(f *createForm) {
+					if f == nil {
+						ghshared.MutedText("Check out a branch, then open this view again.")
+						return
+					}
+					p.createFields(f)
+				})
+			})
 		})
 	})
 }
 
-func (p *PRs) createFields(c *ui.Context, f *createForm) {
+var (
+	compareRowShape = style.Of(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(token.GapControl.Px()))
+	footerRowShape  = style.Of(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(token.GapControl.Px()))
+	switchRowShape  = style.Of(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(token.GapSection.Px()))
+	fileRowShape    = style.Of(style.Width(style.Fill), style.Align(style.Center), style.Gap(token.GapControl.Px()))
+)
+
+func (p *PRs) createFields(f *createForm) {
 	head := f.branch.Name
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapControl.Px()).Children(func() {
-		ghshared.MetaText(c, "Compare")
-		branchChip(c, head)
-		ghshared.MetaText(c, "into")
-		if f.loading {
-			feedback.Spinner(c, "Loading branches")
-		} else if len(f.bases) > 0 {
-			action.Select(c, "Base branch", &f.base, ghshared.Options(f.bases), action.SelectOptions{ID: "base"})
+	ui.Row().Style(compareRowShape).Children(func() {
+		ghshared.MetaText("Compare")
+		branchChip(head)
+		ghshared.MetaText("into")
+		ui.Dynamic(func() {
+			if f.loading.Get() {
+				feedback.Spinner("Loading branches")
+			} else if bases := f.bases.Get(); len(bases) > 0 {
+				action.Select("Base branch", f.base, ghshared.Options(bases), action.SelectOptions{ID: "base"})
+			}
+		})
+	})
+	ui.Dynamic(func() {
+		if err := f.err.Get(); err != nil {
+			ghshared.ErrorNotice(err, func() { p.loadCreateBases(f) })
+		} else if !f.loading.Get() && len(f.bases.Get()) == 0 {
+			feedback.Notice(feedback.NoticeOptions{Tone: token.ToneWarning, Text: "No remote branches found. Fetch the remote, then retry.", Action: ghshared.RetryLabel, OnAction: func() { p.loadCreateBases(f) }})
 		}
 	})
-	if f.err != nil {
-		ghshared.ErrorNotice(c, f.err, func() { p.loadCreateBases(f) })
-	} else if !f.loading && len(f.bases) == 0 {
-		feedback.Notice(c, feedback.NoticeOptions{Tone: token.ToneWarning, Text: "No remote branches found. Fetch the remote, then retry.", Action: ghshared.RetryLabel, OnAction: func() { p.loadCreateBases(f) }})
-	}
-	detail.Field(c, "Title", func() {
-		field.TextInput(c, "Title", &f.title, field.InputOptions{Placeholder: "Pull request title", ID: "title"})
+	detail.Field("Title", func() {
+		field.TextInput("Title", f.title, field.InputOptions{Placeholder: "Pull request title", ID: "title"})
 	})
-	detail.Field(c, "Description", func() {
-		if field.TextArea(c, "Description", &f.body, field.AreaOptions{Placeholder: "Describe the changes (Markdown is supported)", MinLines: createBodyLines, ID: "body"}).Changed() {
-			f.typedBody = true
-		}
+	detail.Field("Description", func() {
+		field.TextArea("Description", f.body, field.AreaOptions{Placeholder: "Describe the changes (Markdown is supported)", MinLines: createBodyLines, ID: "body"}).OnChange(func() { f.typedBody = true })
 	})
-	p.createMetadata(c, f)
-	p.createCompare(c, f)
-	if f.pushNeed {
-		ghshared.MutedText(c, "This branch has no upstream. It will be pushed to "+p.targetRemote()+" first.")
-	}
-	blocked := f.blocked()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(token.GapControl.Px()).Children(func() {
-		ghshared.CreateFooter(c, f.busy, blocked).OnClick(func() { p.submitCreate(f) })
+	p.createMetadata(f)
+	p.createCompare(f)
+	ui.Show(f.pushNeed, func() {
+		ghshared.MutedText("This branch has no upstream. It will be pushed to " + p.targetRemote() + " first.")
+	})
+	ui.Row().Style(footerRowShape).Children(func() {
+		ghshared.CreateFooter(f.busy.Get, f.blocked).OnClick(func() { p.submitCreate(f) })
 	})
 }
 
-func (p *PRs) createMetadata(c *ui.Context, f *createForm) {
-	line := func(title, edit string, onClick func(), values []string) {
-		detail.Property(c, title, func(c *ui.Context) {
-			if len(values) == 0 {
-				ghshared.MutedText(c, "None")
-			}
-			for _, v := range values {
-				mutedTag(c, v)
-			}
-		}, func(c *ui.Context) { ghshared.SmallButton(c, edit, false).OnClick(onClick) })
+func (p *PRs) createMetadata(f *createForm) {
+	line := func(title, edit string, onClick func(), values func() []string) {
+		detail.Property(title, func() {
+			ui.Dynamic(func() {
+				vs := values()
+				if len(vs) == 0 {
+					ghshared.MutedText("None")
+				}
+				for _, v := range vs {
+					mutedTag(v)
+				}
+			})
+		}, func() { ghshared.SmallButton(edit, nil).OnClick(onClick) })
 	}
-	line("Reviewers", "Choose Reviewers", func() { p.pickFormUsers(f, "Reviewers", &f.reviewers) }, f.reviewers)
-	line("Assignees", "Choose Assignees", func() { p.pickFormUsers(f, "Assignees", &f.assignees) }, f.assignees)
-	line("Labels", "Choose Labels", func() { p.pickFormLabels(f) }, f.labels)
-	var milestone []string
-	if f.milestone != "" {
-		milestone = []string{f.milestone}
-	}
-	line("Milestone", "Choose Milestone", func() { p.pickFormMilestone(f) }, milestone)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(token.GapSection.Px()).Children(func() {
-		action.Switch(c, "Create as draft", &f.draft, action.ChoiceOptions{ID: "draft"})
-		action.Checkbox(c, "Assign to me", &f.assignMe, action.ChoiceOptions{ID: "assign-me"})
+	line("Reviewers", "Choose Reviewers", func() { p.pickFormUsers("Reviewers", f.reviewers) }, f.reviewers.Get)
+	line("Assignees", "Choose Assignees", func() { p.pickFormUsers("Assignees", f.assignees) }, f.assignees.Get)
+	line("Labels", "Choose Labels", func() { p.pickFormLabels(f) }, f.labels.Get)
+	line("Milestone", "Choose Milestone", func() { p.pickFormMilestone(f) }, func() []string {
+		if m := f.milestone.Get(); m != "" {
+			return []string{m}
+		}
+		return nil
 	})
-	detail.Property(c, "Auto-merge", func(c *ui.Context) {
-		action.Select(c, "Auto-merge", &f.autoMergeLabel, ghshared.Options(autoMergeChoices), action.SelectOptions{ID: "auto-merge"})
+	ui.Row().Style(switchRowShape).Children(func() {
+		action.Switch("Create as draft", f.draft, action.ChoiceOptions{ID: "draft"})
+		action.Checkbox("Assign to me", f.assignMe, action.ChoiceOptions{ID: "assign-me"})
+	})
+	detail.Property("Auto-merge", func() {
+		action.Select("Auto-merge", f.autoMergeLabel, ghshared.Options(autoMergeChoices), action.SelectOptions{ID: "auto-merge"})
 	}, nil)
 }
 
-func (p *PRs) pickFormUsers(f *createForm, title string, target *[]string) {
-	p.openPicker(title, "Choose", false, *target, p.loadUsers, func(_ context.Context, selected []string) (func(), error) {
-		return func() { *target = selected }, nil
+func (p *PRs) pickFormUsers(title string, target *ui.Signal[[]string]) {
+	p.openPicker(title, "Choose", false, target.Peek(), p.loadUsers, func(_ context.Context, selected []string) (func(), error) {
+		return func() { target.Set(selected) }, nil
 	})
 }
 
 func (p *PRs) pickFormLabels(f *createForm) {
 	repo := p.repo
-	p.openPicker("Labels", "Choose", false, f.labels, p.loadLabelNames(repo), func(_ context.Context, selected []string) (func(), error) {
-		return func() { f.labels = selected }, nil
+	p.openPicker("Labels", "Choose", false, f.labels.Peek(), p.loadLabelNames(repo), func(_ context.Context, selected []string) (func(), error) {
+		return func() { f.labels.Set(selected) }, nil
 	})
 }
 
@@ -369,71 +413,79 @@ func (p *PRs) pickFormMilestone(f *createForm) {
 	repo := p.repo
 	numbers := map[string]int{}
 	var current []string
-	if f.milestone != "" {
-		current = []string{f.milestone}
+	if m := f.milestone.Peek(); m != "" {
+		current = []string{m}
 	}
 	p.openPicker("Milestone", "Choose", true, current, p.loadMilestoneTitles(repo, numbers), func(_ context.Context, selected []string) (func(), error) {
 		return func() {
-			f.milestone = ""
+			f.milestone.Set("")
 			if len(selected) > 0 {
-				f.milestone = selected[0]
 				f.milestones[selected[0]] = numbers[selected[0]]
+				f.milestone.Set(selected[0])
 			}
 		}, nil
 	})
 }
 
-func (p *PRs) createCompare(c *ui.Context, f *createForm) {
-	if f.base != "" && f.base != f.cmpFor && !f.cmpLoading && f.base != f.branch.HeadRef {
-		p.loadCompare(f)
-	}
-	detail.Card(c, "Changes", detail.CardOptions{Count: len(f.cmpFiles)}, func() {
-		switch {
-		case f.base == "":
-			ghshared.MutedText(c, "Choose a base branch to see the changes.")
-			return
-		case f.cmpLoading:
-			compareSkeleton(c)
-			return
-		case f.cmpErr != nil:
-			ghshared.ErrorNotice(c, f.cmpErr, func() { p.loadCompare(f) })
-			return
+func (p *PRs) createCompare(f *createForm) {
+	ui.Watch(func() bool {
+		base, cmp := f.base.Get(), f.cmp.Get()
+		return base != "" && base != cmp.base && !cmp.loading && base != f.branch.HeadRef
+	}, func(need, _ bool) {
+		if need {
+			p.loadCompare(f)
 		}
-		ghshared.MutedText(c, fmt.Sprintf("%s ahead of %s", plural.Count(len(f.cmpCommits), "commit", "commits"), f.base))
-		for i, s := range f.cmpCommits[:min(len(f.cmpCommits), compareListRows)] {
-			design.Text(c.Key(i), s, token.TextBody).SingleLine()
-		}
-		if f.pushNeed {
-			ghshared.MutedText(c, "Push the branch to list the changed files.")
-			return
-		}
-		for i, file := range f.cmpFiles[:min(len(f.cmpFiles), compareListRows)] {
-			compareFileRow(c.Key("f"+fmt.Sprint(i)), file)
-		}
-		if len(f.cmpFiles) > compareListRows {
-			ghshared.MutedText(c, "and "+plural.Count(len(f.cmpFiles)-compareListRows, "more file", "more files"))
-		}
+	})
+	ui.Dynamic(func() {
+		base, cmp, pushNeed := f.base.Get(), f.cmp.Get(), f.pushNeed.Get()
+		detail.Card("Changes", detail.CardOptions{Count: len(cmp.files)}, func() {
+			switch {
+			case base == "":
+				ghshared.MutedText("Choose a base branch to see the changes.")
+				return
+			case cmp.loading:
+				compareSkeleton()
+				return
+			case cmp.err != nil:
+				ghshared.ErrorNotice(cmp.err, func() { p.loadCompare(f) })
+				return
+			}
+			ghshared.MutedText(fmt.Sprintf("%s ahead of %s", plural.Count(len(cmp.commits), "commit", "commits"), base))
+			for i, s := range cmp.commits[:min(len(cmp.commits), compareListRows)] {
+				design.Text(s, token.TextBody).Key(i).Style(style.SingleLine(true))
+			}
+			if pushNeed {
+				ghshared.MutedText("Push the branch to list the changed files.")
+				return
+			}
+			for _, file := range cmp.files[:min(len(cmp.files), compareListRows)] {
+				compareFileRow(file).Key(file.Path)
+			}
+			if len(cmp.files) > compareListRows {
+				ghshared.MutedText("and " + plural.Count(len(cmp.files)-compareListRows, "more file", "more files"))
+			}
+		})
 	})
 }
 
-func compareFileRow(c *ui.Context, file github.PRFile) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(token.GapControl.Px()).Children(func() {
-		badge.Decoration(c, fileGitStatus(file.Status))
-		design.Text(c, file.Path, token.TextBody).SingleLine().Grow(1).MinWidth(0)
-		ghshared.MutedText(c, fmt.Sprintf("+%d -%d", file.Additions, file.Deletions)).Shrink(0)
+func compareFileRow(file github.PRFile) ui.Element {
+	return ui.Row().Style(fileRowShape).Children(func() {
+		badge.Decoration(fileGitStatus(file.Status))
+		design.Text(file.Path, token.TextBody).Style(style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ghshared.MutedText(fmt.Sprintf("+%d -%d", file.Additions, file.Deletions)).Style(style.NoShrink(true))
 	})
 }
 
 const compareSkeletonWords = 4
 
-func compareSkeleton(c *ui.Context) {
-	feedback.Skeleton(c, "Comparing", func() {
-		ghshared.MutedText(c, feedback.Placeholder(0, compareSkeletonWords))
+func compareSkeleton() {
+	feedback.Skeleton("Comparing", func() {
+		ghshared.MutedText(feedback.Placeholder(0, compareSkeletonWords))
 		for i := range compareListRows {
-			design.Text(c.Key(i), feedback.Placeholder(i, compareSkeletonWords), token.TextBody).SingleLine()
+			design.Text(feedback.Placeholder(i, compareSkeletonWords), token.TextBody).Key(i).Style(style.SingleLine(true))
 		}
 		for i := range compareListRows {
-			compareFileRow(c.Key("f"+fmt.Sprint(i)), github.PRFile{Path: feedback.Placeholder(i, 1) + "/" + feedback.Placeholder(i+1, 1), Additions: i + 1, Deletions: i})
+			compareFileRow(github.PRFile{Path: feedback.Placeholder(i, 1) + "/" + feedback.Placeholder(i+1, 1), Additions: i + 1, Deletions: i}).Key("file" + strconv.Itoa(i))
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/egoist/mygo"
 )
@@ -184,8 +185,8 @@ func defaultDeps() deps {
 		initRepo:  gitInit,
 		watch:     watchDir,
 		ask:       askNative,
-		trash:     mygo.Shell.TrashItem,
-		reveal:    mygo.Shell.ShowItemInFolder,
+		trash:     desktop.TrashItem,
+		reveal:    desktop.ShowItemInFolder,
 	}
 }
 

@@ -40,7 +40,7 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 	cur := g.currentBranch()
 	curLabel := quoted(g.headLabel())
 	name := quoted(e.name)
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	sep := branchAction{separator: true}
 	var acts []branchAction
 	add := func(a ...branchAction) { acts = append(acts, a...) }
@@ -63,7 +63,7 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 	}
 	add(
 		sep,
-		branchAction{label: "Compare with " + curLabel, disabled: cur == "" && g.snap.status == nil, run: func() { g.compareBranches(headRev, e.name) }},
+		branchAction{label: "Compare with " + curLabel, disabled: cur == "" && g.status() == nil, run: func() { g.compareBranches(headRev, e.name) }},
 		branchAction{label: "Show Diff with Working Tree", run: func() { g.compareWithLocal(e.name) }},
 		sep,
 	)
@@ -95,18 +95,18 @@ func (g *Git) branchActions(e branchEntry) []branchAction {
 }
 
 func (g *Git) defaultRemote() string {
-	if st := g.snap.status; st != nil && st.Upstream != "" {
+	if st := g.status(); st != nil && st.Upstream != "" {
 		if remote, _, ok := strings.Cut(st.Upstream, "/"); ok {
 			return remote
 		}
 	}
-	for _, r := range g.snap.remotes {
+	for _, r := range g.remoteList() {
 		if r.Name == defaultRemoteName {
 			return r.Name
 		}
 	}
-	if len(g.snap.remotes) > 0 {
-		return g.snap.remotes[0].Name
+	if len(g.remoteList()) > 0 {
+		return g.remoteList()[0].Name
 	}
 	return ""
 }
@@ -134,7 +134,7 @@ func classifyCheckout(err error) checkoutBlock {
 func (b checkoutBlock) blocked() bool { return b.dirty || b.path != "" }
 
 func (g *Git) trackingBranch(remoteBranch string) string {
-	for _, b := range g.snap.branches {
+	for _, b := range g.branchList() {
 		if !b.Remote && b.Upstream == remoteBranch {
 			return b.Name
 		}
@@ -146,22 +146,27 @@ func (g *Git) checkoutEntry(e branchEntry, detached bool) {
 	name := e.name
 	switch {
 	case detached && e.kind != kindTag:
-		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, e.oid()) }})
+		g.checkoutRef(e.oid(), true)
 	case detached:
-		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, name) }})
+		g.checkoutRef(name, true)
 	case e.kind == kindRemote:
 		if local := g.trackingBranch(name); local != "" {
-			g.checkoutRef(local)
+			g.checkoutRef(local, false)
 			return
 		}
 		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutNewTracking(ctx, name) }})
 	default:
-		g.checkoutRef(name)
+		g.checkoutRef(name, false)
 	}
 }
 
-func (g *Git) checkoutRef(ref string) {
-	g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.Checkout(ctx, ref, false) }})
+func (g *Git) checkoutRef(ref string, detached bool) {
+	g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error {
+		if detached {
+			return r.CheckoutDetached(ctx, ref)
+		}
+		return r.Checkout(ctx, ref, false)
+	}})
 }
 
 func (g *Git) runCheckout(t checkoutTarget) {
@@ -213,7 +218,7 @@ func (g *Git) offerDirtyCheckout(t checkoutTarget) {
 }
 
 func (g *Git) cleanAllThen(done func()) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
@@ -274,7 +279,7 @@ func (g *Git) checkoutRevision() {
 		if err := checkName(rev); err != nil {
 			return err
 		}
-		g.checkoutRef(rev)
+		g.checkoutRef(rev, false)
 		return nil
 	})
 }
@@ -306,7 +311,7 @@ func (g *Git) openMerge() {
 
 func (g *Git) openRebasePicker() {
 	q := refQuery{kinds: []branchKind{kindLocal, kindRemote}, skip: g.currentRefSkip()}
-	if st := g.snap.status; st != nil {
+	if st := g.status(); st != nil {
 		q.upstream = st.Upstream
 	}
 	g.openRefs(refSpec{
@@ -338,6 +343,13 @@ func (g *Git) renameBranch(name string) {
 	})
 }
 
+func (g *Git) refsChanged() {
+	if g.log.started {
+		g.log.reload()
+	}
+	g.reloadGraphIfStarted()
+}
+
 func (g *Git) openDeleteBranch(remote bool) {
 	spec := refSpec{
 		title:       deleteBranchTitle,
@@ -367,6 +379,7 @@ func (g *Git) deleteBranch(name string) {
 		},
 		done: func(git.OpResult) {
 			if !unmerged {
+				g.refsChanged()
 				return
 			}
 			g.confirm(question{
@@ -374,7 +387,7 @@ func (g *Git) deleteBranch(name string) {
 				action:      deleteBranchLabel,
 				destructive: true,
 			}, func() {
-				g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) }, nil)
+				g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) }, g.refsChanged)
 			})
 		},
 	})
@@ -428,5 +441,8 @@ func (g *Git) pushTag(name string) {
 }
 
 func (g *Git) deleteTag(name string) {
-	g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, g.loadTags)
+	g.doSimple("Delete Tag", func(ctx context.Context, r repo) error { return r.DeleteTag(ctx, name) }, func() {
+		g.loadTags()
+		g.refsChanged()
+	})
 }

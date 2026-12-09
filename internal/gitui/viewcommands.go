@@ -23,10 +23,10 @@ var viewActions = []Action{
 
 func (g *Git) viewCommands(table map[string]func()) {
 	table["git.stage"] = func() { g.withActiveRow(func(r changeRow) { g.stageRows([]changeRow{r}) }) }
-	table["git.stageAll"] = func() { g.stageRows(changeGroups(g.snap.status)[groupChanges]) }
-	table["git.stageAllMerge"] = func() { g.stageRows(changeGroups(g.snap.status)[groupMerge]) }
+	table["git.stageAll"] = func() { g.stageRows(changeGroups(g.status())[groupChanges]) }
+	table["git.stageAllMerge"] = func() { g.stageRows(changeGroups(g.status())[groupMerge]) }
 	table["git.unstage"] = g.unstageActive
-	table["git.unstageAll"] = func() { g.unstage(rowPaths(changeGroups(g.snap.status)[groupStaged])...) }
+	table["git.unstageAll"] = func() { g.unstage(rowPaths(changeGroups(g.status())[groupStaged])...) }
 	table["git.clean"] = func() {
 		g.withActiveRow(func(r changeRow) {
 			if r.group == groupChanges {
@@ -34,7 +34,7 @@ func (g *Git) viewCommands(table map[string]func()) {
 			}
 		})
 	}
-	table["git.cleanAll"] = func() { g.rollback(changeGroups(g.snap.status)[groupChanges]) }
+	table["git.cleanAll"] = func() { g.rollback(changeGroups(g.status())[groupChanges]) }
 	table["git.openHEADFile"] = func() { g.withActiveRow(g.openHEADFile) }
 	table["git.openChange"] = g.openChangeCommand
 	table["git.viewStagedChanges"] = func() { g.openGroupChanges(groupStaged) }
@@ -62,7 +62,7 @@ func (g *Git) activeRow() (changeRow, bool) {
 	if !ok {
 		return changeRow{}, false
 	}
-	groups := changeGroups(g.snap.status)
+	groups := changeGroups(g.status())
 	for _, gr := range []group{groupChanges, groupStaged, groupMerge} {
 		for _, r := range groups[gr] {
 			if r.file.Path == rel {
@@ -84,7 +84,7 @@ func (g *Git) unstageActive() {
 	if !ok {
 		return
 	}
-	for _, r := range changeGroups(g.snap.status)[groupStaged] {
+	for _, r := range changeGroups(g.status())[groupStaged] {
 		if r.file.Path == rel {
 			g.unstage(rel)
 			return

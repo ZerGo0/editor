@@ -136,17 +136,17 @@ func pendingChangesTip(n int) string {
 	return plural.Count(n, "pending change", "pending changes")
 }
 
-func (w *Workspace) gitSideView(c *ui.Context) {
+func (w *Workspace) gitSideView() {
 	if w.git == nil {
-		detail.Loading(c, loadingLabel)
+		detail.Loading(loadingLabel)
 		return
 	}
-	w.git.SideView(c)
+	w.git.SideView()
 }
 
-func (w *Workspace) gitTitleActions(c *ui.Context) {
+func (w *Workspace) gitTitleActions() {
 	if w.git != nil {
-		w.git.TitleActions(c)
+		w.git.TitleActions()
 	}
 }
 
@@ -177,21 +177,21 @@ func (w *Workspace) resourceScheme(t *layout.Tab) (string, bool) {
 }
 
 func (w *Workspace) SourceControlFocused() bool {
-	return !w.sidebarHidden && w.focus.side && w.tools.side == SourceControlView
+	return !w.sidebarHidden.Peek() && w.focus.side && w.tools.side.Peek() == SourceControlView
 }
 
-func (w *Workspace) OpenViewWith(id, title string, view func(c *ui.Context), preview, focus bool) {
+func (w *Workspace) OpenViewWith(id, title string, view func(), preview, focus bool, edits string) {
 	p := virtualPrefix + id
-	w.virtual[p] = &virtualTab{title: title, view: view}
+	w.virtual[p] = &virtualTab{title: title, view: view, edits: edits}
 	w.OpenFile(p, preview, focus)
 }
 
-func (w *Workspace) gitLogPanel(c *ui.Context) {
+func (w *Workspace) gitLogPanel() {
 	if w.git == nil {
-		detail.Loading(c, loadingLabel)
+		detail.Loading(loadingLabel)
 		return
 	}
-	w.git.LogPanel(c)
+	w.git.LogPanel()
 }
 
 func (w *Workspace) gitChangeCount() int {
@@ -201,15 +201,15 @@ func (w *Workspace) gitChangeCount() int {
 	return w.git.ChangeCount()
 }
 
-func (w *Workspace) gitStatusItems(c *ui.Context) {
+func (w *Workspace) gitStatusItems() {
 	if w.git != nil {
-		w.git.StatusItems(c)
+		w.git.StatusItems()
 	}
 }
 
-func (w *Workspace) gitBlameStatus(c *ui.Context) {
+func (w *Workspace) gitBlameStatus() {
 	if w.git != nil {
-		w.git.BlameStatusItem(c)
+		w.git.BlameStatusItem()
 	}
 }
 
@@ -233,7 +233,7 @@ func (w *Workspace) applyDiffBase(tab *layout.Tab) {
 	if w.git == nil {
 		return
 	}
-	base := w.git.Base(tab.Path)
+	base := w.git.PeekBase(tab.Path)
 	if tab.Editor == nil {
 		return
 	}
@@ -242,6 +242,7 @@ func (w *Workspace) applyDiffBase(tab *layout.Tab) {
 	}
 	if tab.Editor.DiffBase != base {
 		tab.Editor.DiffBase = base
+		tab.Editor.Refresh()
 	}
 }
 
@@ -281,9 +282,9 @@ func (w *Workspace) gitEditorItems(m *ui.Menu) {
 		return
 	}
 	m.Separator()
-	if m.Item(annotateLabel).Checked(w.git.Annotated(path)).Chosen() {
+	m.Item(annotateLabel).Checked(w.git.Annotated(path)).OnClick(func() {
 		w.RunGit("git.annotate")
-	}
+	})
 	w.commandItem(m, "Show History for Current File", "git.fileHistory")
 	w.commandItem(m, "Show Diff with HEAD", "git.showDiff")
 	w.commandItem(m, "Revert Selected Ranges", "git.revertSelectedRanges")

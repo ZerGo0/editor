@@ -11,13 +11,13 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/feedback"
-	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,42 +32,33 @@ const (
 	issueMetaSeparator = " · "
 )
 
-type section struct {
-	id      string
-	query   Query
-	open    bool
-	items   []github.Issue
-	page    int
-	more    bool
-	total   int
-	loading bool
-	loaded  bool
-	stale   bool
-	err     error
-	gen     int
+type (
+	section     = ghshared.Section[github.Issue, Query]
+	sectionData = ghshared.SectionData[github.Issue]
+)
+
+func newSection(id string, q Query, open bool) *section {
+	return ghshared.NewSection[github.Issue](id, open, q)
 }
 
 type sideState struct {
 	sections []*section
-	search   *section
-	field    string
-	list     ui.ListState
-	row      int
-	rows     []sideRow
+	search   *ui.Signal[*section]
+	field    *ui.Signal[string]
+	selected *ui.Signal[string]
 }
 
 func newSideState(queries []Query) *sideState {
-	s := &sideState{row: -1}
+	s := &sideState{search: ui.NewSignal[*section](nil), field: ui.NewSignal(""), selected: ui.NewSignal("")}
 	for n, q := range queries {
-		s.sections = append(s.sections, &section{id: sectionIDPrefix + strconv.Itoa(n), query: q, open: n == 0})
+		s.sections = append(s.sections, newSection(sectionIDPrefix+strconv.Itoa(n), q, n == 0))
 	}
-	s.list.Selected = &s.row
 	return s
 }
 
 func (s *sideState) all() []*section {
-	if s.search != nil {
-		return append([]*section{s.search}, s.sections...)
+	if search := s.search.Get(); search != nil {
+		return append([]*section{search}, s.sections...)
 	}
 	return s.sections
 }
@@ -87,22 +78,24 @@ const (
 type sideRow struct {
 	kind  rowKind
 	sec   *section
-	issue *github.Issue
+	issue github.Issue
 	text  string
 	err   error
+	open  bool
+	count int
 }
 
-func (r sideRow) key() any {
+func (r sideRow) key() string {
 	if r.kind == rowIssue {
-		return fmt.Sprintf("issue:%s:%d", r.sec.id, r.issue.Number)
+		return fmt.Sprintf("issue:%s:%d", r.sec.ID, r.issue.Number)
 	}
-	return fmt.Sprintf("%d:%s:%s", r.kind, r.sec.id, r.text)
+	return fmt.Sprintf("%d:%s:%s", r.kind, r.sec.ID, r.text)
 }
 
 func (r sideRow) label() string {
 	switch r.kind {
 	case rowHeader:
-		return r.sec.query.Label
+		return r.sec.Meta.Label
 	case rowIssue:
 		return fmt.Sprintf("%s, #%d by %s", r.issue.Title, r.issue.Number, r.issue.Author)
 	case rowMore:
@@ -125,55 +118,56 @@ func appendUnique(items, more []github.Issue) []github.Issue {
 }
 
 func (i *Issues) loadSection(s *section, more bool) {
-	s.gen++
-	gen := s.gen
-	s.loading, s.stale = true, false
-	page := 1
-	if more {
-		page = s.page + 1
-	}
-	query := i.expandQuery(s.query.Query)
+	gen, page := s.Begin(more)
+	query := i.expandQuery(s.Meta.Query)
 	be := i.be
 	applog.Go(func() {
 		result, err := be.SearchIssues(i.Ctx, query, page)
 		i.Post(func() {
-			if gen != s.gen {
+			if gen != s.Gen {
 				return
 			}
-			s.loading = false
-			if err != nil {
-				s.err = err
-				i.AuthFailure(err)
-				return
-			}
-			s.err, s.loaded, s.page, s.more, s.total = nil, true, page, result.HasMore, result.Total
-			if more {
-				s.items = appendUnique(s.items, result.Issues)
-				return
-			}
-			s.items = result.Issues
+			s.Update(func(d *sectionData) {
+				d.Loading = false
+				if err != nil {
+					d.Err = err
+					return
+				}
+				d.Err, d.Loaded, d.Page, d.More, d.Total = nil, true, page, result.HasMore, result.Total
+				if more {
+					d.Items = appendUnique(d.Items, result.Issues)
+					return
+				}
+				d.Items = result.Issues
+			})
+			i.AuthFailure(err)
 		})
 	})
 }
 
 func (i *Issues) runSearch(text string) {
+	side := i.side.Peek()
 	text = trimmed(text)
 	if text == "" {
-		i.side.search = nil
+		side.search.Set(nil)
 		return
 	}
 	query := text
 	if !strings.Contains(text, repoQualifier) {
 		query = repoQueryPrefix + text
 	}
-	s := &section{id: sectionSearchID, query: Query{Label: searchLabel, Query: query}, open: true}
-	i.side.search = s
+	s := newSection(sectionSearchID, Query{Label: searchLabel, Query: query}, true)
+	side.search.Set(s)
 	i.loadSection(s, false)
 }
 
-func (i *Issues) ensureLoaded() {
-	for _, s := range i.side.all() {
-		if s.open && !s.loading && (s.stale || !s.loaded && s.err == nil) {
+func (s *sideState) needsLoad() bool {
+	return slices.ContainsFunc(s.all(), (*section).NeedsLoad)
+}
+
+func (i *Issues) ensureLoaded(side *sideState) {
+	for _, s := range ui.Untrack(side.all) {
+		if ui.Untrack(s.NeedsLoad) {
 			i.loadSection(s, false)
 		}
 	}
@@ -207,119 +201,122 @@ func groupByMilestoneTitle(items []github.Issue) []issueGroup {
 	return groups
 }
 
-func (i *Issues) sideRows() []sideRow {
-	var rows []sideRow
-	for _, s := range i.side.all() {
-		rows = append(rows, sideRow{kind: rowHeader, sec: s})
-		if s.open {
-			rows = append(rows, sectionRows(s)...)
-		}
-	}
-	return rows
+func sideRows(side *sideState) []sideRow {
+	return ghshared.SectionRows(side.all(), func(s *section, open bool, count int) sideRow {
+		return sideRow{kind: rowHeader, sec: s, open: open, count: count}
+	}, sectionRows)
 }
 
-func sectionRows(s *section) []sideRow {
+func sectionRows(s *section, d sectionData) []sideRow {
 	switch {
-	case s.err != nil && len(s.items) == 0:
-		return []sideRow{{kind: rowError, sec: s, err: s.err}}
-	case s.loading && len(s.items) == 0:
+	case d.Err != nil && len(d.Items) == 0:
+		return []sideRow{{kind: rowError, sec: s, err: d.Err}}
+	case d.Loading && len(d.Items) == 0:
 		return []sideRow{{kind: rowLoading, sec: s, text: "Loading..."}}
-	case s.loaded && len(s.items) == 0:
+	case d.Loaded && len(d.Items) == 0:
 		return []sideRow{{kind: rowNote, sec: s, text: "No issues found. Refresh to check again."}}
 	}
 	var rows []sideRow
-	if s.query.groupsByMilestone() {
-		for _, g := range groupByMilestoneTitle(s.items) {
+	if s.Meta.groupsByMilestone() {
+		for _, g := range groupByMilestoneTitle(d.Items) {
 			rows = append(rows, sideRow{kind: rowGroup, sec: s, text: g.title})
 			for _, n := range g.items {
-				rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: &s.items[n]})
+				rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: d.Items[n]})
 			}
 		}
 	} else {
-		for n := range s.items {
-			rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: &s.items[n]})
+		for _, issue := range d.Items {
+			rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: issue})
 		}
 	}
 	switch {
-	case s.err != nil:
-		rows = append(rows, sideRow{kind: rowError, sec: s, err: s.err})
-	case s.loading:
+	case d.Err != nil:
+		rows = append(rows, sideRow{kind: rowError, sec: s, err: d.Err})
+	case d.Loading:
 		rows = append(rows, sideRow{kind: rowLoading, sec: s, text: "Loading..."})
-	case s.more:
+	case d.More:
 		rows = append(rows, sideRow{kind: rowMore, sec: s})
 	}
 	return rows
 }
 
 func (i *Issues) retrySection(s *section) {
-	s.err = nil
-	i.loadSection(s, s.loaded && len(s.items) > 0)
+	i.loadSection(s, s.Retry())
+}
+
+func (i *Issues) selectedRow() (sideRow, bool) {
+	side := i.side.Peek()
+	if side == nil {
+		return sideRow{}, false
+	}
+	return ghshared.SelectedRow(func() []sideRow { return sideRows(side) }, sideRow.key, side.selected)
 }
 
 func (i *Issues) selectedIssue() *github.Issue {
-	s := i.side
-	if s == nil || s.row < 0 || s.row >= len(s.rows) || s.rows[s.row].kind != rowIssue {
+	r, ok := i.selectedRow()
+	if !ok || r.kind != rowIssue {
 		return nil
 	}
-	return s.rows[s.row].issue
+	return &r.issue
 }
 
-func (i *Issues) SideView(c *ui.Context) {
-	if i.Closed {
-		return
-	}
-	if !i.ready() {
-		ghshared.StateView(c, i.StateMessage(i.repo.Host), i.Connect)
-		return
-	}
-	i.ensureLoaded()
-	s := i.side
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		i.sideSearch(c)
-		rows := i.sideRows()
-		s.rows = rows
-		s.list.Key = func(n int) any { return rows[n].key() }
-		list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Issues", Tree: true, RowLabel: func(n int) string { return rows[n].label() }}, func(n int) list.Item { return i.sideItem(c, rows[n]) })
-		if s.list.Shortcut(c, 0, ui.KeyEnter) && s.row >= 0 && s.row < len(rows) {
-			i.activate(rows[s.row])
+type sideKey struct {
+	closed bool
+	side   *sideState
+}
+
+func (i *Issues) SideView() {
+	ui.DynamicOn(func() sideKey {
+		if i.Closed() {
+			return sideKey{closed: true}
 		}
-		if s.row >= 0 && s.row < len(rows) && rows[s.row].kind == rowHeader && s.list.Handle.Focused(c) {
-			ghshared.ToggleSectionWithArrows(c, &rows[s.row].sec.open)
+		if !i.ready() {
+			return sideKey{}
 		}
-	})
-}
-
-func (i *Issues) SideActions(c *ui.Context) {
-	if !i.ready() {
-		return
-	}
-	if action.IconButton(c, icons.Plus, "Create Issue", action.IconOptions{ID: "create"}).Clicked() {
-		i.openCreate(createDraft{})
-	}
-	if action.IconButton(c, icons.Refresh, "Refresh Issues", action.IconOptions{ID: "refresh"}).Clicked() {
-		i.refresh()
-	}
-}
-
-func (i *Issues) sideSearch(c *ui.Context) {
-	s := i.side
-	ui.Column(c).FillWidth().Padding(token.GapInline.Px(), token.PadRow.Px(), token.GapControl.Px(), token.PadRow.Px()).Shrink(0).Children(func() {
-		field := field.SearchInput(c, "Search issues", &s.field, field.SearchOptions{Placeholder: searchPlaceholder, ID: "search"})
+		return sideKey{side: i.side.Get()}
+	}, func(k sideKey) {
 		switch {
-		case field.Submitted():
-			i.runSearch(s.field)
-		case field.Changed() && s.field == "" && s.search != nil:
-			i.runSearch("")
+		case k.closed:
+		case k.side == nil:
+			i.ConnectionView(func() github.Remote { return i.repo })
+		default:
+			i.sideList(k.side)
 		}
 	})
+}
+
+func (i *Issues) sideList(side *sideState) {
+	ui.Watch(side.needsLoad, func(need, _ bool) {
+		if need {
+			i.ensureLoaded(side)
+		}
+	})
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+		ghshared.SideSearch("Search issues", searchPlaceholder, side.field, func() bool { return side.search.Peek() != nil }, i.runSearch)
+		ghshared.SideList(func() []sideRow { return sideRows(side) }, sideRow.key, list.ViewOptions[sideRow, string]{Label: "Issues", Tree: true, RowLabel: sideRow.label, Select: side.selected}, i.sideItem, i.activate, sideRow.headerOpen)
+	})
+}
+
+func (i *Issues) SideActions() {
+	ui.Show(i.ready, func() {
+		action.IconButton(icons.Plus, "Create Issue", action.IconOptions{ID: "create"}).OnClick(func() { i.openCreate(createDraft{}) })
+		action.IconButton(icons.Refresh, "Refresh Issues", action.IconOptions{ID: "refresh"}).OnClick(i.refresh)
+	})
+}
+
+func (r sideRow) headerOpen() *ui.Signal[bool] {
+	if r.kind == rowHeader {
+		return r.sec.Open
+	}
+	return nil
 }
 
 func (i *Issues) activate(r sideRow) {
 	switch r.kind {
 	case rowHeader:
-		r.sec.open = !r.sec.open
+		r.sec.Toggle()
 	case rowIssue:
-		i.openIssue(r.issue.Number, r.issue)
+		i.openIssue(r.issue.Number, &r.issue)
 	case rowMore:
 		i.loadSection(r.sec, true)
 	case rowError:
@@ -327,19 +324,18 @@ func (i *Issues) activate(r sideRow) {
 	}
 }
 
-func (i *Issues) sideItem(c *ui.Context, r sideRow) list.Item {
+func (i *Issues) sideItem(r sideRow) list.Item {
 	switch r.kind {
 	case rowHeader:
-		it := list.Item{Label: r.sec.query.Label, Strong: true, Branch: true, Open: r.sec.open, Count: len(r.sec.items), OnClick: func() { r.sec.open = !r.sec.open }}
-		return it
+		return list.Item{Label: r.sec.Meta.Label, Strong: true, Branch: true, Open: r.open, Count: r.count, OnClick: r.sec.Toggle}
 	case rowGroup:
 		return list.Item{Depth: 1, Label: r.text, Strong: true, Muted: true}
 	case rowIssue:
-		return i.issueItem(c, r)
+		return i.issueItem(r)
 	case rowMore:
 		return list.Item{Depth: 1, Label: r.label(), OnClick: func() { i.loadSection(r.sec, true) }}
 	case rowLoading:
-		return list.Item{Depth: 1, Muted: true, Label: r.text, Leading: func(c *ui.Context) { feedback.Spinner(c, r.text) }}
+		return list.Item{Depth: 1, Muted: true, Label: r.text, Leading: func() { feedback.Spinner(r.text) }}
 	case rowNote:
 		return list.Item{Depth: 1, Muted: true, Label: r.text, Tooltip: r.text}
 	case rowError:
@@ -348,11 +344,11 @@ func (i *Issues) sideItem(c *ui.Context, r sideRow) list.Item {
 	return list.Item{}
 }
 
-func (i *Issues) issueItem(c *ui.Context, r sideRow) list.Item {
-	pal := token.Of(c)
-	issue := *r.issue
+func (i *Issues) issueItem(r sideRow) list.Item {
+	pal := token.Of()
+	issue := r.issue
 	depth := 1
-	if r.sec.query.groupsByMilestone() {
+	if r.sec.Meta.groupsByMilestone() {
 		depth++
 	}
 	description := "#" + strconv.Itoa(issue.Number)
@@ -368,38 +364,38 @@ func (i *Issues) issueItem(c *ui.Context, r sideRow) list.Item {
 		Label:         issue.Title,
 		Description:   description,
 		Tooltip:       issueTooltip(issue),
-		TrailingWidth: issueTrailingWidth(c, issue),
-		Leading: func(c *ui.Context) {
-			ui.Icon(c, svg).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(pal.Tone(stateTone(issue))).Shrink(0).Label(stateLabel(issue))
+		TrailingWidth: issueTrailingWidth(issue),
+		Leading: func() {
+			ui.Icon(svg).Style(style.Width(token.IconSize.Px()), style.Height(token.IconSize.Px()), style.TextColor(pal.Tone(stateTone(issue))), style.NoShrink(true)).Label(stateLabel(issue))
 		},
-		Trailing: func(c *ui.Context) {
+		Trailing: func() {
 			if issue.Comments > 0 {
-				commentCount(c, issue.Comments)
+				commentCount(issue.Comments)
 			}
 			if issue.Author != "" {
-				badge.Avatar(c, issue.Author, token.AvatarSize)
+				badge.Avatar(issue.Author, token.AvatarSize)
 			}
 		},
-		OnClick: func() { i.openIssue(issue.Number, r.issue) },
-		Menu:    func(m *ui.Menu) { i.issueMenu(c, m, issue) },
+		OnClick: func() { i.openIssue(issue.Number, &issue) },
+		Menu:    func(m *ui.Menu) { i.issueMenu(m, issue) },
 	}
 }
 
-func commentCount(c *ui.Context, n int) {
-	p := token.Of(c)
-	design.Inline(c, token.GapTight, func() {
-		ui.Icon(c, icons.Comment).Size(token.IconSizeSmall.Px(), token.IconSizeSmall.Px()).TextColor(p.Icon).Shrink(0).AccessHidden(true)
-		token.TextLabel.Apply(ui.Text(c, strconv.Itoa(n))).TextColor(p.Text.Secondary).SingleLine().AccessHidden(true)
-	}).Shrink(0).Label(plural.Count(n, "comment", "comments"))
+func commentCount(n int) {
+	p := token.Of()
+	design.Inline(token.GapTight, func() {
+		ui.Icon(icons.Comment).Style(style.Width(token.IconSizeSmall.Px()), style.Height(token.IconSizeSmall.Px()), style.TextColor(p.Icon), style.NoShrink(true)).AccessHidden(true)
+		token.TextLabel.Apply(ui.Text(strconv.Itoa(n))).Style(style.TextColor(p.Text.Secondary), style.SingleLine(true)).AccessHidden(true)
+	}).Style(style.Shrink(0)).Label(plural.Count(n, "comment", "comments"))
 }
 
-func issueTrailingWidth(c *ui.Context, issue github.Issue) float32 {
+func issueTrailingWidth(issue github.Issue) float32 {
 	var w float32
 	if issue.Author != "" {
 		w += token.AvatarSize.Px() + token.GapInline.Px()
 	}
 	if issue.Comments > 0 {
-		digits, _ := c.MeasureText(0, ui.Span{Text: strconv.Itoa(issue.Comments), Size: token.TextLabel.Px(), Weight: token.TextLabel.Weight()})
+		digits := ui.ShapeText(strconv.Itoa(issue.Comments), style.Of(style.FontSize(token.TextLabel.Px()), style.FontWeight(style.Weight(token.TextLabel.Weight()))), 0).Width
 		w += token.IconSizeSmall.Px() + token.GapTight.Px() + digits + token.GapInline.Px()
 	}
 	return w
@@ -420,18 +416,19 @@ func issueTooltip(issue github.Issue) string {
 	return tip + "\n" + strings.Join(names, ", ")
 }
 
-func (i *Issues) issueMenu(c *ui.Context, m *ui.Menu, issue github.Issue) {
-	if m.Item("Open").Chosen() {
+func (i *Issues) issueMenu(m *ui.Menu, issue github.Issue) {
+	c := ui.Current()
+	m.Item("Open").OnClick(func() {
 		i.openIssue(issue.Number, &issue)
-	}
-	if m.Item("Start Working").Disabled(i.working.busy != "").Chosen() {
+	})
+	m.Item("Start Working").Disabled(i.working.busy.Peek() != "").OnClick(func() {
 		i.startWorking(issue.Number, &issue)
-	}
+	})
 	m.Separator()
-	if m.Item("Open on GitHub").Disabled(issue.URL == "").Chosen() {
-		openExternal(c, issue.URL)
-	}
-	if m.Item("Copy Link").Disabled(issue.URL == "").Chosen() {
+	m.Item("Open on GitHub").Disabled(issue.URL == "").OnClick(func() {
+		openExternal(issue.URL)
+	})
+	m.Item("Copy Link").Disabled(issue.URL == "").OnClick(func() {
 		c.WriteClipboard(issue.URL)
-	}
+	})
 }

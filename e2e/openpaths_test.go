@@ -140,3 +140,57 @@ func TestOpenFileOfAnotherOpenFolderOpensInTheCurrentWindow(t *testing.T) {
 		t.Fatal("the window of the file's folder got the tab")
 	}
 }
+
+var savedWindow = Rect{X: 100, Y: 120, Width: 900, Height: 600}
+
+func seedWindowState(t *testing.T, userData, root string) {
+	t.Helper()
+	writeJSON(t, filepath.Join(userData, windowStateFile), map[string]Rect{windowStateKeyBase + root: savedWindow})
+}
+
+func frameOf(app *App, id int) Rect {
+	for _, w := range app.Windows() {
+		if w.ID == id {
+			return w.Bounds
+		}
+	}
+	return Rect{}
+}
+
+func TestANewFolderOpensWithTheBoundsOfTheLastActiveWindow(t *testing.T) {
+	t.Parallel()
+	first := Project(t, map[string]string{"a.txt": "alpha\n"})
+	second := Project(t, map[string]string{"b.txt": "beta\n"})
+	userData := t.TempDir()
+	seedWindowState(t, userData, first)
+	app := LaunchWith(t, userData, first)
+	win := app.WaitWindow(filepath.Base(first))
+	app.Idle(win)
+	want := frameOf(app, win)
+	if want != savedWindow {
+		t.Fatalf("the first window has %+v, want its saved %+v", want, savedWindow)
+	}
+
+	app.SecondInstance(second, second)
+	other := app.WaitWindow(filepath.Base(second))
+	if got := frameOf(app, other); got != want {
+		t.Fatalf("the new window has %+v, want the bounds of the last window %+v", got, want)
+	}
+}
+
+func TestANewFolderOpenedFromTheWelcomeWindowGetsTheLastSavedBounds(t *testing.T) {
+	t.Parallel()
+	first := Project(t, map[string]string{"a.txt": "alpha\n"})
+	second := Project(t, map[string]string{"b.txt": "beta\n"})
+	userData := t.TempDir()
+	writeJSON(t, filepath.Join(userData, sessionFileName), map[string][]string{recentSessionKey: {first}})
+	seedWindowState(t, userData, first)
+	app := LaunchWith(t, userData)
+	app.WaitWindow("Welcome")
+
+	app.SecondInstance(second, second)
+	win := app.WaitWindow(filepath.Base(second))
+	if got := frameOf(app, win); got != savedWindow {
+		t.Fatalf("the new window has %+v, want the saved bounds of the last project %+v", got, savedWindow)
+	}
+}

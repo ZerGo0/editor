@@ -14,7 +14,7 @@ func TestFindBarSearchesAndCloses(t *testing.T) {
 	d := openTemp(t, []byte("alpha\nbeta\ngamma\n"))
 	waitIndexed(t, d)
 	s := &State{Doc: d}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
 	s.openFind()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleSearch, "Find"); !ok {
@@ -29,18 +29,18 @@ func TestFindBarSearchesAndCloses(t *testing.T) {
 	if err := tt.Click("Match Case"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.find.matchCase {
+	if !s.find.matchCase.Peek() {
 		t.Fatal("Match Case did not toggle")
 	}
 	for _, name := range []string{"Previous Match", "Next Match", "Close"} {
-		if _, ok := tt.Access(name); !ok {
+		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("find bar has no %q button", name)
 		}
 	}
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
-	if s.find.open {
+	if s.find.open.Peek() {
 		t.Fatal("Close left the find bar open")
 	}
 }
@@ -48,9 +48,10 @@ func TestFindBarSearchesAndCloses(t *testing.T) {
 func TestFindBarUsesTheSharedOptionsAndHistory(t *testing.T) {
 	d := openTemp(t, []byte("Beta\nbeta\n"))
 	waitIndexed(t, d)
-	sh := &findwidget.Shared{MatchCase: true}
+	sh := findwidget.NewShared()
+	sh.MatchCase.Set(true)
 	s := &State{Doc: d, Find: sh}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
 	s.openFind()
 	tt.Frame()
 	tt.Type("beta")
@@ -67,9 +68,10 @@ func TestFindBarUsesTheSharedOptionsAndHistory(t *testing.T) {
 func TestFindBarStepsWithTheSharedKeys(t *testing.T) {
 	d := openTemp(t, []byte("beta\nbeta\n"))
 	waitIndexed(t, d)
-	sh := &findwidget.Shared{Steps: testutil.F3FindSteps}
+	sh := findwidget.NewShared()
+	sh.Steps = testutil.F3FindSteps
 	s := &State{Doc: d, Find: sh}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
 	s.openFind()
 	tt.Frame()
 	tt.Type("beta")
@@ -86,7 +88,7 @@ func TestFindBarMultilineQuery(t *testing.T) {
 	d := openTemp(t, []byte("alpha\r\nbeta\r\ngamma\r\n"))
 	waitIndexed(t, d)
 	s := &State{Doc: d}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
 	s.openFind()
 	tt.Frame()
 	tt.Type("beta")
@@ -95,8 +97,8 @@ func TestFindBarMultilineQuery(t *testing.T) {
 	tt.Frame()
 	tt.Type("gamma")
 	tt.Frame()
-	if s.find.query != "beta\ngamma" {
-		t.Fatalf("query %q, want Ctrl+Enter to insert a newline", s.find.query)
+	if got := s.find.query.Peek(); got != "beta\ngamma" {
+		t.Fatalf("query %q, want Ctrl+Enter to insert a newline", got)
 	}
 	tt.Key(0, ui.KeyEnter)
 	waitFound(t, tt, s)
@@ -110,15 +112,36 @@ func TestFindBarMultilineQuery(t *testing.T) {
 	}
 }
 
+func TestFindBarWrapsAroundOverChunks(t *testing.T) {
+	data := scanData(3)
+	copy(data[findChunk+5:], "wrapNeedle")
+	d := openTemp(t, data)
+	waitIndexed(t, d)
+	s := &State{Doc: d}
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
+	s.Anchor, s.Caret = d.Len(), d.Len()
+	s.openFind()
+	tt.Frame()
+	tt.Type("wrapneedle")
+	tt.Key(0, ui.KeyEnter)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != findChunk+5 || b != findChunk+15 {
+		t.Fatalf("forward wrap selection %d..%d, want %d..%d", a, b, findChunk+5, findChunk+15)
+	}
+	s.Anchor, s.Caret = 0, 0
+	tt.Key(ui.Shift, ui.KeyEnter)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != findChunk+5 || b != findChunk+15 {
+		t.Fatalf("backward wrap selection %d..%d, want %d..%d", a, b, findChunk+5, findChunk+15)
+	}
+}
+
 func waitFound(t *testing.T, tt *ui.Tester, s *State) {
 	t.Helper()
 	deadline := time.Now().Add(indexWait)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		s.find.mu.Lock()
-		pending := s.find.result != nil
-		s.find.mu.Unlock()
-		if !pending && s.find.status == "" {
+		if s.find.status == "" {
 			return
 		}
 		time.Sleep(indexPoll)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,32 +20,35 @@ const (
 
 type menuBed struct {
 	tt   *ui.Tester
-	text string
-	pick string
+	text *ui.Signal[string]
+	pick *ui.Signal[string]
 }
 
 func newMenuBed() *menuBed {
-	b := &menuBed{pick: "a"}
-	b.tt = ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.TextInputBase(c.Key("field"), &b.text).Label(menuFieldLabel)
-			MenuIconButton(c, icons.Filter, moreLabel, IconOptions{}, func(m *ui.Menu) {
+	b := &menuBed{text: ui.NewSignal(""), pick: ui.NewSignal("a")}
+	b.tt = ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.TextInputBase(b.text).Label(menuFieldLabel)
+			MenuIconButton(icons.Filter, moreLabel, IconOptions{}, func(m *ui.Menu) {
 				Item(m, menuItemLabel, ItemOptions{})
 			})
-			Select(c, selectLabel, &b.pick, []Option[string]{{"a", "A"}, {"b", selectChoice}}, SelectOptions{})
+			Select(selectLabel, b.pick, []Option[string]{{"a", "A"}, {"b", selectChoice}}, SelectOptions{})
 		})
 	}, 400, 300)
-	b.tt.Frame()
 	return b
+}
+
+func center(r ui.Rect) ui.Point {
+	return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
 }
 
 func (b *menuBed) clickOn(t *testing.T, label string) {
 	t.Helper()
-	a, ok := b.tt.Access(label)
+	a, ok := b.tt.AccessNamed(label)
 	if !ok {
 		t.Fatalf("no %q", label)
 	}
-	b.tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	b.tt.ClickAt(center(a.Bounds))
 	b.tt.Frame()
 }
 
@@ -94,11 +98,11 @@ func TestPopoverMenuClosesWhenTheWindowDeactivates(t *testing.T) {
 func TestSelectClosesWhenTheWindowDeactivates(t *testing.T) {
 	b := newMenuBed()
 	b.clickOn(t, selectLabel)
-	if _, ok := b.tt.AccessByRole(ui.RoleOption, selectChoice); !ok {
+	if _, ok := b.tt.AccessByRole(ui.RoleListItem, selectChoice); !ok {
 		t.Fatal("the select did not open")
 	}
 	b.tt.SetWindowActive(false)
-	if _, ok := b.tt.AccessByRole(ui.RoleOption, selectChoice); ok {
+	if _, ok := b.tt.AccessByRole(ui.RoleListItem, selectChoice); ok {
 		t.Fatal("the select stayed open in an inactive window")
 	}
 }
@@ -106,7 +110,7 @@ func TestSelectClosesWhenTheWindowDeactivates(t *testing.T) {
 func TestPopoverMenuClosesOnAClickOutside(t *testing.T) {
 	b := newMenuBed()
 	b.clickOn(t, moreLabel)
-	b.tt.ClickAt(5, 290)
+	b.tt.ClickAt(ui.Point{X: 5, Y: 290})
 	b.tt.Frame()
 	if b.menuOpen() {
 		t.Fatal("a click outside left the menu open")
@@ -115,14 +119,14 @@ func TestPopoverMenuClosesOnAClickOutside(t *testing.T) {
 
 func TestOpeningAMenuClosesTheTooltip(t *testing.T) {
 	b := newMenuBed()
-	more, _ := b.tt.Access(moreLabel)
-	x, y := more.Bounds.X+more.Bounds.W/2, more.Bounds.Y+more.Bounds.H/2
-	b.tt.Move(x, y)
+	more, _ := b.tt.AccessNamed(moreLabel)
+	at := center(more.Bounds)
+	b.tt.MoveTo(at)
 	b.tt.Advance(hoverSettle)
 	if _, ok := b.tt.AccessByRole(ui.RoleTooltip, moreLabel); !ok {
 		t.Fatal("hovering the button showed no tooltip")
 	}
-	b.tt.ClickAt(x, y)
+	b.tt.ClickAt(at)
 	b.tt.Frame()
 	if _, ok := b.tt.AccessByRole(ui.RoleTooltip, moreLabel); ok {
 		t.Fatal("the tooltip stayed under the open menu")

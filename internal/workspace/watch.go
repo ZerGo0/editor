@@ -42,13 +42,12 @@ func (w *Workspace) diskChanged(dirs []string) {
 		w.reloadChanged(dir)
 		w.reloadViewers(dir)
 	}
-	if slices.ContainsFunc(dirs, func(dir string) bool { return !w.tree.IsIgnored(dir) }) {
+	if listed := slices.DeleteFunc(slices.Clone(dirs), w.tree.IsIgnored); len(listed) > 0 {
 		if w.git != nil {
 			w.git.DiskChanged()
 		}
 		w.search.dialog.Changed()
-		w.scheduleReindex()
-		w.scheduleIgnored()
+		w.scheduleRescan(listed)
 	}
 	w.folderSettingsChanged(dirs)
 	w.editorConfigChanged(dirs)

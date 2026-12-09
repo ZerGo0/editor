@@ -15,6 +15,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,17 +23,60 @@ const lockedReason = "locked"
 
 type worktreeState struct {
 	listState[git.Worktree]
-	adding    bool
-	path      string
-	branch    string
-	newBranch bool
+	adding    *ui.Signal[bool]
+	path      *ui.Signal[string]
+	branch    *ui.Signal[string]
+	newBranch *ui.Signal[bool]
+}
+
+type worktreeKind int
+
+const (
+	worktreeFailed worktreeKind = iota
+	worktreeLoading
+	worktreeEmpty
+	worktreeShown
+)
+
+func newWorktreeState() worktreeState {
+	return worktreeState{
+		listState: newListState[git.Worktree](false),
+		adding:    ui.NewSignal(false),
+		path:      ui.NewSignal(""),
+		branch:    ui.NewSignal(""),
+		newBranch: ui.NewSignal(false),
+	}
+}
+
+func (s *worktreeState) startAdding(path, branch string) {
+	s.path.Set(path)
+	s.branch.Set(branch)
+	s.newBranch.Set(false)
+	s.adding.Set(true)
+}
+
+func (s *worktreeState) kind() worktreeKind {
+	switch {
+	case s.err.Get() != nil:
+		return worktreeFailed
+	case s.loading.Get() && s.items.Get() == nil:
+		return worktreeLoading
+	case len(s.items.Get()) == 0:
+		return worktreeEmpty
+	}
+	return worktreeShown
 }
 
 func (g *Git) openWorktrees() {
 	if !g.ready() {
 		return
 	}
-	g.worktrees = worktreeState{listState: openList[git.Worktree]()}
+	s := &g.worktrees
+	s.reopen()
+	s.adding.Set(false)
+	s.path.Set("")
+	s.branch.Set("")
+	s.newBranch.Set(false)
 	g.loadWorktrees()
 }
 
@@ -40,8 +84,9 @@ func (g *Git) openNewWorktree(branch string) {
 	if !g.ready() {
 		return
 	}
-	g.worktrees = worktreeState{listState: openList[git.Worktree](), adding: true, branch: branch}
-	g.worktrees.path = g.suggestWorktreePath(branch)
+	s := &g.worktrees
+	s.reopen()
+	s.startAdding(g.suggestWorktreePath(branch), branch)
 	g.loadWorktrees()
 }
 
@@ -60,7 +105,6 @@ func (g *Git) suggestWorktreePath(branch string) string {
 
 func (g *Git) loadWorktrees() {
 	s := &g.worktrees
-	s.gen++
 	gen, r := s.begin(), g.repo
 	applog.Go(func() {
 		items, err := r.Worktrees(g.ctx)
@@ -68,58 +112,60 @@ func (g *Git) loadWorktrees() {
 	})
 }
 
-func (g *Git) worktreesDialog(c *ui.Context) {
+func (g *Git) worktreesDialog() {
+	c := ui.Current()
 	s := &g.worktrees
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(c, &s.open, "Worktrees", token.DialogWidthWide, func() {
-		if s.adding {
-			g.worktreeForm(c)
-			return
-		}
-		switch {
-		case s.err != nil:
-			errorState(c, "Cannot list the worktrees", s.err, g.loadWorktrees)
-		case s.loading && s.items == nil:
-			boxedSkeleton(c, "Loading worktrees", func(i int) list.Item {
-				return worktreeItem(git.Worktree{Path: placeholderPath(i), Branch: placeholderWord(i)}, i == 0)
-			})
-		default:
-			g.worktreeList(c)
-		}
-		w, ok := s.selectedWorktree()
-		main := ok && s.selected == 0
-		dialog.Actions(c, func() {
-			if button(c, "Add Worktree...", false) {
-				s.adding, s.path, s.branch, s.newBranch = true, g.suggestWorktreePath(""), "", false
+	g.closeWhenUnavailable(s.open)
+	modal(s.open, "Worktrees", token.DialogWidthWide, func() {
+		ui.DynamicOn(s.adding.Get, func(adding bool) {
+			if adding {
+				g.worktreeForm()
+				return
 			}
-			if button(c, "Copy Path", !ok) {
-				c.WriteClipboard(w.Path)
-			}
-			if button(c, "Remove", !ok || main || g.busy != "") {
-				g.deleteWorktree(w.Path)
-			}
-			design.Spacer(c)
-			if button(c, "Close", false) {
-				s.open = false
-			}
+			g.worktreeManager(c)
 		})
 	})
 }
 
-func (g *Git) worktreeList(c *ui.Context) {
+func (g *Git) worktreeManager(c *ui.Context) {
 	s := &g.worktrees
-	items := s.items
-	if len(items) == 0 {
-		feedback.Empty(c, feedback.EmptyOptions{Title: "No worktrees", Action: "Add Worktree...", OnAction: func() {
-			s.adding, s.path, s.branch, s.newBranch = true, g.suggestWorktreePath(""), "", false
-		}})
-		return
-	}
-	s.list.Key = func(i int) any { return items[i].Path }
-	s.list.Selected = &s.selected
-	boxedList(c, list.ViewOptions{Label: "Worktrees", RowLabel: func(i int) string { return items[i].Path }}, &s.list, len(items), func(i int) list.Item { return worktreeItem(items[i], i == 0) })
+	ui.DynamicOn(s.kind, func(k worktreeKind) {
+		switch k {
+		case worktreeFailed:
+			errorState("Cannot list the worktrees", s.err.Peek(), g.loadWorktrees)
+		case worktreeLoading:
+			boxedSkeleton("Loading worktrees", func(i int) list.Item {
+				return worktreeItem(git.Worktree{Path: placeholderPath(i), Branch: placeholderWord(i)}, i == 0)
+			})
+		case worktreeEmpty:
+			feedback.Empty(feedback.EmptyOptions{Title: "No worktrees", Action: "Add Worktree...", OnAction: g.addWorktreeForm})
+		default:
+			boxedList(s.rows, listRowKey[git.Worktree],
+				list.ViewOptions[listRow[git.Worktree], int]{Label: "Worktrees", Select: s.selected, RowLabel: func(r listRow[git.Worktree]) string { return r.Item.Path }},
+				func(r listRow[git.Worktree]) list.Item { return worktreeItem(r.Item, r.Index == 0) })
+		}
+	})
+	unselected := func() bool { return !s.hasSelection() }
+	cannotRemove := func() bool { return !s.hasSelection() || s.selected.Get() == 0 || g.isBusy() }
+	dialog.Actions(func() {
+		button("Add Worktree...", nil, g.addWorktreeForm)
+		button("Copy Path", unselected, func() {
+			if w, ok := s.current(); ok {
+				c.WriteClipboard(w.Path)
+			}
+		})
+		button("Remove", cannotRemove, func() {
+			if w, ok := s.current(); ok {
+				g.deleteWorktree(w.Path)
+			}
+		})
+		design.Spacer()
+		button("Close", nil, func() { s.open.Set(false) })
+	})
+}
+
+func (g *Git) addWorktreeForm() {
+	g.worktrees.startAdding(g.suggestWorktreePath(""), "")
 }
 
 func worktreeItem(w git.Worktree, main bool) list.Item {
@@ -128,37 +174,37 @@ func worktreeItem(w git.Worktree, main bool) list.Item {
 		label = shortHash(w.HEAD)
 	}
 	it := list.Item{Label: w.Path, Icon: icons.Folder, Strong: main, Muted: w.Prunable, Tooltip: w.Path}
-	it.Trailing = func(c *ui.Context) {
-		secondary(c, label).SingleLine()
+	it.Trailing = func() {
+		secondary(label).Style(style.SingleLine(true))
 		if w.Locked {
-			badge.Tag(c, lockedReason, badge.TagOptions{Tone: token.ToneWarning, Icon: icons.Lock})
+			badge.Tag(lockedReason, badge.TagOptions{Tone: token.ToneWarning, Icon: icons.Lock})
 		}
 	}
 	return it
 }
 
-func (s *worktreeState) selectedWorktree() (git.Worktree, bool) {
-	if s.selected < 0 || s.selected >= len(s.items) {
-		return git.Worktree{}, false
-	}
-	return s.items[s.selected], true
-}
-
-func (g *Git) worktreeForm(c *ui.Context) {
+func (g *Git) worktreeForm() {
 	s := &g.worktrees
-	path, branch := strings.TrimSpace(s.path), strings.TrimSpace(s.branch)
-	problem := ""
-	if path != "" && !filepath.IsAbs(path) {
-		problem = "Enter an absolute path."
+	path := func() string { return strings.TrimSpace(s.path.Get()) }
+	branch := func() string { return strings.TrimSpace(s.branch.Get()) }
+	problem := func() string {
+		if p := path(); p != "" && !filepath.IsAbs(p) {
+			return "Enter an absolute path."
+		}
+		return ""
 	}
-	field.TextInput(c, "Worktree Location", &s.path, field.InputOptions{Placeholder: "Location", Error: problem, AutoFocus: true, ID: "wt-path"})
-	field.TextInput(c, "Worktree Branch", &s.branch, field.InputOptions{Placeholder: "Branch or commit", ID: "wt-branch"})
-	action.Checkbox(c, "Create a new branch with this name", &s.newBranch, action.ChoiceOptions{})
-	disabled := !filepath.IsAbs(path) || (branch != "" && checkName(branch) != nil) || (s.newBranch && branch == "") || g.busy != ""
-	dialogButtons(c, func() { s.adding = false }, "Create Worktree", disabled, func() {
-		s.adding = false
+	field.TextInput("Worktree Location", s.path, field.InputOptions{Placeholder: "Location", Error: problem, AutoFocus: true, ID: "wt-path"})
+	field.TextInput("Worktree Branch", s.branch, field.InputOptions{Placeholder: "Branch or commit", ID: "wt-branch"})
+	action.Checkbox("Create a new branch with this name", s.newBranch, action.ChoiceOptions{})
+	disabled := func() bool {
+		b := branch()
+		return !filepath.IsAbs(path()) || (b != "" && checkName(b) != nil) || (s.newBranch.Get() && b == "") || g.isBusy()
+	}
+	dialogButtons(func() { s.adding.Set(false) }, "Create Worktree", disabled, func() {
+		path, branch := path(), branch()
+		s.adding.Set(false)
 		commitish, created := branch, ""
-		if s.newBranch {
+		if s.newBranch.Peek() {
 			commitish, created = "", branch
 		}
 		g.addWorktree(path, commitish, created, g.loadWorktrees)

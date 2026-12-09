@@ -1,12 +1,12 @@
 package list
 
 import (
-	"math"
 	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +14,6 @@ const (
 	TitleShare        = 0.6
 	descriptionShrink = 8
 	pillSeparator     = ", "
-	widthTolerance    = 0.5
 )
 
 type Pill struct {
@@ -30,14 +29,14 @@ type pillTag struct {
 	opts badge.TagOptions
 }
 
-func ObserveWidth(c *ui.Context, list ui.Element) float32 {
-	used := list.Bounds().W
-	list.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if math.Abs(float64(r.W-used)) > widthTolerance {
-			c.Invalidate()
-		}
-	})
-	return used
+type pillFit struct {
+	compact bool
+	n       int
+}
+
+func ObserveWidth(el ui.Element) func() float32 {
+	size := el.Size()
+	return func() float32 { return size.Get().Width }
 }
 
 func (p Pill) tag(compact bool) pillTag {
@@ -56,18 +55,35 @@ func tags(pills []Pill, compact bool) []pillTag {
 	return out
 }
 
-func tagsWidth(c *ui.Context, tags []pillTag) float32 {
+func tagsWidth(tags []pillTag) float32 {
 	var w float32
 	for _, t := range tags {
-		w += badge.TagWidth(c, t.text, t.opts) + token.GapInline.Px()
+		w += badge.TagWidth(t.text, t.opts) + token.GapInline.Px()
 	}
 	return w
 }
 
-func (s State) fixedWidth(it Item) float32 {
+func iconPills(pills []Pill) []Pill {
+	var out []Pill
+	for _, p := range pills {
+		if p.Icon != nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (st State) width() float32 {
+	if st.Width == nil {
+		return 0
+	}
+	return st.Width()
+}
+
+func (st State) fixedWidth(it Item) float32 {
 	w := 2*token.PadRow.Px() + it.LeadingWidth + it.TrailingWidth
-	if s.tree || s.flat {
-		w += float32(s.Depth)*token.IndentStep.Px() + token.TwistieWidth.Px()
+	if st.indented() {
+		w += float32(st.Depth)*token.IndentStep.Px() + token.TwistieWidth.Px()
 	}
 	if it.Git != token.GitNone {
 		w += token.DecorationWidth.Px()
@@ -81,66 +97,69 @@ func (s State) fixedWidth(it Item) float32 {
 	return w
 }
 
-func titleWidth(c *ui.Context, it Item) float32 {
+func titleWidth(it Item) float32 {
 	weight := token.TextBody.Weight()
 	if it.Strong {
 		weight = token.WeightSemibold
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: it.Label, Size: token.TextBody.Px(), Weight: weight})
-	return w
+	return ui.ShapeText(it.Label, s.Of(s.FontSize(token.TextBody.Px()), s.FontWeight(s.Weight(weight))), 0).Width
 }
 
-func descriptionWidth(c *ui.Context, it Item) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: it.Description, Size: token.TextLabel.Px(), Weight: token.TextLabel.Weight()})
+func descriptionWidth(it Item) float32 {
+	w := ui.ShapeText(it.Description, s.Of(s.FontSize(token.TextLabel.Px()), s.FontWeight(s.Weight(token.TextLabel.Weight()))), 0).Width
 	return w + token.GapRowIcon.Px()
 }
 
-func (s State) showDescription(c *ui.Context, it Item) bool {
+func (st State) showDescription(it Item) bool {
 	if it.Description == "" {
 		return false
 	}
-	if s.Width <= 0 {
+	w := st.width()
+	if w <= 0 {
 		return true
 	}
-	return titleWidth(c, it)+descriptionWidth(c, it) <= s.Width-s.fixedWidth(it)
+	return titleWidth(it)+descriptionWidth(it) <= w-st.fixedWidth(it)
 }
 
-func (s State) fitPills(c *ui.Context, it Item, description bool) (shown []pillTag, dropped []Pill) {
-	if len(it.Pills) == 0 {
-		return nil, nil
+func (st State) fitPills(it Item, description bool) pillFit {
+	full := pillFit{n: len(it.Pills)}
+	w := st.width()
+	if len(it.Pills) == 0 || w <= 0 {
+		return full
 	}
-	full := tags(it.Pills, false)
-	if s.Width <= 0 {
-		return full, nil
-	}
-	need := min(titleWidth(c, it), TitleShare*s.Width)
-	room := s.Width - s.fixedWidth(it) - need
+	need := min(titleWidth(it), TitleShare*w)
+	room := w - st.fixedWidth(it) - need
 	if description {
-		room -= descriptionWidth(c, it)
+		room -= descriptionWidth(it)
 	}
-	if tagsWidth(c, full) <= room {
-		return full, nil
+	if tagsWidth(tags(it.Pills, false)) <= room {
+		return full
 	}
-	var iconic []Pill
-	for _, p := range it.Pills {
-		if p.Icon != nil {
-			iconic = append(iconic, p)
-		}
-	}
-	compact := tags(iconic, true)
-	for len(compact) > 0 && tagsWidth(c, compact) > room {
+	compact := tags(iconPills(it.Pills), true)
+	for len(compact) > 0 && tagsWidth(compact) > room {
 		compact = compact[:len(compact)-1]
 	}
-	if len(compact) == 0 {
-		return nil, it.Pills
+	return pillFit{compact: true, n: len(compact)}
+}
+
+func (f pillFit) shown(pills []Pill) []pillTag {
+	if !f.compact {
+		return tags(pills, false)
 	}
-	return compact, droppedPills(it.Pills, iconic[:len(compact)])
+	return tags(iconPills(pills)[:f.n], true)
+}
+
+func (f pillFit) dropped(pills []Pill) []Pill {
+	if !f.compact {
+		return nil
+	}
+	return droppedPills(pills, iconPills(pills)[:f.n])
 }
 
 func droppedPills(all, shown []Pill) []Pill {
 	var out []Pill
 	for _, p := range all {
-		if !slices.ContainsFunc(shown, func(s Pill) bool { return s == p }) {
+		if !slices.ContainsFunc(shown, func(q Pill) bool { return q == p }) {
 			out = append(out, p)
 		}
 	}

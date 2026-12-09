@@ -2,40 +2,48 @@ package list
 
 import (
 	"runtime"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-type pageStep struct {
-	key ui.Key
-	dir int
+var pageSteps = map[ui.Key]int{ui.KeyPageDown: 1, ui.KeyPageUp: -1}
+
+type pager interface {
+	OnKey(fn func(ui.KeyEvent) bool) ui.Element
+	Visible() (first, last int)
+	ExtendTo(i int)
+	ScrollTo(i int, align s.Alignment, a ...ui.Animation)
 }
 
-var pageSteps = [...]pageStep{{ui.KeyPageDown, 1}, {ui.KeyPageUp, -1}}
-
-func pageKeys(c *ui.Context, s *ui.ListState, n int, only func(row int)) {
-	if runtime.GOOS != "darwin" || s.Selected == nil || n == 0 {
+func pageKeys[K comparable](l pager, keys func() []K, sel *ui.Signal[K], many *ui.Set[K]) {
+	if runtime.GOOS != "darwin" || sel == nil {
 		return
 	}
-	for _, step := range pageSteps {
-		move := s.Shortcut(c, 0, step.key)
-		extend := s.Selection != nil && s.Shortcut(c, ui.Shift, step.key)
-		if !move && !extend {
-			continue
+	l.OnKey(func(k ui.KeyEvent) bool {
+		dir := pageSteps[k.Key]
+		extend := many != nil && k.Mods == ui.Shift
+		if dir == 0 || k.Mods != 0 && !extend {
+			return false
 		}
-		first, last := s.Visible()
-		to := pageTarget(*s.Selected, first, last, n, step.dir)
+		all := keys()
+		if len(all) == 0 {
+			return false
+		}
+		first, end := l.Visible()
+		to := pageTarget(slices.Index(all, sel.Peek()), first, end-1, len(all), dir)
 		if extend {
-			s.ExtendTo(to)
+			l.ExtendTo(to)
 		} else {
-			s.Choose(to)
-			if s.Selection != nil {
-				only(to)
+			sel.Set(all[to])
+			if many != nil {
+				many.Replace(all[to])
 			}
 		}
-		s.ScrollIntoView(to)
-		c.Invalidate()
-	}
+		l.ScrollTo(to, 0)
+		return true
+	})
 }
 
 func pageTarget(cur, first, last, n, dir int) int {
@@ -54,15 +62,4 @@ func pageTarget(cur, first, last, n, dir int) int {
 		to = cur - span
 	}
 	return max(0, min(to, n-1))
-}
-
-func selectOnly[K comparable](sel ui.Selector, key any) bool {
-	many, ok := sel.(*ui.Selection[K])
-	k, isKey := key.(K)
-	if !ok || many == nil || !isKey {
-		return false
-	}
-	many.Clear()
-	many.Add(k)
-	return true
 }

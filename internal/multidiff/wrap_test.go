@@ -29,6 +29,7 @@ func longPatchFor(t testing.TB, path string) *editor.FilePatch {
 
 func TestStackedDiffRowsGrowWhenWrappingTurnsOn(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for name, layout := range map[string]editor.DiffLayout{"split": editor.DiffSplit, "unified": editor.DiffUnified} {
 		entries := testEntries(t, wrapFiles)
 		for i := range entries {
@@ -39,7 +40,7 @@ func TestStackedDiffRowsGrowWhenWrappingTurnsOn(t *testing.T) {
 		v.SetEntries(entries)
 		o := Options{Label: "Changes", Set: testSet, Ctx: context.Background(), Post: func(f func()) { f() }, Viewed: NewMemory(),
 			Configure: func(d *editor.DiffState, _ string) { d.Wrap, d.Layout = wrap, layout }}
-		tt := ui.NewTester(func(c *ui.Context) { v.Render(c, o) }, testWidth, testHeight)
+		tt := ui.NewTester(func() { v.Render(o) }, testWidth, testHeight)
 		for range wrapSettle {
 			tt.Frame()
 		}
@@ -49,6 +50,7 @@ func TestStackedDiffRowsGrowWhenWrappingTurnsOn(t *testing.T) {
 			t.Fatalf("%s: no header for %s: %v", name, second, tt.Texts())
 		}
 		wrap = true
+		v.SetLayout(1 - v.Layout())
 		for range wrapSettle {
 			tt.Frame()
 		}
@@ -60,7 +62,7 @@ func TestStackedDiffRowsGrowWhenWrappingTurnsOn(t *testing.T) {
 			t.Errorf("%s: header of the second file stayed at y %.1f, was %.1f: the first row did not grow", name, after.Bounds.Y, before.Bounds.Y)
 		}
 		list, _ := tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-		tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, -100)
+		tt.Scroll(list.Bounds.Center(), 0, 100)
 		for range wrapSettle {
 			tt.Frame()
 		}

@@ -46,6 +46,7 @@ func TestOpenFileShowsCodeAtItsSettledX(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ui.TakeTurn(t)
 			root := newCommittedRepo(t, map[string]string{trackedFile: trackedSource, trackedOther: trackedSource})
 			w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
 			w.attachGit()
@@ -59,14 +60,7 @@ func TestOpenFileShowsCodeAtItsSettledX(t *testing.T) {
 				}
 			}
 			baseLoaded := func(name string) {
-				deadline := time.Now().Add(gitWait)
-				for w.git.Base(filepath.Join(root, name)) == nil {
-					if time.Now().After(deadline) {
-						t.Fatalf("timed out waiting for the Git base of %s", name)
-					}
-					frame()
-					time.Sleep(gitPoll)
-				}
+				waitGitBase(t, w, filepath.Join(root, name), frame)
 				frame()
 			}
 			frame()
@@ -86,5 +80,17 @@ func TestOpenFileShowsCodeAtItsSettledX(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func waitGitBase(t *testing.T, w *Workspace, path string, frame func()) {
+	t.Helper()
+	deadline := time.Now().Add(gitWait)
+	for w.git.Base(path) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for the Git base of %s", path)
+		}
+		frame()
+		time.Sleep(gitPoll)
 	}
 }

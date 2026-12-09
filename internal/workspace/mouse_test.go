@@ -73,7 +73,7 @@ func (b *mouseBed) tabs() string {
 	return strings.Join(out, ",")
 }
 
-func (b *mouseBed) bounds(role ui.Role, name string) ui.Rect {
+func (b *mouseBed) bounds(role ui.AccessRole, name string) ui.Rect {
 	for _, a := range b.tt.AccessAll() {
 		if a.Role == role && a.Name == name {
 			return a.Bounds
@@ -94,12 +94,12 @@ func editorBounds(tt *ui.Tester) ui.Rect {
 }
 
 func (b *mouseBed) drag(fx, fy, tx, ty float32) {
-	b.tt.Press(fx, fy)
+	b.tt.Press(ui.Point{X: fx, Y: fy}, 0)
 	for k := 1; k <= mouseDragSteps; k++ {
 		f := float32(k) / mouseDragSteps
-		b.tt.Move(fx+(tx-fx)*f, fy+(ty-fy)*f)
+		b.tt.MoveTo(ui.Point{X: fx + (tx-fx)*f, Y: fy + (ty-fy)*f})
 	}
-	b.tt.Release(tx, ty)
+	b.tt.Release(ui.Point{X: tx, Y: ty})
 	b.tt.Frame()
 	b.tt.Frame()
 }
@@ -123,12 +123,12 @@ func TestMiddleClickClosesTheTabOnRelease(t *testing.T) {
 	b := newMouseBed(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"})
 	b.open("a.txt", "b.txt", "c.txt")
 	x, y := center(b.tab("b.txt"))
-	b.tt.PressButton(mouseButtonMid, x, y)
+	b.tt.PressButton(ui.Point{X: x, Y: y}, mouseButtonMid, 1)
 	b.tt.Frame()
 	if got := b.tabs(); got != "a.txt,b.txt,*c.txt" {
 		t.Fatalf("while the middle button is down: %s", got)
 	}
-	b.tt.ReleaseButton(mouseButtonMid, x, y)
+	b.tt.ReleaseButton(ui.Point{X: x, Y: y}, mouseButtonMid)
 	b.tt.Frame()
 	if got := b.tabs(); got != "a.txt,*c.txt" {
 		t.Fatalf("after the middle click: %s", got)
@@ -139,9 +139,9 @@ func TestMiddleClickDraggedOffTheTabKeepsIt(t *testing.T) {
 	b := newMouseBed(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
 	b.open("a.txt", "b.txt")
 	x, y := center(b.tab("a.txt"))
-	b.tt.PressButton(mouseButtonMid, x, y)
-	b.tt.Move(x, y+mouseViewH/2)
-	b.tt.ReleaseButton(mouseButtonMid, x, y+mouseViewH/2)
+	b.tt.PressButton(ui.Point{X: x, Y: y}, mouseButtonMid, 1)
+	b.tt.MoveTo(ui.Point{X: x, Y: y + mouseViewH/2})
+	b.tt.ReleaseButton(ui.Point{X: x, Y: y + mouseViewH/2}, mouseButtonMid)
 	b.tt.Frame()
 	if got := b.tabs(); got != "a.txt,*b.txt" {
 		t.Fatalf("after releasing away from the tab: %s", got)
@@ -157,8 +157,8 @@ func TestDoubleClickKeepsPreviewTab(t *testing.T) {
 		t.Fatal("a file opened as a preview is not a preview tab")
 	}
 	x, y := center(b.tab("a.txt"))
-	b.tt.ClickAt(x, y)
-	b.tt.ClickAt(x, y)
+	b.tt.ClickAt(ui.Point{X: x, Y: y})
+	b.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	b.tt.Frame()
 	if tab.Preview {
 		t.Fatal("double click on a preview tab leaves it a preview")
@@ -171,8 +171,8 @@ func TestDoubleClickOnEmptyTabBarOpensUntitledFile(t *testing.T) {
 	tab := b.tab("a.txt")
 	_, y := center(tab)
 	x := tab.X + tab.W + mouseViewW/4
-	b.tt.ClickAt(x, y)
-	b.tt.ClickAt(x, y)
+	b.tt.ClickAt(ui.Point{X: x, Y: y})
+	b.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	b.tt.Frame()
 	if got := b.tabs(); !strings.Contains(got, "*untitled:Untitled-1") {
 		t.Fatalf("after double click on the empty tab bar: %s", got)
@@ -189,7 +189,7 @@ func TestWheelOverTabStripScrollsItSideways(t *testing.T) {
 	b := newMouseBed(t, files)
 	b.open(names...)
 	first := b.tab(names[0])
-	b.tt.Wheel(mouseViewW/2, first.Y+first.H/2, 0, -mouseWheelStep)
+	b.tt.Wheel(ui.Point{X: mouseViewW / 2, Y: first.Y + first.H/2}, 0, -mouseWheelStep, false, 0)
 	b.tt.Advance(mouseSettle)
 	b.tt.Frame()
 	if moved := b.tab(names[0]).X - first.X; moved != mouseWheelStep {
@@ -321,7 +321,7 @@ func TestClickAndDragOnLineNumbersSelectsLines(t *testing.T) {
 	st := b.w.active.ActiveTab().Editor
 	x := area.X + mouseGutterX
 	row := func(line int) float32 { return area.Y + float32(st.LineTop(line)) + mouseRowInset }
-	b.tt.ClickAt(x, row(1))
+	b.tt.ClickAt(ui.Point{X: x, Y: row(1)})
 	if got := st.SelectedText(); got != "l2\n" {
 		t.Fatalf("click on a line number selected %q", got)
 	}
@@ -339,7 +339,7 @@ func TestAltWheelScrollsFasterThanTheWheel(t *testing.T) {
 	b := newMouseBed(t, map[string]string{"a.txt": strings.Repeat("line\n", mouseLongLines)})
 	b.open("a.txt")
 	st := b.w.active.ActiveTab().Editor
-	plain := ui.InputEvent{Kind: ui.InputScroll, DY: mouseScrollStep}
+	plain := editor.InputEvent{Kind: editor.InputScroll, DY: mouseScrollStep}
 	if b.w.editorPointer(st, plain); st.ScrollY() != 0 {
 		t.Fatalf("a plain wheel turn scrolled %v before the editor", st.ScrollY())
 	}
@@ -356,12 +356,16 @@ func TestCmdClickGoesToTheDefinition(t *testing.T) {
 	b.w.search.symbols.Update(filepath.Join(b.root, "defs.go"), "Go", defs)
 	b.open("other.go")
 	area := editorBounds(b.tt)
-	b.tt.ClickAtWith(ui.Cmd, area.X+mouseTextX, area.Y+mouseRowInset)
+	b.tt.HoldModifiers(ui.Cmd)
+	b.tt.ClickAt(ui.Point{X: area.X + mouseTextX, Y: area.Y + mouseRowInset})
+	b.tt.HoldModifiers(0)
 	if got := b.tabs(); got != "*other.go" {
 		t.Fatalf("a symbol without a definition opened %s", got)
 	}
 	b.open("use.go")
-	b.tt.ClickAtWith(ui.Cmd, area.X+mouseTextX, area.Y+mouseRowInset)
+	b.tt.HoldModifiers(ui.Cmd)
+	b.tt.ClickAt(ui.Point{X: area.X + mouseTextX, Y: area.Y + mouseRowInset})
+	b.tt.HoldModifiers(0)
 	b.tt.Frame()
 	tab := b.w.active.ActiveTab()
 	if filepath.Base(tab.Path) != "defs.go" {

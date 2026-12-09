@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"github.com/ZerGo0/editor/internal/design/token"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 const (
@@ -43,7 +43,7 @@ type rgb struct{ r, g, b uint8 }
 
 func (c rgb) hex() string { return fmt.Sprintf("#%02x%02x%02x", c.r, c.g, c.b) }
 
-func (c rgb) ui() ui.Color { return ui.RGB(c.r, c.g, c.b) }
+func (c rgb) ui() style.Color { return style.RGB(c.r, c.g, c.b) }
 
 func parseHex(digits string) (rgb, bool) {
 	if len(digits) == shortHexDigits {
@@ -77,18 +77,18 @@ func luminance(c rgb) float64 {
 
 var (
 	surfacesOnce  sync.Once
-	darkSurfaces  []ui.Color
-	lightSurfaces []ui.Color
+	darkSurfaces  []style.Color
+	lightSurfaces []style.Color
 )
 
-func surfacesOf(p *token.Palette, selected ...ui.Color) []ui.Color {
-	return append([]ui.Color{
+func surfacesOf(p *token.Palette, selected ...style.Color) []style.Color {
+	return append([]style.Color{
 		p.Layer.Editor, p.Layer.SideBar, p.Layer.Panel, p.Layer.TabBar, p.Layer.Menu,
 		p.Tab.Active, p.Tab.Inactive, p.Tab.Hover, p.List.Hover,
 	}, selected...)
 }
 
-func surfaces(dark bool) []ui.Color {
+func surfaces(dark bool) []style.Color {
 	surfacesOnce.Do(func() {
 		dark, light := token.Dark(), token.Light()
 		darkSurfaces = surfacesOf(dark)

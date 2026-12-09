@@ -21,10 +21,10 @@ var (
 	ReplaceAll      = Button{Icon: icons.ReplaceAll, Label: "Replace All", Keys: "⌘↩"}
 )
 
-func (b Button) Clicked(c *ui.Context, disabled bool) bool {
-	return action.IconButton(c, b.Icon, b.Label, action.IconOptions{Keys: b.Keys, Disabled: disabled, KeepFocus: true}).Clicked()
+func (b Button) Render(disabled func() bool) ui.Element {
+	return action.IconButton(b.Icon, b.Label, action.IconOptions{Keys: b.Keys, Disabled: disabled, KeepFocus: true})
 }
 
-func (b Button) Toggle(c *ui.Context, on *bool) ui.Element {
-	return action.ToggleIconButton(c, b.Icon, b.Label, on, action.IconOptions{Keys: b.Keys, KeepFocus: true})
+func (b Button) Toggle(on *ui.Signal[bool]) ui.Element {
+	return action.ToggleIconButton(b.Icon, b.Label, on, action.IconOptions{Keys: b.Keys, KeepFocus: true})
 }

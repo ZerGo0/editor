@@ -15,8 +15,8 @@ func TestViewTypingAndCaret(t *testing.T) {
 	d := openTemp(t, []byte("hello\nworld\n"))
 	waitIndexed(t, d)
 	s := &State{Doc: d}
-	tt := ui.NewTester(func(c *ui.Context) { View(c, s) }, testViewW, testViewH)
-	s.focus.Focus()
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
+	s.Focus()
 	tt.Frame()
 	tt.Type("abc")
 	if got := string(content(t, d)); got != "abchello\nworld\n" || s.Caret != 3 {
@@ -55,7 +55,15 @@ func TestViewTypingAndCaret(t *testing.T) {
 	if got := string(content(t, d)); got != "日abchello\nworld!\n" || s.compose != "" {
 		t.Fatalf("after commit: %q, composition %q", got, s.compose)
 	}
-	if tt.FramePending() {
+	box := s.area.Bounds()
+	tt.ClickAt(ui.Point{X: box.X + s.textX() + 1, Y: box.Y + s.lineH*1.5})
+	if s.Caret != 12 || s.Anchor != 12 {
+		t.Fatalf("click on the second line: caret %d anchor %d, want 12", s.Caret, s.Anchor)
+	}
+	if tt.FrameRequested() {
 		t.Fatal("the view keeps asking for frames while idle")
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads: %v", u)
 	}
 }

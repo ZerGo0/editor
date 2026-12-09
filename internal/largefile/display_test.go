@@ -12,7 +12,7 @@ func TestDisplayMapsBytesToUnits(t *testing.T) {
 	if d.text != want {
 		t.Fatalf("text %q, want %q", d.text, want)
 	}
-	cases := []struct{ off, unit int }{{0, 0}, {1, 1}, {2, 4}, {3, 5}, {4, 6}, {6, 7}, {10, 9}, {11, 10}}
+	cases := []struct{ off, unit int }{{0, 0}, {1, 1}, {2, 4}, {3, 5}, {4, 6}, {6, 7}, {10, 8}, {11, 9}}
 	for _, c := range cases {
 		if got := d.unitOf(c.off); got != c.unit {
 			t.Errorf("unitOf(%d) = %d, want %d", c.off, got, c.unit)

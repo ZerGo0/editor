@@ -3,30 +3,31 @@ package token
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 type pair struct {
 	name   string
-	fg, bg ui.Color
+	fg, bg style.Color
 	min    float64
 }
 
 func palettes() map[string]*Palette {
-	return map[string]*Palette{"dark": Dark(), "light": Light(), "dark-hc": For(true, ui.Transparent, true), "light-hc": For(false, ui.Transparent, true)}
+	return map[string]*Palette{"dark": Dark(), "light": Light(), "dark-hc": For(true, style.Transparent, true), "light-hc": For(false, style.Transparent, true)}
 }
 
-func layers(p *Palette) map[string]ui.Color {
-	return map[string]ui.Color{
+func layers(p *Palette) map[string]style.Color {
+	return map[string]style.Color{
 		"sidebar": p.Layer.SideBar, "editor": p.Layer.Editor, "panel": p.Layer.Panel, "section header": p.Layer.SectionHeader, "titlebar": p.Layer.TitleBar,
 		"input": p.Layer.Input, "widget": p.Layer.Widget, "menu": p.Layer.Menu, "quickinput": p.Layer.QuickInput,
 		"tabbar": p.Layer.TabBar, "statusbar": p.Layer.StatusBar,
 	}
 }
 
-func rowBackgrounds(p *Palette) map[string]ui.Color {
-	return map[string]ui.Color{
+func rowBackgrounds(p *Palette) map[string]style.Color {
+	return map[string]style.Color{
 		"hover":    Over(p.List.Hover, p.Layer.SideBar),
 		"inactive": Over(p.List.InactiveSelection, p.Layer.SideBar),
 	}
@@ -42,7 +43,7 @@ func pairs(p *Palette) []pair {
 			pair{"focus on " + name, p.Accent.Focus, bg, ContrastLarge},
 		)
 	}
-	main := map[string]ui.Color{"sidebar": p.Layer.SideBar, "editor": p.Layer.Editor}
+	main := map[string]style.Color{"sidebar": p.Layer.SideBar, "editor": p.Layer.Editor}
 	for name, bg := range rowBackgrounds(p) {
 		main[name] = bg
 	}
@@ -95,9 +96,9 @@ func pairs(p *Palette) []pair {
 	return out
 }
 
-func syntaxColors(p *Palette) map[string]ui.Color {
+func syntaxColors(p *Palette) map[string]style.Color {
 	s := p.Syntax
-	return map[string]ui.Color{
+	return map[string]style.Color{
 		"keyword": s.Keyword, "type": s.Type, "function": s.Function, "property": s.Property, "constant": s.Constant, "number": s.Number,
 		"string": s.String, "escape": s.Escape, "regexp": s.Regexp, "comment": s.Comment, "operator": s.Operator, "punctuation": s.Punctuation,
 		"tag": s.Tag, "attribute": s.Attribute, "meta": s.Meta, "heading": s.Heading,
@@ -153,7 +154,7 @@ func TestContrast(t *testing.T) {
 }
 
 func TestSystemAccentKeepsContrast(t *testing.T) {
-	for _, accent := range []ui.Color{ui.Hex("#FF9500"), ui.Hex("#34C759"), ui.Hex("#AF52DE"), ui.Hex("#5B7CFF"), ui.Hex("#FFCC00")} {
+	for _, accent := range []style.Color{style.Hex("#FF9500"), style.Hex("#34C759"), style.Hex("#AF52DE"), style.Hex("#5B7CFF"), style.Hex("#FFCC00")} {
 		for _, dark := range []bool{true, false} {
 			p := For(dark, accent, false)
 			for _, pr := range []pair{
@@ -181,9 +182,10 @@ func TestRegistry(t *testing.T) {
 		t.Fatal("theme appearance does not match palette")
 	}
 	var got *Palette
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(Light().Theme())
-		got = Of(c)
+		got = Of()
 	}, 100, 100)
 	tt.Frame()
 	if got != Light() {
@@ -193,10 +195,10 @@ func TestRegistry(t *testing.T) {
 
 func TestHighContrastBordersAndOutlinesStandOut(t *testing.T) {
 	for _, dark := range []bool{true, false} {
-		p := For(dark, ui.Transparent, true)
-		rows := map[string]ui.Color{"sidebar": p.Layer.SideBar, "editor": p.Layer.Editor, "panel": p.Layer.Panel}
+		p := For(dark, style.Transparent, true)
+		rows := map[string]style.Color{"sidebar": p.Layer.SideBar, "editor": p.Layer.Editor, "panel": p.Layer.Panel}
 		for rowName, bg := range rows {
-			for name, c := range map[string]ui.Color{
+			for name, c := range map[string]style.Color{
 				"default border": p.Border.Default, "section border": p.Border.Section,
 				"focus outline": p.List.FocusOutline, "selection outline": p.List.SelectionOutline, "hover outline": p.List.HoverOutline,
 			} {

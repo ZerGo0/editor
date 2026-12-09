@@ -3,6 +3,7 @@ package gitui
 import (
 	"github.com/ZerGo0/editor/internal/design/scrollbar"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -24,7 +25,7 @@ func oldPaneWidth(total, splitPercent float32) float32 {
 
 func (t *diffTab) oldSideBar(room ui.Rect, style ui.ScrollbarStyle) (ui.Scrollbar, bool) {
 	d := t.state
-	if d == nil || editor.DiffLayout(t.layout) != editor.DiffSplit || room.W <= 0 {
+	if d == nil || editor.DiffLayout(t.layout.Peek()) != editor.DiffSplit || room.W <= 0 {
 		return ui.Scrollbar{}, false
 	}
 	view := float32(d.ViewportHeight())
@@ -35,16 +36,39 @@ func (t *diffTab) oldSideBar(room ui.Rect, style ui.ScrollbarStyle) (ui.Scrollba
 	}, true
 }
 
-func (t *diffTab) diffWithBars(c *ui.Context) {
-	d := t.state
-	pal := token.Of(c)
+func (t *diffTab) diffWithBars(d *editor.DiffState) {
+	c := ui.Current()
+	pal := token.Of()
 	style := token.ScrollbarStyle(pal)
-	wrap := ui.Column(c.Key("diff-bars")).Grow(1).FillWidth().MinHeight(0)
+	hovered := false
+	var track ui.Element
+	d.OnView = func() {
+		t.syncSplit()
+		track.Repaint()
+	}
+	wrap := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+	wrap.OnHover(func(in bool) {
+		hovered = in
+		track.Repaint()
+	})
+	wrap.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputKeyDown, ui.InputPointerDown, ui.InputPointerUp:
+			c.Post(func() { t.caret.Set(t.caret.Peek() + 1) })
+			if ev.Kind == ui.InputPointerUp {
+				track.Repaint()
+			}
+		}
+	})
 	wrap.Children(func() {
-		editor.DiffView(c.Key("diff"), d).Grow(1).FillWidth()
-		ui.Box(c.Key("diff-old-bar")).Absolute().Top(0).Bottom(0).Left(0).Right(0).AccessHidden(true).
-			Draw(func(p *ui.Painter, r ui.Rect) { t.paintOldBar(p, r, style, wrap.Hovered()) }).
-			HitTest(t.hitOldBar).HandleInput(t.inputOldBar)
+		editor.DiffView(d).Style(s.Grow(1), s.Width(s.Fill))
+		track = ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(0)).AccessHidden(true).
+			Draw(func(p *ui.Painter, r ui.Rect) { t.paintOldBar(p, r, style, hovered) }).
+			HitTest(t.hitOldBar).
+			OnPointer(func(ev ui.PointerEvent) {
+				t.pointerOldBar(ev)
+				track.Repaint()
+			})
 	})
 }
 
@@ -78,26 +102,21 @@ func (t *diffTab) hitOldBar(x, y float32, _ ui.Rect) bool {
 	return t.bar.Active || x >= bar.Box.W-track && x <= bar.Box.W && y >= 0 && y <= bar.Box.H
 }
 
-func (t *diffTab) inputOldBar(ev ui.InputEvent) bool {
+func (t *diffTab) pointerOldBar(ev ui.PointerEvent) {
 	bar, ok := t.localBar()
 	if !ok {
-		return false
+		return
 	}
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if offset, jumped := t.bar.Press(bar, ev.Y); jumped {
 			t.state.SetScrollY(float64(offset))
 		}
-		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if t.bar.Active {
 			t.state.SetScrollY(float64(t.bar.Offset(bar, ev.Y)))
-			return true
 		}
-	case ui.InputPointerUp:
-		held := t.bar.Active
+	case ui.PointerRelease, ui.PointerCancel:
 		t.bar.Active = false
-		return held
 	}
-	return false
 }

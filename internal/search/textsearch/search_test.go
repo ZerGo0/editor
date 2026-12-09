@@ -131,6 +131,36 @@ func TestSearchBasics(t *testing.T) {
 	}
 }
 
+func TestSearchRelativePathsMatchAbsolutePaths(t *testing.T) {
+	root, paths := testutil.TempProject(t, map[string][]byte{
+		"a.go":     []byte("one\nneedle"),
+		"sub/c.go": []byte("needle needle"),
+		"bin.dat":  []byte("needle\x00"),
+		"skip.txt": []byte("none"),
+	})
+	rels := make([]string, len(paths))
+	for i, p := range paths {
+		rels[i] = relPath(root, p)
+	}
+	m := mustCompile(t, Query{Pattern: "needle"})
+	want, wantStats, err := run(t, m, Options{Root: root, Files: paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, gotStats, err := run(t, m, Options{Root: root, Rels: rels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) || gotStats != wantStats {
+		t.Fatalf("results %+v stats %+v, want %+v stats %+v", got, gotStats, want, wantStats)
+	}
+	for i := range got {
+		if got[i].Path != want[i].Path || len(got[i].Matches) != len(want[i].Matches) {
+			t.Fatalf("result %d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestSearchSizeSkip(t *testing.T) {
 	root, paths := testutil.TempProject(t, map[string][]byte{"big.txt": []byte(strings.Repeat("needle\n", 100)), "small.txt": []byte("needle")})
 	rs, st, err := run(t, mustCompile(t, Query{Pattern: "needle"}), Options{Root: root, Files: paths, MaxFileSize: 100})

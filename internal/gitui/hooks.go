@@ -8,7 +8,7 @@ import (
 )
 
 func (g *Git) SetCommitTemplate(fn func() string) {
-	g.template = fn
+	g.template.Set(fn)
 }
 
 func (g *Git) OnHeadChange(fn func()) {
@@ -36,16 +36,20 @@ func (g *Git) HasChangeAt(path string, buf *editor.Buffer, line int) bool {
 	return hunkAt(d.Hunks(), line) >= 0
 }
 
-func (g *Git) applyTemplate() {
-	if g.template == nil {
-		return
+func (g *Git) templateText() string {
+	if fn := g.template.Get(); fn != nil {
+		return fn()
 	}
-	t := g.template()
+	return ""
+}
+
+func (g *Git) applyTemplate() {
+	t := g.templateText()
 	if t == "" || t == g.commit.templateUsed {
 		return
 	}
-	if strings.TrimSpace(g.commit.message) == "" {
-		g.commit.message = t
+	if strings.TrimSpace(g.commit.message.Peek()) == "" {
+		g.commit.message.Set(t)
 	}
 	g.commit.templateUsed = t
 }

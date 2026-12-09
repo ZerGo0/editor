@@ -3,6 +3,7 @@ package token
 import (
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -43,10 +44,10 @@ var registry = struct {
 	skeletons: map[*Palette]*Palette{},
 }
 
-func Dark() *Palette  { return For(true, ui.Transparent, false) }
-func Light() *Palette { return For(false, ui.Transparent, false) }
+func Dark() *Palette  { return For(true, s.Transparent, false) }
+func Light() *Palette { return For(false, s.Transparent, false) }
 
-func For(dark bool, accent ui.Color, highContrast bool) *Palette {
+func For(dark bool, accent s.Color, highContrast bool) *Palette {
 	accent = accent.SRGB()
 	key := paletteKey{dark: dark, highContrast: highContrast, r: accent.R, g: accent.G, b: accent.B, a: accent.A}
 	registry.Lock()
@@ -69,8 +70,8 @@ func For(dark bool, accent ui.Color, highContrast bool) *Palette {
 	return &p
 }
 
-func Of(c *ui.Context) *Palette {
-	t := c.Theme()
+func Of() *Palette {
+	t := ui.Untrack(ui.Current().Theme)
 	registry.Lock()
 	p, ok := registry.byTheme[t]
 	registry.Unlock()
@@ -100,7 +101,7 @@ func (p *Palette) uiTheme() *ui.Theme {
 	if p.Dark {
 		t = ui.DarkTheme()
 	}
-	black := ui.RGB(0, 0, 0)
+	black := s.RGB(0, 0, 0)
 	t.Background = p.Layer.Editor
 	t.Surface = p.Layer.Input
 	t.SurfaceHover = p.Layer.Input.Mix(p.Text.Primary, surfaceHoverMix)
@@ -130,9 +131,9 @@ func (p *Palette) uiTheme() *ui.Theme {
 	return t
 }
 
-func (p *Palette) withAccent(a ui.Color) {
+func (p *Palette) withAccent(a s.Color) {
 	a.A = channelMax
-	white, black := ui.RGB(channelMax, channelMax, channelMax), ui.RGB(0, 0, 0)
+	white, black := s.RGB(channelMax, channelMax, channelMax), s.RGB(0, 0, 0)
 	text := onColor(a)
 	a = ensure(a, ContrastText, text)
 	p.Accent = Accents{Base: a, Hover: a.Mix(black, accentHoverMix), Text: text, Focus: a}
@@ -158,11 +159,11 @@ func (p *Palette) withAccent(a ui.Color) {
 }
 
 func (p *Palette) enforceContrast() {
-	rows := []ui.Color{p.Layer.SideBar, p.Layer.Editor, Over(p.List.Hover, p.Layer.SideBar), Over(p.List.InactiveSelection, p.Layer.SideBar)}
-	surfaces := append([]ui.Color{p.Layer.Input, p.Layer.Widget, p.Layer.Menu, p.Layer.Panel, p.Layer.SectionHeader, p.Layer.QuickInput}, rows...)
+	rows := []s.Color{p.Layer.SideBar, p.Layer.Editor, Over(p.List.Hover, p.Layer.SideBar), Over(p.List.InactiveSelection, p.Layer.SideBar)}
+	surfaces := append([]s.Color{p.Layer.Input, p.Layer.Widget, p.Layer.Menu, p.Layer.Panel, p.Layer.SectionHeader, p.Layer.QuickInput}, rows...)
 	p.Text.Secondary = ensure(p.Text.Secondary, ContrastText, surfaces...)
 	p.Text.Link = ensure(p.Text.Link, ContrastText, rows...)
-	keyCaps := []ui.Color{Over(p.Key.Background, p.Layer.Widget)}
+	keyCaps := []s.Color{Over(p.Key.Background, p.Layer.Widget), Over(p.Key.Background, p.List.PickSelection)}
 	for _, row := range rows {
 		keyCaps = append(keyCaps, Over(p.Key.Background, row))
 	}
@@ -171,18 +172,18 @@ func (p *Palette) enforceContrast() {
 	p.List.Highlight = ensure(p.List.Highlight, ContrastText, rows...)
 	p.Accent.Focus = ensure(p.Accent.Focus, ContrastLarge, surfaces...)
 	p.Accent.Hover = ensure(p.Accent.Hover, ContrastText, p.Accent.Text)
-	for _, c := range []*ui.Color{&p.Severity.Error, &p.Severity.Warning, &p.Severity.Info, &p.Severity.Success} {
+	for _, c := range []*s.Color{&p.Severity.Error, &p.Severity.Warning, &p.Severity.Info, &p.Severity.Success} {
 		*c = ensure(*c, ContrastLarge, rows...)
 	}
-	for _, c := range []*ui.Color{&p.Git.Added, &p.Git.Modified, &p.Git.Deleted, &p.Git.Renamed, &p.Git.Untracked, &p.Git.Ignored, &p.Git.Conflict, &p.Git.Submodule} {
+	for _, c := range []*s.Color{&p.Git.Added, &p.Git.Modified, &p.Git.Deleted, &p.Git.Renamed, &p.Git.Untracked, &p.Git.Ignored, &p.Git.Conflict, &p.Git.Submodule} {
 		*c = ensure(*c, ContrastText, rows...)
 	}
 }
 
 func (p *Palette) withHighContrast() {
-	strong := func(c ui.Color) ui.Color { return c.Mix(p.Text.Primary, contrastMix) }
-	visible := func(c ui.Color, against ...ui.Color) ui.Color { return ensure(strong(c), ContrastLarge, against...) }
-	bars := []ui.Color{p.Layer.SideBar, p.Layer.Editor, p.Layer.Panel, p.Layer.TabBar, p.Layer.StatusBar, p.Layer.TitleBar}
+	strong := func(c s.Color) s.Color { return c.Mix(p.Text.Primary, contrastMix) }
+	visible := func(c s.Color, against ...s.Color) s.Color { return ensure(strong(c), ContrastLarge, against...) }
+	bars := []s.Color{p.Layer.SideBar, p.Layer.Editor, p.Layer.Panel, p.Layer.TabBar, p.Layer.StatusBar, p.Layer.TitleBar}
 	p.Border = Borders{
 		Default: visible(p.Border.Default, bars...),
 		Input:   visible(p.Border.Input, p.Layer.Input, p.Layer.Editor, p.Layer.SideBar),
@@ -197,7 +198,7 @@ func (p *Palette) withHighContrast() {
 	p.List.Hover = Over(p.List.Hover, p.Layer.SideBar).Mix(p.Text.Primary, contrastFillMix)
 	p.List.InactiveSelection = Over(p.List.InactiveSelection, p.Layer.SideBar).Mix(p.Text.Primary, contrastFillMix)
 	p.Control.Hover = Over(p.Control.Hover, p.Layer.SideBar).Mix(p.Text.Primary, contrastFillMix)
-	rows := []ui.Color{p.Layer.SideBar, p.Layer.Editor, p.Layer.Panel, p.Layer.QuickInput, p.List.Hover, p.List.InactiveSelection}
+	rows := []s.Color{p.Layer.SideBar, p.Layer.Editor, p.Layer.Panel, p.Layer.QuickInput, p.List.Hover, p.List.InactiveSelection}
 	p.List.FocusOutline = ensure(p.List.FocusOutline, ContrastLarge, append(rows, p.List.ActiveSelection)...)
 	p.List.SelectionOutline = ensure(p.Accent.Base, ContrastLarge, rows...)
 	p.List.HoverOutline = ensure(p.Border.Widget, ContrastLarge, rows...)

@@ -79,6 +79,7 @@ type Window struct {
 	Title   string `json:"title"`
 	Kind    string `json:"kind"`
 	Visible bool   `json:"visible"`
+	Bounds  Rect   `json:"bounds"`
 }
 
 type App struct {
@@ -425,6 +426,10 @@ func Label(label string) func(Node) bool {
 
 func RoleLabel(role, label string) func(Node) bool {
 	return func(n Node) bool { return n.Role == role && n.Label == label }
+}
+
+func RolePrefix(role, prefix string) func(Node) bool {
+	return func(n Node) bool { return n.Role == role && strings.HasPrefix(n.Label, prefix) }
 }
 
 func FieldValue(label, value string) func(Node) bool {

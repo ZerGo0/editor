@@ -340,15 +340,17 @@ func TestScanCodeKeysImport(t *testing.T) {
 
 func TestSummaryShowsTheSections(t *testing.T) {
 	opened := false
-	s := &Summary{Report: Report{Source: Source{Product: "Code"}}, OpenKeybindings: func() { opened = true }}
-	tt := ui.NewTester(s.View, testViewW, testViewH)
-	if !tt.HasText("The VS Code keybindings.json has no entries.") {
+	empty := &Summary{Report: Report{Source: Source{Product: "Code"}}}
+	if !ui.NewTester(empty.View, testViewW, testViewH).HasText("The VS Code keybindings.json has no entries.") {
 		t.Fatal("no empty state")
 	}
-	s.Report = reportOf(t)
+	s := &Summary{Report: reportOf(t), OpenKeybindings: func() { opened = true }}
 	s.Report.Backup = "/tmp/keybindings.json.backup"
 	s.Report.Dispatch, s.Report.DispatchFound = keymap.DispatchKeyCode, true
-	tt.Frame()
+	tt := ui.NewTester(s.View, testViewW, testViewH)
+	if len(tt.Untracked()) != 0 {
+		t.Errorf("untracked reads: %v", tt.Untracked())
+	}
 	for _, text := range []string{
 		"Imported 2 of 8 keybindings from Code. Skipped 6.",
 		"Backup of your old keybindings.json: /tmp/keybindings.json.backup",

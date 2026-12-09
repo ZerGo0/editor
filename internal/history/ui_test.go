@@ -3,11 +3,10 @@ package history
 import (
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/ZerGo0/editor/internal/host"
+	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -23,77 +22,9 @@ const (
 	currentText = "current text\n"
 )
 
-type fakeHost struct {
-	host.MemoryState
-	root    string
-	active  string
-	mu      sync.Mutex
-	queue   []func()
-	queued  int
-	views   map[string]func(*ui.Context)
-	buffers map[string]*editor.Buffer
-	notices []string
-	errs    []string
-	submit  func(string) error
-	asked   string
-}
-
-func newFakeHost(root string) *fakeHost {
-	return &fakeHost{root: root, views: map[string]func(*ui.Context){}, buffers: map[string]*editor.Buffer{}}
-}
-
-func (f *fakeHost) RootDir() string                          { return f.root }
-func (f *fakeHost) Window() *mygo.Window                     { return nil }
-func (f *fakeHost) OpenAt(string, int, int)                  {}
-func (f *fakeHost) CloseView(string)                         {}
-func (f *fakeHost) SaveAllFiles() bool                       { return true }
-func (f *fakeHost) UserDataDir() string                      { return "" }
-func (f *fakeHost) ActivePath() string                       { return f.active }
-func (f *fakeHost) ActiveEditor() *editor.State              { return nil }
-func (f *fakeHost) Language(string, string) *editor.Language { return nil }
-func (f *fakeHost) ConfigureEditor(*editor.State, string)    {}
-func (f *fakeHost) ConfigureDiff(*editor.DiffState, string)  {}
-
-func (f *fakeHost) Update(fn func()) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.queue = append(f.queue, fn)
-	f.queued++
-}
-
-func (f *fakeHost) updates() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.queued
-}
-
-func (f *fakeHost) OpenView(id, _ string, view func(*ui.Context)) { f.views[id] = view }
-
-func (f *fakeHost) Notify(text string) { f.notices = append(f.notices, text) }
-
-func (f *fakeHost) ShowError(title string, err error) {
-	f.errs = append(f.errs, title+": "+err.Error())
-}
-
-func (f *fakeHost) Ask(title, _, _ string, submit func(string) error) {
-	f.asked, f.submit = title, submit
-}
-
-func (f *fakeHost) Buffer(path string) *editor.Buffer { return f.buffers[path] }
-
-func (f *fakeHost) drain() {
-	f.mu.Lock()
-	q := f.queue
-	f.queue = nil
-	f.mu.Unlock()
-	for _, fn := range q {
-		fn()
-	}
-}
-
 type env struct {
 	t     *testing.T
-	host  *fakeHost
+	host  *ghtest.FakeHost
 	store *Store
 	ui    *UI
 	path  string
@@ -106,29 +37,35 @@ func newEnv(t *testing.T) *env {
 	root := t.TempDir()
 	store, _ := openTest(t, Limits{})
 	store.now = time.Now
-	h := newFakeHost(root)
+	h := ghtest.NewFakeHost(root, "")
 	e := &env{t: t, host: h, store: store, ui: NewUI(h, store), path: filepath.Join(root, "a.txt"), root: root}
 	e.ui.confirm = func(*mygo.Window, string, time.Time) bool { return true }
 	e.ui.copyText = func(string) {}
-	h.active = e.path
+	h.Path = e.path
 	return e
 }
 
 func (e *env) show() {
 	e.t.Helper()
 	e.ui.ShowHistory(e.path)
-	view := e.host.views[ViewPrefix+e.path]
+	view := e.host.Views[ViewPrefix+e.path]
 	if view == nil {
 		e.t.Fatal("no view opened")
 	}
 	e.tt = ui.NewTester(view, testWidth, testHeight)
 }
 
+func (e *env) submit(value string) error {
+	e.t.Helper()
+	asks := e.host.Asks
+	return asks[len(asks)-1].Submit(value)
+}
+
 func (e *env) waitFor(what string, cond func() bool) {
 	e.t.Helper()
 	deadline := time.Now().Add(waitTimeout)
 	for {
-		e.host.drain()
+		e.host.Flush()
 		if e.tt != nil {
 			e.tt.Frame()
 		}
@@ -205,6 +142,12 @@ func TestListsVersionsAndEnablesActions(t *testing.T) {
 	if !e.tt.HasText("just now  7 B") && !e.tt.HasText("just now  9 B") {
 		t.Errorf("version rows missing: %q", e.tt.Texts())
 	}
+	if u := e.tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads %v", u)
+	}
+	if st := e.tt.StaticEffects(); len(st) != 0 {
+		t.Errorf("static effects %v", st)
+	}
 }
 
 func TestSelectingOlderVersionLoadsIt(t *testing.T) {
@@ -240,7 +183,7 @@ func TestRevertWritesOpenBufferSoUndoWorks(t *testing.T) {
 	e := newEnv(t)
 	e.seed(oldText)
 	buf := editor.NewBuffer(currentText)
-	e.host.buffers[e.path] = buf
+	e.host.Buffers[e.path] = buf
 	e.show()
 	e.waitReady()
 	if err := e.tt.Click(revertLabel); err != nil {
@@ -269,7 +212,7 @@ func TestRevertCancelledChangesNothing(t *testing.T) {
 	case <-time.After(waitTimeout):
 		t.Fatal("no confirmation")
 	}
-	e.host.drain()
+	e.host.Flush()
 	if b, _ := os.ReadFile(e.path); string(b) != currentText {
 		t.Errorf("file changed to %q", b)
 	}
@@ -294,13 +237,13 @@ func TestCopyUsesVersionText(t *testing.T) {
 func TestPutLabelRecordsCurrentText(t *testing.T) {
 	e := newEnv(t)
 	testutil.WriteFile(e.t, e.path, currentText)
-	if !e.ui.Run(ActionPutLabel) || e.host.submit == nil {
+	if !e.ui.Run(ActionPutLabel) || len(e.host.Asks) == 0 {
 		t.Fatal("no prompt")
 	}
-	if err := e.host.submit(""); err == nil {
+	if err := e.submit(""); err == nil {
 		t.Error("empty label accepted")
 	}
-	if err := e.host.submit("Before refactor"); err != nil {
+	if err := e.submit("Before refactor"); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("label stored", func() bool {
@@ -311,9 +254,9 @@ func TestPutLabelRecordsCurrentText(t *testing.T) {
 
 func TestPutLabelUsesOpenBuffer(t *testing.T) {
 	e := newEnv(t)
-	e.host.buffers[e.path] = editor.NewBuffer("unsaved\n")
+	e.host.Buffers[e.path] = editor.NewBuffer("unsaved\n")
 	e.ui.PutLabel(e.path)
-	if err := e.host.submit("Draft"); err != nil {
+	if err := e.submit("Draft"); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("label stored", func() bool {
@@ -342,18 +285,24 @@ func TestRecordReportsLowDiskOnce(t *testing.T) {
 	e.store.free = func(string) (uint64, error) { return 0, nil }
 	e.ui.Record(e.path, []byte("a"), "")
 	e.ui.Record(e.path, []byte("b"), "")
-	e.waitFor("both records reported", func() bool { return e.host.updates() == 2 })
-	e.host.drain()
-	if len(e.host.notices) != 1 {
-		t.Errorf("notices %q", e.host.notices)
+	deadline := time.Now().Add(waitTimeout)
+	for len(e.host.Updates) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for both records")
+		}
+		time.Sleep(waitStep)
+	}
+	e.host.Flush()
+	if len(e.host.Notices) != 1 {
+		t.Errorf("notices %q", e.host.Notices)
 	}
 }
 
 func TestRecordIgnoresTooLarge(t *testing.T) {
 	e := newEnv(t)
 	e.ui.reportAuto(ErrTooLarge)
-	if len(e.host.notices) != 0 {
-		t.Errorf("notices %q", e.host.notices)
+	if len(e.host.Notices) != 0 {
+		t.Errorf("notices %q", e.host.Notices)
 	}
 }
 
@@ -390,12 +339,12 @@ func TestRunActions(t *testing.T) {
 	if e.ui.Run("nope") {
 		t.Error("unknown action ran")
 	}
-	e.host.active = ""
-	if !e.ui.Run(ActionShow) || len(e.host.notices) != 1 {
-		t.Errorf("notices %q", e.host.notices)
+	e.host.Path = ""
+	if !e.ui.Run(ActionShow) || len(e.host.Notices) != 1 {
+		t.Errorf("notices %q", e.host.Notices)
 	}
-	e.host.active = e.path
-	if !e.ui.Run(ActionShow) || e.host.views[ViewPrefix+e.path] == nil {
+	e.host.Path = e.path
+	if !e.ui.Run(ActionShow) || e.host.Views[ViewPrefix+e.path] == nil {
 		t.Error("history not opened")
 	}
 	for _, a := range Actions {

@@ -43,11 +43,11 @@ func (g *Git) resetTo(oid string, m resetMode) {
 }
 
 func (g *Git) reloadAllBuffers() {
-	if g.snap.status == nil {
+	if g.status() == nil {
 		return
 	}
-	paths := make([]string, 0, len(g.snap.status.Files))
-	for _, f := range g.snap.status.Files {
+	paths := make([]string, 0, len(g.status().Files))
+	for _, f := range g.status().Files {
 		paths = append(paths, f.Path)
 	}
 	g.reloadBuffers(paths)
@@ -82,7 +82,7 @@ func (g *Git) revertCommit(cm git.Commit) {
 }
 
 func (g *Git) undoLastCommit() {
-	if st := g.snap.status; st == nil || st.OID == "" {
+	if st := g.status(); st == nil || st.OID == "" {
 		g.h.Notify("Can't undo because HEAD doesn't point to any commit.")
 		return
 	}
@@ -108,7 +108,7 @@ func (g *Git) undoCommit(cm git.Commit) {
 			}
 			return r.Reset(ctx, cm.Parents[0], git.ResetSoft)
 		}, func() {
-			g.commit.message = fullMessage(cm)
+			g.commit.message.Set(fullMessage(cm))
 			g.headChanged()
 		})
 	}
@@ -185,7 +185,7 @@ func (g *Git) rewriteCommit(title string, cm git.Commit, action git.TodoAction, 
 }
 
 func (g *Git) pushUpTo(cm git.Commit) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil || st.Upstream == "" {
 		g.h.ShowError(pushUpToErrorTitle, errors.New("The current branch has no upstream. Push it once from the Push dialog."))
 		return
@@ -228,7 +228,7 @@ func (g *Git) copyCommitPatch(cm git.Commit) {
 				g.h.ShowError("Cannot create the patch", err)
 				return
 			}
-			g.clipboard = string(patch)
+			g.clipboard.Set(string(patch))
 			g.h.Notify("Copied the patch of " + shortHash(cm.OID))
 		})
 	})

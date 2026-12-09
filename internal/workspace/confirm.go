@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/egoist/mygo"
 )
 
@@ -20,7 +21,7 @@ func askSave(win *mygo.Window, names []string) saveChoice {
 	if len(names) > 1 {
 		message = fmt.Sprintf("Do you want to save the changes to %d files?", len(names))
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := desktop.Message(mygo.MessageOptions{
 		Parent:             win,
 		Type:               mygo.MessageWarning,
 		Message:            message,

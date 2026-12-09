@@ -163,6 +163,17 @@ func TestWorkspaceSymbolsRefreshWhenIndexIsReady(t *testing.T) {
 	}
 }
 
+func TestEnterBeforeTheResultsArriveRunsTheTypedAction(t *testing.T) {
+	f := newFixture(t, demoProject)
+	f.open(TabActions, "")
+	f.tt.Type("build")
+	f.tt.Key(0, ui.KeyEnter)
+	f.settle()
+	if !slices.Equal(f.ran, []string{"build"}) || f.dialog.IsOpen() {
+		t.Fatalf("ran %v open %v", f.ran, f.dialog.IsOpen())
+	}
+}
+
 func TestActionsTabKeepsRecentlyUsedBehavior(t *testing.T) {
 	f := newFixture(t, demoProject)
 	f.open(TabActions, "")
@@ -217,6 +228,27 @@ func TestTextTabFindsMatchesWithToggles(t *testing.T) {
 	}
 }
 
+func TestLongerTextQueryFindsFilesAddedSinceTheLastSearch(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"})
+	f.open(TabText, "")
+	f.type_("alp")
+	if got := f.labels(); len(got) != 1 {
+		t.Fatalf("matches %v", got)
+	}
+	f.type_("h")
+	if got := f.labels(); len(got) != 1 {
+		t.Fatalf("matches after a longer query %v", got)
+	}
+	f.writeProjectFile("c.txt", "alphabet\n")
+	f.reindex()
+	f.dialog.IndexChanged()
+	f.settle()
+	f.type_("a")
+	if got := f.labels(); len(got) != 2 {
+		t.Fatalf("matches after a new file %v", got)
+	}
+}
+
 func TestTextMatchOpensAtItsPosition(t *testing.T) {
 	f := newFixture(t, demoProject)
 	f.open(TabText, "")
@@ -249,6 +281,9 @@ func TestAllTabShowsSectionsWithMoreItems(t *testing.T) {
 	}
 	if !slices.Equal(more, []string{"Show 2 more files", "Show 2 more actions", "Show 9 more matches"}) {
 		t.Fatalf("more items %v", more)
+	}
+	if _, ok := f.tt.AccessByRole(ui.RoleStatus, "28 results"); !ok {
+		t.Fatal("the status does not count the results behind the more rows")
 	}
 	f.recents = nil
 	f.tt.Key(ui.Cmd, ui.KeyA)

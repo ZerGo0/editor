@@ -34,9 +34,8 @@ func (a *App) showUnopened(path string, err error, window *projectWindow) {
 		pw = a.lastActiveWindow()
 	}
 	if pw == nil {
-		a.home.notice = &n
 		a.showWelcome()
-		a.welcome.Update(func() {})
+		a.updateHome(func() { a.home.notice.Set(&n) })
 		return
 	}
 	action, remove := "", func() {}

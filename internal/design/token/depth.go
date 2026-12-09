@@ -1,6 +1,9 @@
 package token
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type Layer struct{ z int }
 
@@ -25,5 +28,9 @@ var (
 )
 
 func (e Elevation) Apply(el ui.Element, p *Palette) ui.Element {
-	return el.Shadow(0, e.y, e.blur, 0, p.Shadow)
+	return el.Style(e.Attr(p))
+}
+
+func (e Elevation) Attr(p *Palette) s.Attr {
+	return s.Shadow(s.BoxShadow{Y: e.y, Blur: e.blur, Color: p.Shadow})
 }

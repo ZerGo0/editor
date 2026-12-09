@@ -8,31 +8,72 @@ import (
 	"sync"
 )
 
-const indexChunk = 64 * blockSize
+const indexChunk = 1 << 20
 
 type lineIndex struct {
 	src      *source
 	finished chan struct{}
+	wake     chan struct{}
 
 	mu   sync.Mutex
 	cum  []int64
+	want int64
 	done bool
 	err  error
 }
 
 func newLineIndex(src *source) *lineIndex {
-	return &lineIndex{src: src, finished: make(chan struct{}), cum: []int64{0}}
+	return &lineIndex{src: src, finished: make(chan struct{}), wake: make(chan struct{}, 1), cum: []int64{0}}
+}
+
+func (x *lineIndex) request(off int64) {
+	x.mu.Lock()
+	grew := off > x.want && x.want < x.src.size
+	x.want = min(max(x.want, off), x.src.size)
+	x.mu.Unlock()
+	if grew {
+		select {
+		case x.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (x *lineIndex) pending() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.err == nil && !x.done && x.frontierLocked() < x.want
+}
+
+func (x *lineIndex) next(ctx context.Context, off int64) (int64, bool) {
+	for {
+		x.mu.Lock()
+		want := x.want
+		x.mu.Unlock()
+		if off < want {
+			span := (want - off + blockSize - 1) / blockSize * blockSize
+			return min(indexChunk, span, x.src.size-off), true
+		}
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-x.wake:
+		}
+	}
 }
 
 func (x *lineIndex) run(ctx context.Context, notify func()) {
 	defer close(x.finished)
 	size := x.src.size
-	buf := make([]byte, min(indexChunk, size))
+	var buf []byte
 	for off := int64(0); off < size; {
-		if ctx.Err() != nil {
+		n, ok := x.next(ctx, off)
+		if !ok {
 			return
 		}
-		n := min(indexChunk, size-off)
+		if int64(cap(buf)) < n {
+			buf = make([]byte, n)
+		}
 		if _, err := x.src.f.ReadAt(buf[:n], off); err != nil {
 			x.fail(x.src.readErr(off, err))
 			notify()

@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/host"
+	"github.com/egoist/mygo/ui"
 )
 
 const sideViewTitle = "Issues"
@@ -29,13 +30,13 @@ type Issues struct {
 	remotes map[string]github.Remote
 	user    string
 
-	side    *sideState
+	side    *ui.Signal[*sideState]
 	saved   sideMemo
 	details map[int]*issueData
-	create  *createForm
-	meta    metaState
+	create  *ui.Signal[*createForm]
+	meta    *ui.Signal[metaState]
 	mention mentionState
-	work    workState
+	work    *ui.Signal[workState]
 	working workingRuntime
 }
 
@@ -48,6 +49,11 @@ func NewWith(h host.Host, env Env) *Issues {
 		env:      env,
 		settings: DefaultSettings(),
 		details:  map[int]*issueData{},
+		side:     ui.NewSignal[*sideState](nil),
+		create:   ui.NewSignal[*createForm](nil),
+		meta:     ui.NewSignalFunc(metaState{}, nil),
+		work:     ui.NewSignalFunc(workState{}, nil),
+		working:  workingRuntime{busy: ui.NewSignal("")},
 	}
 	i.Session = ghshared.NewSession(h, stateWording, i.resolveConnection, i.apply)
 	ghshared.TrackState(&i.Session, sideStateKey, &i.saved, i.sideMemo)
@@ -61,19 +67,20 @@ func (i *Issues) Title() string {
 }
 
 func (i *Issues) Badge() int {
-	if i.Phase != ghshared.PhaseReady || i.side == nil || len(i.side.sections) == 0 {
+	side := i.side.Get()
+	if !i.ready() || side == nil || len(side.sections) == 0 {
 		return 0
 	}
-	first := i.side.sections[0]
-	if !first.loaded {
+	first := side.sections[0].Data.Get()
+	if !first.Loaded {
 		return 0
 	}
-	return first.total
+	return first.Total
 }
 
 func (i *Issues) SetSettings(s Settings) {
 	i.settings = s.normalized()
-	if i.Phase == ghshared.PhaseReady {
+	if i.ready() {
 		i.resetSide()
 	}
 }
@@ -117,17 +124,18 @@ func (i *Issues) resolveConnection(ctx context.Context, root, dataDir string) co
 }
 
 func (i *Issues) apply(conn connection) {
-	i.Phase, i.PhaseErr = conn.phase, conn.err
-	i.local, i.be, i.repo, i.remotes, i.user, i.work = conn.local, conn.be, conn.repo, conn.remotes, conn.user, conn.work
+	i.local, i.be, i.repo, i.remotes, i.user = conn.local, conn.be, conn.repo, conn.remotes, conn.user
+	i.work.Set(conn.work)
 	i.resetSide()
 	i.details = map[int]*issueData{}
-	i.meta = metaState{}
+	i.meta.Set(metaState{})
 	i.mention = mentionState{}
-	i.working = workingRuntime{}
+	i.working.busy.Set("")
+	i.SetPhase(conn.phase, conn.err)
 }
 
 func (i *Issues) ready() bool {
-	return i.Phase == ghshared.PhaseReady
+	return i.Phase() == ghshared.PhaseReady
 }
 
 func (i *Issues) requireReady() bool {
@@ -143,15 +151,14 @@ func (i *Issues) refresh() {
 		i.Connect()
 		return
 	}
+	i.ReconnectIfRemoteChanged(i.local, i.repo)
 	i.markStale()
 }
 
 func (i *Issues) markStale() {
-	for _, s := range i.side.all() {
-		s.stale = true
-	}
+	i.markListsStale()
 	for _, d := range i.details {
-		d.stale = true
+		d.update(func(st *detailState) { st.stale = true })
 	}
 }
 
@@ -162,16 +169,16 @@ func (i *Issues) allKnownIssues() []github.Issue {
 			out = append(out, issue)
 		}
 	}
-	if i.side != nil {
-		for _, s := range i.side.all() {
-			for _, issue := range s.items {
+	if side := i.side.Peek(); side != nil {
+		for _, s := range side.all() {
+			for _, issue := range s.Data.Peek().Items {
 				add(issue)
 			}
 		}
 	}
 	for _, d := range i.details {
-		if d.issue.Number > 0 {
-			add(d.issue)
+		if issue := d.st.Peek().issue; issue.Number > 0 {
+			add(issue)
 		}
 	}
 	return out

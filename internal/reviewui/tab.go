@@ -13,6 +13,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/review"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -52,37 +53,62 @@ const (
 	confirmSwitch
 )
 
+type pickState struct {
+	pick, mode review.DiffMode
+	dialog     bool
+}
+
+type contentKind int
+
+const (
+	contentReady contentKind = iota
+	contentNoSource
+	contentFailed
+	contentLoading
+	contentEmpty
+)
+
+type contentState struct {
+	mode review.DiffMode
+	kind contentKind
+	err  string
+}
+
 type Tab struct {
-	req     review.Request
-	deps    Deps
-	src     Source
-	changes Changes
-	pr      PullRequest
-	mode    review.DiffMode
-	pick    review.DiffMode
-	notes   []note
-	nextID  int
-	inline  draft
-	panel   draft
-	states  map[string]*editor.DiffState
-	heights map[any]float32
-	split   float32
-	confirm confirmKind
-	dialog  bool
-	done    bool
-	result  review.Decision
-	gone    bool
-	err     error
+	req      review.Request
+	deps     Deps
+	src      Source
+	changes  Changes
+	pr       PullRequest
+	mode     *ui.Signal[review.DiffMode]
+	pick     *ui.Signal[review.DiffMode]
+	notes    *ui.Signal[[]note]
+	nextID   int
+	inline   *composerState
+	panel    *composerState
+	states   map[string]*editor.DiffState
+	heights  map[any]float32
+	measured *ui.Signal[int]
+	split    *ui.Signal[float32]
+	confirm  *ui.Signal[confirmKind]
+	dialog   *ui.Signal[bool]
+	done     *ui.Signal[bool]
+	failure  *ui.Signal[string]
+	result   review.Decision
+	gone     bool
 }
 
 func New(req review.Request, deps Deps) *Tab {
-	t := &Tab{req: req, deps: deps, mode: req.Diff, pick: req.Diff, split: diffPanePercent,
-		states: map[string]*editor.DiffState{}, heights: map[any]float32{}}
-	t.open()
+	t := &Tab{req: req, deps: deps, mode: ui.NewSignal(req.Diff), pick: ui.NewSignal(req.Diff),
+		notes: ui.NewSignalFunc[[]note](nil, nil), inline: newComposerState(), panel: newComposerState(),
+		states: map[string]*editor.DiffState{}, heights: map[any]float32{}, measured: ui.NewSignal(0),
+		split: ui.NewSignal[float32](diffPanePercent), confirm: ui.NewSignal(confirmNone), dialog: ui.NewSignal(false),
+		done: ui.NewSignal(false), failure: ui.NewSignal("")}
+	t.open(req.Diff)
 	return t
 }
 
-func (t *Tab) open() {
+func (t *Tab) open(mode review.DiffMode) {
 	switch {
 	case t.req.Kind == review.KindReview && t.req.PR != nil:
 		if t.deps.PR != nil {
@@ -92,10 +118,10 @@ func (t *Tab) open() {
 	case t.req.Kind == review.KindReview:
 		if t.deps.Changes != nil {
 			base := ""
-			if t.mode == review.DiffBranch {
+			if mode == review.DiffBranch {
 				base = t.req.Base
 			}
-			t.changes = t.deps.Changes(t.mode, base, t.decorate)
+			t.changes = t.deps.Changes(mode, base, t.decorate)
 			t.src = t.changes
 		}
 	default:
@@ -121,14 +147,14 @@ func (t *Tab) Close() {
 	}
 }
 
-func (t *Tab) Done() bool { return t.done }
+func (t *Tab) Done() bool { return t.done.Get() }
 
-func (t *Tab) Composing() bool { return t.inline.open || t.panel.open }
+func (t *Tab) Composing() bool { return t.inline.open() || t.panel.open() }
 
 func (t *Tab) Decide() {
 	switch {
-	case t.done:
-	case len(t.notes) > 0:
+	case t.done.Peek():
+	case len(t.notes.Peek()) > 0:
 		t.finish(review.Annotated, t.annotations())
 	case t.req.CanApprove():
 		t.finish(review.Approved, nil)
@@ -136,13 +162,13 @@ func (t *Tab) Decide() {
 }
 
 func (t *Tab) ApproveWithNotes() {
-	if !t.done && t.req.Notes && t.req.CanApprove() && len(t.notes) > 0 {
+	if !t.done.Peek() && t.req.Notes && t.req.CanApprove() && len(t.notes.Peek()) > 0 {
 		t.finish(review.Approved, t.annotations())
 	}
 }
 
 func (t *Tab) Dismiss() {
-	if len(t.notes) > 0 {
+	if len(t.notes.Peek()) > 0 {
 		t.ask(confirmClose)
 		return
 	}
@@ -150,24 +176,24 @@ func (t *Tab) Dismiss() {
 }
 
 func (t *Tab) Abandon() {
-	if !t.done {
+	if !t.done.Peek() {
 		t.finish(review.Dismissed, nil)
 	}
 }
 
 func (t *Tab) AddGlobalComment() {
-	if !t.done {
-		t.panel = draft{open: true, ann: review.Annotation{Scope: review.ScopeGeneral}}
+	if !t.done.Peek() {
+		t.panel.start(draft{open: true, ann: review.Annotation{Scope: review.ScopeGeneral}}, "", "")
 	}
 }
 
 func (t *Tab) finish(d review.Decision, anns []review.Annotation) {
-	if t.done {
+	if t.done.Peek() {
 		return
 	}
 	res := review.Result{Decision: d, Annotations: anns}
 	if t.changes != nil {
-		res.Diff, res.Base = t.mode, t.changes.Base()
+		res.Diff, res.Base = t.mode.Peek(), t.changes.Base()
 	}
 	if t.pr != nil {
 		pr := t.pr.PR()
@@ -178,92 +204,149 @@ func (t *Tab) finish(d review.Decision, anns []review.Annotation) {
 	case errors.Is(err, review.ErrAgentGone):
 		t.gone = true
 	case err != nil:
-		t.err = err
+		t.failure.Set(err.Error())
 		return
 	}
-	t.done, t.result, t.err = true, d, nil
-	t.inline, t.panel = draft{}, draft{}
+	t.result = d
+	t.failure.Set("")
+	t.inline.reset()
+	t.panel.reset()
+	t.done.Set(true)
 }
 
 func (t *Tab) ask(k confirmKind) {
-	t.confirm, t.dialog = k, true
+	t.confirm.Set(k)
+	t.dialog.Set(true)
 }
 
 func (t *Tab) switchMode() {
 	if t.changes != nil {
 		t.changes.Close()
 	}
-	t.mode, t.notes, t.inline, t.panel = t.pick, nil, draft{}, draft{}
+	mode := t.pick.Peek()
+	t.notes.Set(nil)
+	t.inline.reset()
+	t.panel.reset()
 	clear(t.states)
 	clear(t.heights)
-	t.open()
+	t.open(mode)
+	t.mode.Set(mode)
 }
 
-func (t *Tab) View(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		t.toolbar(c)
-		if t.done {
-			t.final(c)
-			return
-		}
-		ui.SplitPercent(c, &t.split, func() {
-			ui.Column(c).Fill().Children(func() { t.content(c) })
-		}, func() {
-			ui.Column(c).Fill().Children(func() { t.sidebar(c) })
-		}).Fill()
-		t.confirmDialog(c)
+func (t *Tab) View() {
+	c := ui.Current()
+	var root ui.Element
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).TabStop(false).FocusRing(false).Ref(&root).Children(func() {
+		t.toolbar()
+		ui.Show(t.done, t.final, t.workArea)
 	})
-	if t.pick != t.mode && !t.dialog {
-		if len(t.notes) == 0 {
+	ui.Watch(t.Composing, func(open, was bool) {
+		if was && !open {
+			c.Post(func() {
+				if !c.Root().FocusWithin() {
+					root.Focus()
+				}
+			})
+		}
+	})
+	t.followPick()
+}
+
+func (t *Tab) workArea() {
+	ui.SplitPercent(t.split, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(t.content)
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(t.sidebar)
+	}).Style(s.Width(s.Fill), s.Height(s.Fill))
+	t.confirmDialog()
+}
+
+func (t *Tab) followPick() {
+	ui.Watch(func() pickState {
+		return pickState{pick: t.pick.Get(), mode: t.mode.Get(), dialog: t.dialog.Get()}
+	}, func(st, _ pickState) {
+		switch {
+		case st.pick == st.mode || st.dialog:
+		case len(t.notes.Peek()) == 0:
 			t.switchMode()
-		} else {
+		default:
 			t.ask(confirmSwitch)
 		}
-	}
+	})
+	ui.Watch(t.dialog.Get, func(open, _ bool) {
+		if open {
+			return
+		}
+		if t.confirm.Peek() == confirmSwitch {
+			t.pick.Set(t.mode.Peek())
+		}
+		t.confirm.Set(confirmNone)
+	})
 }
 
-func (t *Tab) content(c *ui.Context) {
+func (t *Tab) contentState() contentState {
+	st := contentState{mode: t.mode.Get()}
 	if t.src == nil {
-		feedback.Error(c, cannotLoadTitle, errNoSource, nil)
-		return
+		st.kind = contentNoSource
+		return st
 	}
 	loaded, _, err := t.src.Status()
 	switch {
 	case err != nil:
-		feedback.Error(c, cannotLoadTitle, err, t.src.Reload)
+		st.kind, st.err = contentFailed, err.Error()
 	case !loaded:
-		feedback.LoadingPane(c, loadingLabel)
+		st.kind = contentLoading
 	case len(t.src.View().Entries()) == 0:
-		feedback.Empty(c, feedback.EmptyOptions{Icon: icons.Check, Title: emptyTitle, Message: emptyMessage})
-	default:
-		t.src.View().Render(c, t.src.Options())
+		st.kind = contentEmpty
 	}
+	return st
 }
 
-func (t *Tab) toolbar(c *ui.Context) {
-	p := token.Of(c)
-	ui.Row(c).FillWidth().MinHeight(token.ToolbarHeight.Px()).Shrink(0).Padding(token.GapInline.Px(), token.PadRow.Px()).Gap(token.GapControl.Px()).
-		AlignItems(ui.Center).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).
-		Role(ui.RoleToolbar).Label(toolbarLabel).FocusGroup(ui.Horizontal).Children(func() {
-		ui.Icon(c, icons.Comment).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Icon).Shrink(0).AccessHidden(true)
-		design.Text(c, t.subject(), token.TextStrong).SingleLine().Shrink(1).MinWidth(0)
-		if t.changes != nil && !t.done {
-			action.Select(c, diffTypeLabel, &t.pick, diffOptions(), action.SelectOptions{ID: "diff-type"})
+func (t *Tab) content() {
+	ui.DynamicOn(t.contentState, func(st contentState) {
+		switch st.kind {
+		case contentNoSource:
+			feedback.Error(cannotLoadTitle, errNoSource, nil)
+		case contentFailed:
+			feedback.Error(cannotLoadTitle, errors.New(st.err), t.src.Reload)
+		case contentLoading:
+			feedback.LoadingPane(loadingLabel)
+		case contentEmpty:
+			feedback.Empty(feedback.EmptyOptions{Icon: icons.Check, Title: emptyTitle, Message: emptyMessage})
+		default:
+			t.src.View().Render(t.src.Options())
 		}
-		design.Spacer(c)
-		if t.err != nil {
-			design.Text(c, decideErrorTitle+": "+t.err.Error(), token.TextLabel).SingleLine().Shrink(1).MinWidth(0).TextColor(p.Severity.Error)
-		}
-		if t.done {
-			return
-		}
-		close, _ := action.Lookup(CloseID)
-		if action.Button(c, closeLabel, action.ButtonOptions{Keys: close.Keys, ID: CloseID}).Clicked() {
-			t.Dismiss()
-		}
-		t.decision(c)
 	})
 }
+
+func (t *Tab) toolbar() {
+	p := token.Of()
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(token.ToolbarHeight.Px()), s.NoShrink(true), s.Padding(token.GapInline.Px(), token.PadRow.Px()), s.Gap(token.GapControl.Px()), s.Align(s.Center), s.BorderColor(p.Border.Default), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).
+		Role(ui.RoleToolbar).Label(toolbarLabel).FocusGroup(ui.Horizontal).Children(func() {
+		ui.Icon(icons.Comment).Style(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()), s.TextColor(p.Icon), s.NoShrink(true)).AccessHidden(true)
+		design.Text(t.subject, token.TextStrong).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Show(t.choosesDiff, func() {
+			action.Select(diffTypeLabel, t.pick, diffOptions(), action.SelectOptions{ID: "diff-type"})
+		})
+		design.Spacer()
+		ui.Show(t.failed, func() {
+			design.Text(t.failureText, token.TextLabel).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.TextColor(p.Severity.Error))
+		})
+		ui.Show(t.undecided, func() {
+			close, _ := action.Lookup(CloseID)
+			action.Button(closeLabel, action.ButtonOptions{Keys: close.Keys, ID: CloseID}).OnClick(t.Dismiss)
+			t.decision()
+		})
+	})
+}
+
+func (t *Tab) choosesDiff() bool { return t.changes != nil && !t.done.Get() }
+
+func (t *Tab) failed() bool { return t.failure.Get() != "" }
+
+func (t *Tab) failureText() string { return decideErrorTitle + ": " + t.failure.Get() }
+
+func (t *Tab) undecided() bool { return !t.done.Get() }
 
 func (t *Tab) subject() string {
 	switch {
@@ -279,7 +362,7 @@ func (t *Tab) subject() string {
 		if t.changes != nil {
 			base = t.changes.Base()
 		}
-		return review.DescribeDiff(t.mode, base)
+		return review.DescribeDiff(t.mode.Get(), base)
 	case t.req.Kind == review.KindPlan:
 		return planTitle
 	}
@@ -294,34 +377,31 @@ func diffOptions() []action.Option[review.DiffMode] {
 	return out
 }
 
-func (t *Tab) decision(c *ui.Context) {
-	n := len(t.notes)
+func (t *Tab) decision() {
 	decide, _ := action.Lookup(DecideID)
-	switch {
-	case !t.req.CanApprove():
-		if action.Button(c, sendLabel, action.ButtonOptions{Variant: action.Primary, Keys: decide.Keys, Disabled: n == 0, ID: DecideID}).Clicked() {
-			t.Decide()
-		}
-	case n == 0:
-		if action.Button(c, approveLabel, action.ButtonOptions{Variant: action.Primary, Keys: decide.Keys, ID: DecideID}).Clicked() {
-			t.Decide()
-		}
-	default:
-		menu := func(m *ui.Menu) {
-			if t.req.Notes {
-				notes, _ := action.Lookup(ApproveWithNotesID)
-				if action.Item(m, approveNotesLabel, action.ItemOptions{Detail: notes.Keys, ID: ApproveWithNotesID}).Chosen() {
-					t.ApproveWithNotes()
-				}
-			}
-			if action.Item(m, discardLabel(n), action.ItemOptions{ID: "approve-discard"}).Chosen() {
-				t.ask(confirmDiscard)
-			}
-		}
-		if action.SplitButton(c, sendLabel, action.SplitOptions{Variant: action.Primary, Keys: decide.Keys, ID: DecideID, MenuLabel: decisionsMenuLabel, Menu: menu}).Clicked() {
-			t.Decide()
-		}
+	if !t.req.CanApprove() {
+		action.Button(sendLabel, action.ButtonOptions{Variant: action.Primary, Keys: decide.Keys, Disabled: t.unannotated, ID: DecideID}).OnClick(t.Decide)
+		return
 	}
+	ui.DynamicOn(t.annotated, func(has bool) {
+		if !has {
+			action.Button(approveLabel, action.ButtonOptions{Variant: action.Primary, Keys: decide.Keys, ID: DecideID}).OnClick(t.Decide)
+			return
+		}
+		action.SplitButton(sendLabel, action.SplitOptions{Variant: action.Primary, Keys: decide.Keys, ID: DecideID, MenuLabel: decisionsMenuLabel, Menu: t.decisionsMenu}).OnClick(t.Decide)
+	})
+}
+
+func (t *Tab) annotated() bool { return len(t.notes.Get()) > 0 }
+
+func (t *Tab) unannotated() bool { return !t.annotated() }
+
+func (t *Tab) decisionsMenu(m *ui.Menu) {
+	if t.req.Notes {
+		notes, _ := action.Lookup(ApproveWithNotesID)
+		action.Item(m, approveNotesLabel, action.ItemOptions{Detail: notes.Keys, ID: ApproveWithNotesID}).OnClick(t.ApproveWithNotes)
+	}
+	action.Item(m, discardLabel(len(t.notes.Peek())), action.ItemOptions{ID: "approve-discard"}).OnClick(func() { t.ask(confirmDiscard) })
 }
 
 func discardLabel(n int) string {
@@ -335,44 +415,38 @@ func countOf(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-func (t *Tab) confirmDialog(c *ui.Context) {
-	if t.confirm == confirmNone {
-		return
-	}
-	n := len(t.notes)
-	var title, hint, ok string
-	var run func()
-	switch t.confirm {
-	case confirmClose:
-		title, hint, ok = "Annotations Won't Be Sent", fmt.Sprintf("Closing the review discards %s. The agent gets no feedback.", countOf(n, annotationNoun)), "Close Review"
-		run = func() { t.finish(review.Dismissed, nil) }
-	case confirmDiscard:
-		title, hint, ok = "Approve and Discard Annotations?", fmt.Sprintf("The agent gets an approval without your %s.", countOf(n, annotationNoun)), approveLabel
-		run = func() { t.finish(review.Approved, nil) }
-	case confirmSwitch:
-		title, hint, ok = "Switch the Diff?", fmt.Sprintf("Switching to %s discards %s.", t.pick.Title(), countOf(n, annotationNoun)), "Switch"
-		run = t.switchMode
-	}
-	dialog.Modal(c, &t.dialog, title, dialog.Options{Hint: hint}, func() {
-		dialog.Actions(c, func() {
-			if action.Button(c, cancelLabel, action.ButtonOptions{ID: "confirm-cancel"}).Clicked() {
-				t.dialog = false
-			}
-			if action.Button(c, ok, action.ButtonOptions{Variant: action.Primary, ID: "confirm-ok"}).Clicked() {
-				t.dialog = false
-				run()
-			}
+func (t *Tab) confirmDialog() {
+	ui.DynamicOn(t.confirm.Get, func(kind confirmKind) {
+		if kind == confirmNone {
+			return
+		}
+		n := len(t.notes.Peek())
+		var title, hint, ok string
+		var run func()
+		switch kind {
+		case confirmClose:
+			title, hint, ok = "Annotations Won't Be Sent", fmt.Sprintf("Closing the review discards %s. The agent gets no feedback.", countOf(n, annotationNoun)), "Close Review"
+			run = func() { t.finish(review.Dismissed, nil) }
+		case confirmDiscard:
+			title, hint, ok = "Approve and Discard Annotations?", fmt.Sprintf("The agent gets an approval without your %s.", countOf(n, annotationNoun)), approveLabel
+			run = func() { t.finish(review.Approved, nil) }
+		case confirmSwitch:
+			title, hint, ok = "Switch the Diff?", fmt.Sprintf("Switching to %s discards %s.", t.pick.Peek().Title(), countOf(n, annotationNoun)), "Switch"
+			run = t.switchMode
+		}
+		dialog.Modal(t.dialog, title, dialog.Options{Hint: hint}, func() {
+			dialog.Actions(func() {
+				action.Button(cancelLabel, action.ButtonOptions{ID: "confirm-cancel"}).OnClick(func() { t.dialog.Set(false) })
+				action.Button(ok, action.ButtonOptions{Variant: action.Primary, ID: "confirm-ok"}).OnClick(func() {
+					run()
+					t.dialog.Set(false)
+				})
+			})
 		})
 	})
-	if !t.dialog {
-		if t.confirm == confirmSwitch {
-			t.pick = t.mode
-		}
-		t.confirm = confirmNone
-	}
 }
 
-func (t *Tab) final(c *ui.Context) {
+func (t *Tab) final() {
 	o := feedback.EmptyOptions{Icon: icons.Check}
 	switch t.result {
 	case review.Annotated:
@@ -386,5 +460,5 @@ func (t *Tab) final(c *ui.Context) {
 		o.Icon, o.Message = icons.Warning, "The agent stopped waiting, so it did not receive this decision."
 	}
 	o.Message += " You can close this tab."
-	ui.Column(c).Fill().Children(func() { feedback.Empty(c, o) })
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { feedback.Empty(o) })
 }

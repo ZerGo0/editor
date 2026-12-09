@@ -6,12 +6,12 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/backup"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/egoist/mygo"
 
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/palette"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -75,7 +75,7 @@ func (w *Workspace) recentEntries() []palette.Item {
 	for _, path := range files {
 		item := palette.Item{
 			Label:   filepath.Base(path),
-			Leading: func(c *ui.Context) { w.tabIcon(c, path) },
+			Leading: func() { w.tabIcon(path) },
 			Group:   recentFilesGroup,
 			Value:   recentPick{path: path},
 			Action:  removeAction(filepath.Base(path), func() { w.forgetRecent(path) }),
@@ -134,7 +134,7 @@ func (w *Workspace) reviewUnsaved(root string) {
 	}
 	w.palette.Close()
 	applog.Go(func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := desktop.Message(mygo.MessageOptions{
 			Parent:       w.win,
 			Type:         mygo.MessageWarning,
 			Message:      reviewUnsavedMessage,

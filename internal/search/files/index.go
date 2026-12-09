@@ -5,15 +5,21 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
+	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 )
 
 const (
-	MaxFiles = 500_000
-	gitDir   = ".git"
+	MaxFiles   = 500_000
+	gitDir     = ".git"
+	ignoreFile = ".gitignore"
 )
 
 var errTooMany = errors.New("too many files")
@@ -45,6 +51,47 @@ func (x *Index) Refresh(ctx context.Context, excluded func(rel string) bool) err
 	x.paths, x.ready = paths, true
 	x.mu.Unlock()
 	return nil
+}
+
+func (x *Index) SameEntries(dirs []string, skip func(rel string) bool) bool {
+	x.mu.RLock()
+	paths, ready := x.paths, x.ready
+	x.mu.RUnlock()
+	if !ready {
+		return false
+	}
+	for _, dir := range dirs {
+		if !sameEntries(x.Root, dir, paths, skip) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameEntries(root, dir string, paths []string, skip func(rel string) bool) bool {
+	if !filepath.IsLocal(dir) || dir == "." {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	if err != nil {
+		return false
+	}
+	onDisk := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Name() == ignoreFile {
+			return false
+		}
+		if !skip(path.Join(dir, e.Name())) {
+			onDisk[e.Name()] = e.IsDir()
+		}
+	}
+	indexed := make(map[string]bool, len(onDisk))
+	prefix := dir + "/"
+	for i := sort.SearchStrings(paths, prefix); i < len(paths) && strings.HasPrefix(paths[i], prefix); i++ {
+		name, _, nested := strings.Cut(paths[i][len(prefix):], "/")
+		indexed[name] = nested
+	}
+	return maps.Equal(onDisk, indexed)
 }
 
 func gitFiles(ctx context.Context, root string) ([]string, error) {

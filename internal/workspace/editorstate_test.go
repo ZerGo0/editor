@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"github.com/egoist/mygo/ui"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,7 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -39,7 +40,7 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 		want  string
 	}{
 		{"a tool tab opened first", func(w *Workspace, root string) {
-			w.OpenView(toolViewID, "Tool", func(c *ui.Context) {})
+			w.OpenView(toolViewID, "Tool", func() {})
 			w.OpenFile(filepath.Join(root, "a.go"), false, true)
 			w.OpenFile(filepath.Join(root, "b.go"), false, true)
 			w.active.Active = w.active.Find(filepath.Join(root, "a.go"))
@@ -47,12 +48,13 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 		{"an active tool tab", func(w *Workspace, root string) {
 			w.OpenFile(filepath.Join(root, "a.go"), false, true)
 			w.OpenFile(filepath.Join(root, "b.go"), false, true)
-			w.OpenView(toolViewID, "Tool", func(c *ui.Context) {})
+			w.OpenView(toolViewID, "Tool", func() {})
 		}, "b.go"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			ui.TakeTurn(t)
 			w, root := stateWorkspace(t, session.Project{})
 			tt.setup(w, root)
 			g := w.Snapshot().Layout.Group
@@ -63,16 +65,28 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 	}
 }
 
+func foldAndSelect(ed *editor.State, sels ...editor.Selection) {
+	ed.Fold(stateFoldLine - 1)
+	ed.SetSelections(sels...)
+}
+
+func requireFolded(t *testing.T, ed *editor.State) {
+	t.Helper()
+	if !slices.Contains(ed.Folded(), stateFoldLine-1) {
+		t.Fatalf("folds = %v, want line %d folded", ed.Folded(), stateFoldLine-1)
+	}
+}
+
 func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	p := filepath.Join(root, "a.go")
 	tab, e := openTab(t, w, p)
-	tab.Editor.Fold(stateFoldLine - 1)
 	buf := e.doc.Buffer
 	first := buf.Offset(editor.Pos{Line: stateLine, Col: 0})
 	second := buf.Offset(editor.Pos{Line: stateLine + 2, Col: 1})
-	tab.Editor.SetSelections(editor.Selection{Anchor: first, Head: first + 2}, editor.Selection{Anchor: second, Head: second})
+	foldAndSelect(tab.Editor, editor.Selection{Anchor: first, Head: first + 2}, editor.Selection{Anchor: second, Head: second})
 	w.CloseActiveTab()
 	if len(w.active.Tabs) != 0 {
 		t.Fatal("the tab did not close")
@@ -84,13 +98,12 @@ func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 	if sels := again.Editor.Selections(); len(sels) != 2 || sels[0].Start() != first {
 		t.Fatalf("selections = %+v", sels)
 	}
-	if !slices.Contains(again.Editor.Folded(), stateFoldLine-1) {
-		t.Fatalf("folds = %v, want line %d folded", again.Editor.Folded(), stateFoldLine-1)
-	}
+	requireFolded(t, again.Editor)
 }
 
 func TestClosedViewStateSurvivesARestart(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	p := filepath.Join(root, "b.go")
 	tab, _ := openTab(t, w, p)
@@ -106,31 +119,30 @@ func TestClosedViewStateSurvivesARestart(t *testing.T) {
 
 func TestOpenTabsKeepFoldsAndSelectionsAcrossARestart(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	tab, e := openTab(t, w, filepath.Join(root, "a.go"))
-	tab.Editor.Fold(stateFoldLine - 1)
 	at := e.doc.Buffer.Offset(editor.Pos{Line: stateLine})
-	tab.Editor.SetSelections(editor.Selection{Anchor: at, Head: at + 3})
+	foldAndSelect(tab.Editor, editor.Selection{Anchor: at, Head: at + 3})
 	back := newTestWorkspace(t, root, w.env, w.Snapshot())
 	got := back.ensureEditorFor(t, back.active.ActiveTab())
 	if sels := got.Selections(); len(sels) != 1 || sels[0].Start() != at || sels[0].End() != at+3 {
 		t.Fatalf("selections = %+v", sels)
 	}
-	if !slices.Contains(got.Folded(), stateFoldLine-1) {
-		t.Fatalf("folds = %v", got.Folded())
-	}
+	requireFolded(t, got)
 }
 
 func TestRestoredToolTabsComeBackThroughTheirRestorer(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	saved := session.Project{Layout: &session.Node{Group: &session.Group{Active: 1, Tabs: []session.Tab{
 		{Path: "a.go"}, {Path: virtualPrefix + toolViewID, Title: "Tool"}, {Path: virtualPrefix + "gone:1", Title: "Gone"},
 	}}}}
 	w, _ := stateWorkspace(t, saved)
 	var titles []string
-	w.RestoreViews("tool:", func(id, title string) (func(c *ui.Context), bool) {
+	w.RestoreViews("tool:", func(id, title string) (func(), bool) {
 		titles = append(titles, id+"="+title)
-		return func(c *ui.Context) {}, true
+		return func() {}, true
 	})
 	w.dropUnrestoredViews()
 	if !slices.Equal(titles, []string{toolViewID + "=Tool"}) {

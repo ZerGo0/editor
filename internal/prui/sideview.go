@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,12 +12,12 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/feedback"
-	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,65 +35,70 @@ const (
 	prMetaSeparator   = " · "
 	selfQualifier     = "@me"
 	sideViewName      = "Pull Requests"
-	doubleClickWindow = time.Second
 	notificationsName = "Notifications"
+	doubleClickWindow = time.Second
 )
 
-type section struct {
-	id      string
-	title   string
-	query   string
-	opts    github.ListOptions
-	local   bool
-	open    bool
-	items   []github.PullRequest
-	page    int
-	more    bool
-	loading bool
-	loaded  bool
-	stale   bool
-	err     error
-	gen     int
+type sectionMeta struct {
+	title string
+	query string
+	opts  github.ListOptions
+	local bool
+}
+
+type (
+	section     = ghshared.Section[github.PullRequest, sectionMeta]
+	sectionData = ghshared.SectionData[github.PullRequest]
+)
+
+func newSection(id, title string, open bool) *section {
+	return ghshared.NewSection[github.PullRequest](id, open, sectionMeta{title: title})
 }
 
 type sideState struct {
-	current   *section
-	changes   *section
-	review    *section
-	assigned  *section
-	created   *section
-	all       *section
-	local     *section
-	search    *section
-	custom    []*section
-	field     string
-	list      ui.ListState
-	row       int
+	current  *section
+	changes  *section
+	review   *section
+	assigned *section
+	created  *section
+	all      *section
+	local    *section
+	search   *ui.Signal[*section]
+	custom   *ui.Signal[[]*section]
+	field    *ui.Signal[string]
+	selected *ui.Signal[string]
+
 	toggledAt time.Time
 }
 
 func newSideState() *sideState {
 	s := &sideState{
-		current:  &section{id: sectionCurrent, title: "Current Branch", open: true},
-		changes:  &section{id: sectionChanges, title: "Changes in Pull Request", open: true},
-		review:   &section{id: sectionReview, title: "Waiting for My Review", opts: github.ListOptions{ReviewRequested: selfQualifier}, open: true},
-		assigned: &section{id: sectionAssigned, title: "Assigned to Me", opts: github.ListOptions{Assignee: selfQualifier}},
-		created:  &section{id: sectionCreated, title: "Created by Me", opts: github.ListOptions{Author: selfQualifier}},
-		all:      &section{id: sectionAll, title: "All Open"},
-		local:    &section{id: sectionLocal, title: "Local Pull Request Branches", local: true},
-		row:      -1,
+		current:  newSection(sectionCurrent, "Current Branch", true),
+		changes:  newSection(sectionChanges, "Changes in Pull Request", true),
+		review:   newSection(sectionReview, "Waiting for My Review", true),
+		assigned: newSection(sectionAssigned, "Assigned to Me", false),
+		created:  newSection(sectionCreated, "Created by Me", false),
+		all:      newSection(sectionAll, "All Open", false),
+		local:    newSection(sectionLocal, "Local Pull Request Branches", false),
+		search:   ui.NewSignal[*section](nil),
+		custom:   ui.NewSignalFunc[[]*section](nil, nil),
+		field:    ui.NewSignal(""),
+		selected: ui.NewSignal(""),
 	}
-	s.list.Selected = &s.row
+	s.review.Meta.opts = github.ListOptions{ReviewRequested: selfQualifier}
+	s.assigned.Meta.opts = github.ListOptions{Assignee: selfQualifier}
+	s.created.Meta.opts = github.ListOptions{Author: selfQualifier}
+	s.local.Meta.local = true
 	return s
 }
 
 func (s *sideState) sections() []*section {
 	var list []*section
-	if s.search != nil {
-		list = append(list, s.search)
+	if search := s.search.Get(); search != nil {
+		list = append(list, search)
 	}
 	list = append(list, s.local, s.review, s.assigned, s.created, s.all)
-	return append(list, s.custom...)
+	return append(list, s.custom.Get()...)
 }
 
 type rowKind int
@@ -112,31 +118,42 @@ const (
 )
 
 type sideRow struct {
-	kind rowKind
-	sec  *section
-	pr   *github.PullRequest
-	file *github.PRFile
-	data *prData
-	text string
-	err  error
+	kind     rowKind
+	sec      *section
+	pr       github.PullRequest
+	check    checkState
+	file     github.PRFile
+	viewed   bool
+	canView  bool
+	comments int
+	data     *prData
+	text     string
+	err      error
+	open     bool
+	count    int
+	busy     bool
 }
 
-func (r sideRow) key() any {
+func (r sideRow) key() string {
 	switch r.kind {
 	case rowPR:
-		return fmt.Sprintf("pr:%s:%d", r.sec.id, r.pr.Number)
+		return fmt.Sprintf("pr:%s:%d", r.sec.ID, r.pr.Number)
 	case rowFile:
 		return "file:" + r.file.Path
 	}
-	return fmt.Sprintf("%d:%s", r.kind, r.sec.id)
+	return fmt.Sprintf("%d:%s", r.kind, r.sec.ID)
 }
 
 func (r sideRow) label() string {
 	switch r.kind {
 	case rowHeader:
-		return r.sec.title
+		return r.sec.Meta.title
 	case rowPR:
-		return fmt.Sprintf("%s, #%d by %s", r.pr.Title, r.pr.Number, r.pr.Author)
+		label := fmt.Sprintf("%s, #%d by %s", r.pr.Title, r.pr.Number, r.pr.Author)
+		if text := checkStateLabel(r.check); text != "" {
+			label += ", " + text
+		}
+		return label
 	case rowFile:
 		return r.file.Path
 	case rowMore:
@@ -154,16 +171,10 @@ func (r sideRow) label() string {
 }
 
 func (p *PRs) loadSection(s *section, more bool) {
-	s.gen++
-	gen := s.gen
-	s.loading, s.stale = true, false
-	page := 1
-	if more {
-		page = s.page + 1
-	}
-	opts := s.opts
+	gen, page := s.Begin(more)
+	opts := s.Meta.opts
 	opts.State, opts.Page, opts.PerPage = github.StateOpen, page, pageSize
-	be, repo, local := p.be, p.repo, s.local
+	be, repo, local := p.be, p.repo, s.Meta.local
 	names := append([]string(nil), p.locals...)
 	applog.Go(func() {
 		var items []github.PullRequest
@@ -174,99 +185,134 @@ func (p *PRs) loadSection(s *section, more bool) {
 			items, err = be.List(p.Ctx, repo, opts)
 		}
 		p.Post(func() {
-			if gen != s.gen {
+			if gen != s.Gen {
 				return
 			}
-			s.loading = false
-			if err != nil {
-				s.err = err
-				p.AuthFailure(err)
-				return
-			}
-			s.err, s.loaded, s.page, s.more = nil, true, page, !local && len(items) >= pageSize
-			if more {
-				s.items = appendUnique(s.items, items)
-				return
-			}
-			s.items = items
+			s.Update(func(d *sectionData) {
+				d.Loading = false
+				if err != nil {
+					d.Err = err
+					return
+				}
+				d.Err, d.Loaded, d.Page, d.More = nil, true, page, !local && len(items) >= pageSize
+				if more {
+					d.Items = appendUnique(d.Items, items)
+					return
+				}
+				d.Items = items
+			})
+			p.AuthFailure(err)
 		})
 	})
 }
 
 func (p *PRs) runSearch(query string) {
+	side := p.side.Peek()
 	if query == "" {
-		p.side.search = nil
+		side.search.Set(nil)
 		return
 	}
 	s := newSearchSection(query)
-	p.side.search = s
+	side.search.Set(s)
 	p.loadSection(s, false)
 }
 
 func newSearchSection(query string) *section {
-	return &section{id: sectionSearch, title: "Search Results", query: query, opts: github.ListOptions{Query: query}, open: true}
+	s := newSection(sectionSearch, "Search Results", true)
+	s.Meta.query, s.Meta.opts = query, github.ListOptions{Query: query}
+	return s
 }
 
-func (p *PRs) ensureLoaded() {
-	for _, s := range p.side.sections() {
-		if s.open && !s.loading && (s.stale || !s.loaded && s.err == nil) {
+func (p *PRs) sideNeedsLoad(side *sideState) bool {
+	return slices.ContainsFunc(side.sections(), (*section).NeedsLoad) || p.changesNeedLoad(side)
+}
+
+func (p *PRs) changesNeedLoad(side *sideState) bool {
+	pr := p.current.Get().pr
+	if pr == nil || !side.changes.Open.Get() {
+		return false
+	}
+	p.detailSet.Get()
+	d := p.details[pr.Number]
+	if d == nil {
+		return true
+	}
+	d.ver.Get()
+	return !d.loading && (d.stale || !d.loaded && d.err == nil)
+}
+
+func (p *PRs) ensureLoaded(side *sideState) {
+	for _, s := range ui.Untrack(side.sections) {
+		if ui.Untrack(s.NeedsLoad) {
 			p.loadSection(s, false)
 		}
 	}
-	if pr := p.current.pr; pr != nil && p.side.changes.open {
-		d := p.dataFor(pr.Number)
-		if !d.loading && (d.stale || !d.loaded && d.err == nil) {
-			if d.pr.Title == "" {
-				d.pr = *pr
-			}
-			p.loadDetail(d)
-		}
-	}
-}
-
-func (p *PRs) autoRefresh(c *ui.Context) {
-	now := p.env.Now()
-	if now.Sub(p.refreshed) >= autoRefreshInterval {
-		p.refresh()
+	if !ui.Untrack(func() bool { return p.changesNeedLoad(side) }) {
 		return
 	}
-	due := p.refreshed.Add(autoRefreshInterval)
-	if !p.tickAt.Equal(due) {
-		p.tickAt = due
-		c.After(due.Sub(now))
+	pr := p.current.Peek().pr
+	d := p.dataFor(pr.Number)
+	if d.pr.Title == "" {
+		d.pr = *pr
+		d.touch()
 	}
+	p.loadDetail(d)
 }
 
-func (p *PRs) sideRows() []sideRow {
-	s := p.side
-	rows := []sideRow{{kind: rowHeader, sec: s.current}}
-	if s.current.open {
-		rows = append(rows, p.currentRows()...)
+func (p *PRs) autoRefresh() {
+	c := ui.Current()
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Watch(p.refreshed.Get, func(at, _ time.Time) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		wait := at.Add(autoRefreshInterval).Sub(p.env.Now())
+		if wait <= 0 {
+			p.refresh()
+			return
+		}
+		cancel = c.After(wait, p.refresh)
+	})
+}
+
+func (p *PRs) sideRows(side *sideState) []sideRow {
+	cur := p.current.Get()
+	branch := p.branch.Get()
+	open := side.current.Open.Get()
+	rows := []sideRow{{kind: rowHeader, sec: side.current, open: open, text: branch.Name}}
+	if open {
+		rows = append(rows, p.currentRows(side.current, cur, branch)...)
 	}
-	if p.current.pr != nil {
-		rows = append(rows, p.reviewRows()...)
+	if cur.pr != nil {
+		rows = append(rows, p.reviewRows(side.changes, cur.pr.Number)...)
 	}
-	for _, sec := range s.sections() {
-		rows = append(rows, sideRow{kind: rowHeader, sec: sec})
-		if sec.open {
-			rows = append(rows, sectionRows(sec)...)
+	return append(rows, ghshared.SectionRows(side.sections(), func(s *section, open bool, count int) sideRow {
+		return sideRow{kind: rowHeader, sec: s, open: open, count: count}
+	}, p.sectionRows)...)
+}
+
+func (p *PRs) reviewRows(sec *section, number int) []sideRow {
+	p.detailSet.Get()
+	d := p.details[number]
+	open := sec.Open.Get()
+	header := sideRow{kind: rowHeader, sec: sec, open: open}
+	if d != nil {
+		d.ver.Get()
+		if d.loaded {
+			header.text = fmt.Sprintf("%d/%d", d.viewedCount(), len(d.files))
 		}
 	}
-	return rows
-}
-
-func (p *PRs) reviewRows() []sideRow {
-	sec := p.side.changes
-	d := p.details[p.current.pr.Number]
-	header := sideRow{kind: rowHeader, sec: sec}
-	if d != nil && d.loaded {
-		header.text = fmt.Sprintf("%d/%d", d.viewedCount(), len(d.files))
-	}
 	rows := []sideRow{header}
-	if !sec.open {
+	if !open {
 		return rows
 	}
-	rows = append(rows, sideRow{kind: rowReviewOpen, sec: sec, data: d}, sideRow{kind: rowReviewExit, sec: sec, data: d})
+	rows = append(rows, sideRow{kind: rowReviewOpen, sec: sec, data: d}, sideRow{kind: rowReviewExit, sec: sec, data: d, busy: p.checkoutBusy.Get() != ""})
 	if d != nil && d.loaded && d.viewedCount() > 0 {
 		rows = append(rows, sideRow{kind: rowReviewHide, sec: sec, data: d})
 	}
@@ -282,63 +328,62 @@ func (p *PRs) reviewRows() []sideRow {
 	if len(files) == 0 {
 		return append(rows, sideRow{kind: rowNote, sec: sec, text: "Every file is marked as viewed."})
 	}
-	for i := range files {
-		rows = append(rows, sideRow{kind: rowFile, sec: sec, file: &files[i], data: d})
+	for _, f := range files {
+		rows = append(rows, sideRow{kind: rowFile, sec: sec, file: f, data: d, viewed: d.viewed[f.Path], canView: d.pr.NodeID != "", comments: d.commentCount(f.Path)})
 	}
 	return rows
 }
 
-func (p *PRs) currentRows() []sideRow {
-	sec := p.side.current
-	cur := p.current
+func (p *PRs) currentRows(sec *section, cur currentPR, branch branchInfo) []sideRow {
 	switch {
 	case cur.pr != nil:
-		return []sideRow{{kind: rowPR, sec: sec, pr: cur.pr}}
+		return []sideRow{{kind: rowPR, sec: sec, pr: *cur.pr, check: p.checkOf(cur.pr.Number)}}
 	case cur.err != nil:
 		return []sideRow{{kind: rowError, sec: sec, err: cur.err}}
 	case cur.loading || !cur.loaded:
 		return []sideRow{{kind: rowLoading, sec: sec, text: "Looking for a pull request..."}}
-	case p.branch.Name == "":
+	case branch.Name == "":
 		return []sideRow{{kind: rowNote, sec: sec, text: "HEAD is detached. Check out a branch to create a pull request."}}
 	}
-	return []sideRow{{kind: rowNote, sec: sec, text: "No pull request for " + p.branch.Name + "."}, {kind: rowCreate, sec: sec, text: p.branch.Name}}
+	return []sideRow{{kind: rowNote, sec: sec, text: "No pull request for " + branch.Name + "."}, {kind: rowCreate, sec: sec, text: branch.Name}}
 }
 
-func sectionRows(sec *section) []sideRow {
-	var rows []sideRow
+func (p *PRs) sectionRows(sec *section, d sectionData) []sideRow {
 	switch {
-	case sec.err != nil && len(sec.items) == 0:
-		return []sideRow{{kind: rowError, sec: sec, err: sec.err}}
-	case sec.loading && len(sec.items) == 0:
+	case d.Err != nil && len(d.Items) == 0:
+		return []sideRow{{kind: rowError, sec: sec, err: d.Err}}
+	case d.Loading && len(d.Items) == 0:
 		return []sideRow{{kind: rowLoading, sec: sec, text: "Loading..."}}
-	case sec.loaded && len(sec.items) == 0:
+	case d.Loaded && len(d.Items) == 0:
 		return []sideRow{{kind: rowNote, sec: sec, text: "No pull requests"}}
 	}
-	for i := range sec.items {
-		rows = append(rows, sideRow{kind: rowPR, sec: sec, pr: &sec.items[i]})
+	var rows []sideRow
+	for _, pr := range d.Items {
+		rows = append(rows, sideRow{kind: rowPR, sec: sec, pr: pr, check: p.checkOf(pr.Number)})
 	}
 	switch {
-	case sec.err != nil:
-		rows = append(rows, sideRow{kind: rowError, sec: sec, err: sec.err})
-	case sec.loading:
+	case d.Err != nil:
+		rows = append(rows, sideRow{kind: rowError, sec: sec, err: d.Err})
+	case d.Loading:
 		rows = append(rows, sideRow{kind: rowLoading, sec: sec, text: "Loading..."})
-	case sec.more:
+	case d.More:
 		rows = append(rows, sideRow{kind: rowMore, sec: sec})
 	}
 	return rows
 }
 
 func (p *PRs) retrySection(sec *section, d *prData) {
-	sec.err = nil
+	side := p.side.Peek()
 	switch {
-	case sec == p.side.current:
-		p.current.err = nil
+	case sec == side.current:
+		p.updateCurrent(func(c *currentPR) { c.err = nil })
 		p.refreshCurrent()
-	case sec == p.side.changes && d != nil:
+	case sec == side.changes && d != nil:
 		d.err = nil
+		d.touch()
 		p.loadDetail(d)
 	default:
-		p.loadSection(sec, sec.loaded && len(sec.items) > 0)
+		p.loadSection(sec, sec.Retry())
 	}
 }
 
@@ -347,95 +392,89 @@ func (p *PRs) Title() string {
 }
 
 func (p *PRs) Badge() int {
-	if p.Closed || p.Phase != ghshared.PhaseReady || p.side == nil {
+	if p.Closed() || !p.ready() {
 		return 0
 	}
-	return len(p.side.review.items)
+	return len(p.side.Get().review.Data.Get().Items)
 }
 
 func (p *PRs) FocusList() bool {
-	if !p.Ready() || p.side == nil {
+	if !p.Ready() || p.listRef == nil {
 		return false
 	}
-	p.side.list.Handle.Focus()
+	p.listRef.Focus()
 	return true
 }
 
-func (p *PRs) SideView(c *ui.Context) {
-	if p.Closed {
-		return
-	}
-	if p.Phase != ghshared.PhaseReady {
-		p.stateView(c)
-		return
-	}
-	p.autoRefresh(c)
-	p.ensureLoaded()
-	s := p.side
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		p.sideSearch(c)
-		rows := p.sideRows()
-		s.list.Key = func(i int) any { return rows[i].key() }
-		el := list.View(c, &s.list, len(rows), list.ViewOptions{Label: "Pull requests", Tree: true, RowLabel: func(i int) string { return p.rowLabel(rows[i]) }}, func(i int) list.Item { return p.sideItem(c, rows[i]) })
-		if el.Submitted() && s.row >= 0 && s.row < len(rows) {
-			r := rows[s.row]
-			if r.kind != rowHeader || c.Now().Sub(s.toggledAt) > doubleClickWindow {
-				p.activate(r)
-			}
-		}
-		if s.row >= 0 && s.row < len(rows) && rows[s.row].kind == rowHeader && s.list.Handle.Focused(c) {
-			ghshared.ToggleSectionWithArrows(c, &rows[s.row].sec.open)
-		}
-	})
+type sideKey struct {
+	closed bool
+	side   *sideState
 }
 
-func (p *PRs) rowLabel(r sideRow) string {
-	label := r.label()
-	if r.kind == rowPR {
-		if text := checkStateLabel(p.checks[r.pr.Number]); text != "" {
-			label += ", " + text
-		}
-	}
-	return label
-}
-
-func (p *PRs) SideActions(c *ui.Context) {
-	if p.Ready() {
-		action.IconButton(c, icons.Refresh, "Refresh", action.IconOptions{ID: "refresh"}).OnClick(p.refresh)
-	}
-}
-
-func (p *PRs) sideSearch(c *ui.Context) {
-	s := p.side
-	ui.Column(c).FillWidth().Padding(token.GapInline.Px(), token.PadRow.Px(), token.GapControl.Px(), token.PadRow.Px()).Shrink(0).Children(func() {
-		field := field.SearchInput(c, "Search pull requests", &s.field, field.SearchOptions{Placeholder: searchPlaceholder, ID: "search"})
+func (p *PRs) SideView() {
+	ui.DynamicOn(func() sideKey {
 		switch {
-		case field.Submitted():
-			p.runSearch(s.field)
-		case field.Changed() && s.field == "" && s.search != nil:
-			p.runSearch("")
+		case p.Closed():
+			return sideKey{closed: true}
+		case !p.ready():
+			return sideKey{}
+		}
+		return sideKey{side: p.side.Get()}
+	}, func(k sideKey) {
+		switch {
+		case k.closed:
+		case k.side == nil:
+			p.stateView()
+		default:
+			p.sideList(k.side)
 		}
 	})
+}
+
+func (p *PRs) sideList(side *sideState) {
+	p.autoRefresh()
+	ui.Watch(func() bool { return p.sideNeedsLoad(side) }, func(need, _ bool) {
+		if need {
+			p.ensureLoaded(side)
+		}
+	})
+	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+		ghshared.SideSearch("Search pull requests", searchPlaceholder, side.field, func() bool { return side.search.Peek() != nil }, p.runSearch)
+		p.listRef = ghshared.SideList(func() []sideRow { return p.sideRows(side) }, sideRow.key, list.ViewOptions[sideRow, string]{Label: "Pull requests", Tree: true, RowLabel: sideRow.label, Select: side.selected}, p.sideItem, p.activate, sideRow.headerOpen)
+	})
+}
+
+func (p *PRs) SideActions() {
+	ui.Show(p.Ready, func() {
+		action.IconButton(icons.Refresh, "Refresh", action.IconOptions{ID: "refresh"}).OnClick(p.refresh)
+	})
+}
+
+func (r sideRow) headerOpen() *ui.Signal[bool] {
+	if r.kind == rowHeader {
+		return r.sec.Open
+	}
+	return nil
 }
 
 func (p *PRs) activate(r sideRow) {
 	switch r.kind {
 	case rowHeader:
-		r.sec.open = !r.sec.open
+		r.sec.Toggle()
 	case rowPR:
-		p.openPR(r.pr.Number, r.pr)
+		p.openPR(r.pr.Number, &r.pr)
 	case rowFile:
-		p.openDiff(r.data, *r.file, diffSpec{mode: modePR})
+		p.openDiff(r.data, r.file, diffSpec{mode: modePR})
 	case rowCreate:
 		p.openCreate()
 	case rowReviewOpen:
-		p.openPR(p.current.pr.Number, p.current.pr)
+		p.openCurrent()
 	case rowReviewExit:
-		if p.checkoutBusy == "" {
+		if p.checkoutBusy.Peek() == "" {
 			p.exitReview()
 		}
 	case rowReviewHide:
-		r.data.hideViewed = !r.data.hideViewed
+		r.data.hideViewed.Set(!r.data.hideViewed.Peek())
 	case rowMore:
 		p.loadSection(r.sec, true)
 	case rowError:
@@ -443,18 +482,18 @@ func (p *PRs) activate(r sideRow) {
 	}
 }
 
-func (p *PRs) sideItem(c *ui.Context, r sideRow) list.Item {
+func (p *PRs) sideItem(r sideRow) list.Item {
 	switch r.kind {
 	case rowHeader:
-		return p.headerItem(c, r)
+		return p.headerItem(r)
 	case rowPR:
-		return p.prItem(c, r.pr)
+		return p.prItem(r)
 	case rowFile:
 		return p.fileItem(r)
 	case rowReviewOpen:
 		return list.Item{Depth: 1, Icon: icons.PullRequest, Label: r.label(), OnClick: func() { p.activate(r) }}
 	case rowReviewExit:
-		return list.Item{Depth: 1, Icon: icons.Close, Label: r.label(), Muted: p.checkoutBusy != "", OnClick: func() { p.activate(r) }}
+		return list.Item{Depth: 1, Icon: icons.Close, Label: r.label(), Muted: r.busy, OnClick: func() { p.activate(r) }}
 	case rowReviewHide:
 		return list.Item{Depth: 1, Content: r.data.hideViewedCheckbox}
 	case rowCreate:
@@ -462,7 +501,7 @@ func (p *PRs) sideItem(c *ui.Context, r sideRow) list.Item {
 	case rowMore:
 		return list.Item{Depth: 1, Label: r.label(), OnClick: func() { p.activate(r) }}
 	case rowLoading:
-		return list.Item{Depth: 1, Muted: true, Label: r.text, Leading: func(c *ui.Context) { feedback.Spinner(c, r.text) }}
+		return list.Item{Depth: 1, Muted: true, Label: r.text, Leading: func() { feedback.Spinner(r.text) }}
 	case rowNote:
 		return list.Item{Depth: 1, Muted: true, Label: r.text, Tooltip: r.text}
 	case rowError:
@@ -471,22 +510,26 @@ func (p *PRs) sideItem(c *ui.Context, r sideRow) list.Item {
 	return list.Item{}
 }
 
-func (p *PRs) headerItem(c *ui.Context, r sideRow) list.Item {
-	it := list.Item{Label: r.sec.title, Strong: true, Branch: true, Open: r.sec.open, Menu: func(m *ui.Menu) { p.sectionMenu(m, r.sec) }}
-	switch {
-	case r.sec == p.side.current && p.branch.Name != "":
-		it.Description = p.branch.Name
-	case r.text != "":
-		it.Description = r.text
-	default:
-		it.Count = len(r.sec.items)
+func (p *PRs) clickHeader(sec *section) {
+	side, now := p.side.Peek(), ui.Current().Now()
+	if now.Sub(side.toggledAt) <= doubleClickWindow {
+		return
 	}
-	it.OnClick = func() {
-		r.sec.open = !r.sec.open
-		p.side.toggledAt = c.Now()
+	side.toggledAt = now
+	sec.Toggle()
+}
+
+func (p *PRs) headerItem(r sideRow) list.Item {
+	it := list.Item{Label: r.sec.Meta.title, Strong: true, Branch: true, Open: r.open, OnClick: func() { p.clickHeader(r.sec) }, Menu: func(m *ui.Menu) { p.sectionMenu(m, r.sec) }}
+	if r.text != "" {
+		it.Description = r.text
+	} else {
+		it.Count = r.count
 	}
 	return it
 }
+
+var prIconShape = style.Of(style.Width(token.IconSize.Px()), style.Height(token.IconSize.Px()), style.NoShrink(true))
 
 func prTooltip(pr *github.PullRequest) string {
 	if pr.Author == "" {
@@ -495,13 +538,14 @@ func prTooltip(pr *github.PullRequest) string {
 	return pr.Title + "\nby " + pr.Author
 }
 
-func (p *PRs) prItem(c *ui.Context, pr *github.PullRequest) list.Item {
-	pal := token.Of(c)
+func (p *PRs) prItem(r sideRow) list.Item {
+	pal := token.Of()
+	pr := r.pr
 	description := "#" + strconv.Itoa(pr.Number)
 	if when := ghshared.RelativeTime(p.env.Now(), pr.Updated); when != "" {
 		description += prMetaSeparator + when
 	}
-	_, _, hasCheck := checkAppearance(p.checks[pr.Number])
+	_, _, hasCheck := checkAppearance(r.check)
 	trailing := token.GapInline.Px()
 	if hasCheck {
 		trailing += token.IconSizeSmall.Px() + token.GapInline.Px()
@@ -519,43 +563,41 @@ func (p *PRs) prItem(c *ui.Context, pr *github.PullRequest) list.Item {
 		Description:   description,
 		Pills:         pills,
 		TrailingWidth: trailing,
-		Tooltip:       prTooltip(pr),
-		Leading: func(c *ui.Context) {
-			ui.Icon(c, icons.PullRequest).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(pal.Tone(stateTone(*pr))).Shrink(0).AccessHidden(true)
+		Tooltip:       prTooltip(&pr),
+		Leading: func() {
+			ui.Icon(icons.PullRequest).Style(prIconShape, style.TextColor(pal.Tone(stateTone(pr)))).AccessHidden(true)
 		},
-		Trailing: func(c *ui.Context) {
-			checkIcon(c, p.checks[pr.Number])
+		Trailing: func() {
+			checkIcon(r.check)
 			if pr.Author != "" {
-				badge.Avatar(c, pr.Author, token.AvatarSize)
+				badge.Avatar(pr.Author, token.AvatarSize)
 			}
 		},
-		OnClick: func() { p.openPR(pr.Number, pr) },
-		Menu:    func(m *ui.Menu) { p.prMenu(c, m, pr) },
+		OnClick: func() { p.openPR(pr.Number, &pr) },
+		Menu:    func(m *ui.Menu) { p.prMenu(m, &pr) },
 	}
 }
 
 func (p *PRs) fileItem(r sideRow) list.Item {
-	d, f := r.data, *r.file
+	d, f := r.data, r.file
 	it := list.Item{
 		Depth:       1,
 		Label:       path.Base(f.Path),
 		Description: pathDir(f.Path),
 		Tooltip:     f.Path,
 		Git:         fileGitStatus(f.Status),
-		Count:       d.commentCount(f.Path),
+		Count:       r.comments,
 		OnClick:     func() { p.openDiff(d, f, diffSpec{mode: modePR}) },
 	}
-	if d.pr.NodeID != "" {
-		it.Leading = func(c *ui.Context) { p.viewedBox(c, d, f.Path) }
+	if r.canView {
+		it.Leading = func() { p.viewedBox(d, f.Path, r.viewed) }
 	}
 	return it
 }
 
-func (p *PRs) viewedBox(c *ui.Context, d *prData, filePath string) {
-	viewed := d.viewed[filePath]
-	if action.Checkbox(c, "", &viewed, action.ChoiceOptions{ID: "viewed"}).Label("Viewed " + filePath).Changed() {
-		p.setViewed(d, filePath, viewed)
-	}
+func (p *PRs) viewedBox(d *prData, filePath string, viewed bool) {
+	on := ui.NewSignal(viewed)
+	action.Checkbox("", on, action.ChoiceOptions{ID: "viewed"}).Label("Viewed " + filePath).OnChange(func() { p.setViewed(d, filePath, on.Peek()) })
 }
 
 func pathDir(p string) string {
@@ -578,63 +620,52 @@ func fileGitStatus(status string) token.GitStatus {
 }
 
 func (p *PRs) sectionMenu(m *ui.Menu, sec *section) {
-	if m.Item("Refresh").Chosen() {
-		p.refresh()
-	}
+	side := p.side.Peek()
+	m.Item("Refresh").OnClick(p.refresh)
 	switch {
-	case sec == p.side.search:
+	case sec == side.search.Peek():
 		m.Separator()
-		if m.Item("Save Query...").Chosen() {
-			p.askSaveQuery()
-		}
-		if m.Item("Clear Search").Chosen() {
+		m.Item("Save Query...").OnClick(p.askSaveQuery)
+		m.Item("Clear Search").OnClick(func() {
 			p.runSearch("")
-			p.side.field = ""
-		}
-	case slicesContains(p.side.custom, sec):
+			side.field.Set("")
+		})
+	case slices.Contains(side.custom.Peek(), sec):
 		m.Separator()
-		if m.Item("Edit Query...").Chosen() {
-			p.Host.Ask("Edit Query", "Save", sec.query, func(v string) error { return p.editQuery(sec, v) })
-		}
-		if m.Item("Remove Query").Chosen() {
+		m.Item("Edit Query...").OnClick(func() {
+			p.Host.Ask("Edit Query", "Save", sec.Meta.query, func(v string) error { return p.editQuery(sec, v) })
+		})
+		m.Item("Remove Query").OnClick(func() {
 			p.removeQuery(sec)
-		}
+		})
 	}
 }
 
-func slicesContains(list []*section, sec *section) bool {
-	for _, s := range list {
-		if s == sec {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *PRs) prMenu(c *ui.Context, m *ui.Menu, pr *github.PullRequest) {
-	if m.Item("Open Pull Request").Chosen() {
+func (p *PRs) prMenu(m *ui.Menu, pr *github.PullRequest) {
+	c := ui.Current()
+	m.Item("Open Pull Request").OnClick(func() {
 		p.openPR(pr.Number, pr)
-	}
-	if m.Item("Open on GitHub").Disabled(pr.URL == "").Chosen() {
-		openExternal(c, pr.URL)
-	}
-	if m.Item("Copy Link").Disabled(pr.URL == "").Chosen() {
+	})
+	m.Item("Open on GitHub").Disabled(pr.URL == "").OnClick(func() {
+		openExternal(pr.URL)
+	})
+	m.Item("Copy Link").Disabled(pr.URL == "").OnClick(func() {
 		c.WriteClipboard(pr.URL)
-	}
+	})
 	m.Separator()
-	if m.Item("Checkout").Chosen() {
-		p.checkoutPR(pr.Number, &p.checkoutBusy)
-	}
+	m.Item("Checkout").OnClick(func() {
+		p.checkoutPR(pr.Number, p.checkoutBusy)
+	})
 }
 
 func (p *PRs) exitReview() {
-	pr := p.current.pr
+	pr := p.current.Peek().pr
 	if pr == nil || pr.BaseRef == "" {
 		p.Host.Notify("The current branch has no pull request.")
 		return
 	}
 	local, base := p.local, pr.BaseRef
-	p.Act(&p.checkoutBusy, "Checking out "+base, "Cannot check out "+base, func(ctx context.Context) (func(), error) {
+	p.Act(p.checkoutBusy, "Checking out "+base, "Cannot check out "+base, func(ctx context.Context) (func(), error) {
 		if err := local.Checkout(ctx, base, false); err != nil {
 			return nil, err
 		}
@@ -647,10 +678,11 @@ func (p *PRs) exitReview() {
 }
 
 func (p *PRs) askSaveQuery() {
-	if p.side.search == nil {
+	search := p.side.Peek().search.Peek()
+	if search == nil {
 		p.Host.Notify("Search for pull requests first, then save the query.")
 		return
 	}
-	query := p.side.search.query
+	query := search.Meta.query
 	p.Host.Ask("Save Query", "Save", query, func(label string) error { return p.addQuery(label, query) })
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/filediff"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -40,12 +41,12 @@ func edgeOf(delta int) int {
 }
 
 func (v *View) cursor(order []int, delta int) (pos, hunk int) {
-	if v.nav.key != "" {
-		if p := v.position(order, v.nav.key); p >= 0 {
-			return p, v.nav.hunk
+	if nav := v.nav.Peek(); nav.key != "" {
+		if p := v.position(order, nav.key); p >= 0 {
+			return p, nav.hunk
 		}
 	}
-	if p := slices.Index(order, v.top); p >= 0 {
+	if p := slices.Index(order, v.top.Peek()); p >= 0 {
 		if delta < 0 {
 			return p, 0
 		}
@@ -93,57 +94,69 @@ func (v *View) advance(order []int, pos, hunk, delta int) {
 
 func (v *View) aim(entry, hunk, delta int) {
 	e := &v.entries[entry]
-	v.nav = navTarget{key: e.Key, hunk: hunk, pending: true, delta: delta}
 	v.focus.caret = ""
 	if !v.isOpen(e) {
 		v.setOpen(e, true)
-		v.layoutRows()
 	}
-	header := v.headerRow[e.Key]
-	if body := header + 1; body < len(v.rows) && v.rows[body].entry == entry && v.rows[body].kind == rowBody {
-		v.stack.scrollTo(body)
+	v.nav.Set(navTarget{key: e.Key, hunk: hunk, pending: true, delta: delta})
+	if f := v.files[e.Key]; f != nil && f.mark != nil {
 		return
 	}
-	v.stack.scrollTo(header)
+	key := e.Key
+	v.later(func() {
+		v.currentRows()
+		if i, ok := v.headerRow[key]; ok && v.list != nil && v.list.Valid() {
+			v.list.ScrollTo(i, s.Start)
+		}
+	})
 }
 
 func (v *View) stepFile(delta int) {
 	order := v.fileIndexes()
-	pos := slices.Index(order, v.top)
+	pos := slices.Index(order, v.top.Peek())
 	if pos < 0 || pos+delta < 0 || pos+delta >= len(order) {
 		return
 	}
-	v.nav.key = ""
+	v.nav.Set(navTarget{})
 	v.Reveal(v.entries[order[pos+delta]].Key)
 }
 
 func (v *View) hasFile(delta int) bool {
-	pos := slices.Index(v.fileIndexes(), v.top)
-	return pos >= 0 && pos+delta >= 0 && pos+delta < len(v.fileIndexes())
+	order := v.fileIndexes()
+	pos := slices.Index(order, v.top.Get())
+	return pos >= 0 && pos+delta >= 0 && pos+delta < len(order)
 }
 
-func (v *View) marker(c *ui.Context, e *Entry, f *File) {
-	if !v.nav.pending || v.nav.key != e.Key || f.state == nil {
+func (v *View) followNav(f *File) {
+	ui.Watch(v.nav.Get, func(t, _ navTarget) {
+		if t.pending && t.key == f.entry.Key {
+			v.later(func() { v.marker(f) })
+		}
+	})
+}
+
+func (v *View) marker(f *File) {
+	t := v.nav.Peek()
+	if !t.pending || t.key != f.entry.Key || f.state == nil || f.mark == nil {
 		return
 	}
 	hunks := f.state.Hunks()
 	if len(hunks) == 0 {
-		v.nav.pending = false
+		v.nav.Set(navTarget{key: t.key, hunk: t.hunk, delta: t.delta})
 		order := v.fileIndexes()
-		v.advance(order, v.position(order, e.Key)+v.nav.delta, edgeOf(v.nav.delta), v.nav.delta)
+		v.advance(order, v.position(order, t.key)+t.delta, edgeOf(t.delta), t.delta)
 		return
 	}
-	h := v.nav.hunk
+	h := t.hunk
 	if h == lastHunk {
 		h = len(hunks) - 1
 	}
 	h = min(max(h, 0), len(hunks)-1)
-	v.nav.hunk, v.nav.pending = h, false
+	v.nav.Set(navTarget{key: t.key, hunk: h, delta: t.delta})
 	f.state.GoToHunk(h)
-	if v.focus.within {
+	if v.Focused() {
 		f.state.Focus()
 	}
 	y := f.state.LineTop(editor.DiffNew, hunks[h].NewStart) - float64(filediff.Height())
-	ui.Box(c.Key("hunk-marker")).Absolute().Top(float32(max(y, 0))).Left(0).Width(token.BorderWidth.Px()).Height(token.BorderWidth.Px()).AccessHidden(true).
-		ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+	f.mark(float32(y), token.BorderWidth.Px(), s.Start)
 }

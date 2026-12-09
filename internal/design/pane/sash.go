@@ -2,12 +2,14 @@ package pane
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type SashOptions struct {
-	Label string
-	Rows  bool
+	Label    string
+	Rows     bool
+	OnResize func(SashResult)
 }
 
 type SashResult struct {
@@ -16,48 +18,69 @@ type SashResult struct {
 	Reset bool
 }
 
-func sashAnchor(c *ui.Context, rows bool, before float32) ui.Element {
+var sashLayer = s.Of(s.NoShrink(true), s.ZIndex(token.LayerSticky.Z()))
+
+func sashAnchor(rows bool, before func() float32) ui.Element {
 	size := token.SashSize.Px()
-	anchor := ui.Box(c).Shrink(0).ZIndex(token.LayerSticky.Z())
+	anchor := ui.Box().Style(sashLayer)
 	if rows {
-		return anchor.Height(size).FillWidth().Margin(-before, 0, before-size, 0)
+		anchor.Style(s.Height(size), s.Width(s.Fill))
+	} else {
+		anchor.Style(s.Width(size), s.Height(s.Fill))
 	}
-	return anchor.Width(size).FillHeight().Margin(0, before-size, 0, -before)
+	return anchor.Style(s.Margin(func() s.Edges {
+		b := before()
+		if rows {
+			return s.Pad(-b, 0, b-size, 0)
+		}
+		return s.Pad(0, b-size, 0, -b)
+	}))
 }
 
-func Sash(c *ui.Context, o SashOptions) (ui.Element, SashResult) {
-	p := token.Of(c)
-	cursor, back, forth := ui.CursorResizeColumn, ui.KeyLeft, ui.KeyRight
+func Sash(o SashOptions) ui.Element {
+	p := token.Of()
+	cursor, back, forth := s.CursorResizeColumn, ui.KeyLeft, ui.KeyRight
+	length := s.Width(token.SashSize.Px())
 	if o.Rows {
-		cursor, back, forth = ui.CursorResizeRow, ui.KeyUp, ui.KeyDown
+		cursor, back, forth = s.CursorResizeRow, ui.KeyUp, ui.KeyDown
+		length = s.Height(token.SashSize.Px())
 	}
-	sash := ui.Box(c).Absolute().Cursor(cursor).ZIndex(token.LayerSticky.Z()).Focusable().
+	held := ui.NewSignal(false)
+	lit := s.Background(p.Accent.Focus)
+	sash := ui.Box().Style(s.Position(s.Absolute), s.Cursor(cursor), s.ZIndex(token.LayerSticky.Z()), length,
+		s.Hover(lit), s.FocusVisible(lit), s.When(held, lit)).Focusable().
 		Role(ui.RoleSplitter).Label(o.Label).Tooltip(o.Label)
-	if o.Rows {
-		sash.Height(token.SashSize.Px())
-	} else {
-		sash.Width(token.SashSize.Px())
+	along := func(ev ui.PointerEvent) float32 {
+		if o.Rows {
+			return ev.Window.Y
+		}
+		return ev.Window.X
 	}
-	dx, dy, held := sash.Dragged()
-	if held || sash.Hovered() || sash.FocusVisible() {
-		sash.Background(p.Accent.Focus)
-	}
-	r := SashResult{Held: held, Reset: sash.DoubleClicked()}
-	switch {
-	case held && o.Rows:
-		r.Delta = dy
-	case held:
-		r.Delta = dx
-	}
+	var last float32
+	sash.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Button != 0:
+		case ev.Kind == ui.PointerPress && ev.Clicks == 2:
+			o.OnResize(SashResult{Reset: true})
+		case ev.Kind == ui.PointerPress:
+			last = along(ev)
+			held.Set(true)
+			o.OnResize(SashResult{Held: true})
+		case ev.Kind == ui.PointerMove && held.Peek():
+			at := along(ev)
+			d := at - last
+			last = at
+			if d != 0 {
+				o.OnResize(SashResult{Held: true, Delta: d})
+			}
+		case (ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel) && held.Peek():
+			held.Set(false)
+			o.OnResize(SashResult{})
+		}
+	})
 	step := token.SashKeyStep.Px()
-	if sash.Shortcut(0, back) {
-		r.Delta -= step
-	}
-	if sash.Shortcut(0, forth) {
-		r.Delta += step
-	}
-	if sash.Shortcut(0, ui.KeyEnter) {
-		r.Reset = true
-	}
-	return sash, r
+	sash.OnShortcut(0, back, func() { o.OnResize(SashResult{Delta: -step}) })
+	sash.OnShortcut(0, forth, func() { o.OnResize(SashResult{Delta: step}) })
+	sash.OnShortcut(0, ui.KeyEnter, func() { o.OnResize(SashResult{Reset: true}) })
+	return sash
 }

@@ -39,12 +39,39 @@ func Zoom(level int) float32 {
 
 func (w *Workspace) configure(st *editor.State, path string) {
 	w.ConfigureEditor(st, path)
-	st.OnInput = func(ev ui.InputEvent) bool { return w.editorPointer(st, ev) || w.editorInput(ev) }
-	st.OnDefinition = nil
-	if w.hasSymbolProviders(st) {
-		st.OnDefinition = func(int) { w.goToDefinition(st) }
+	st.OnInput = func(ev editor.InputEvent) bool {
+		return w.editorPointer(st, ev) || w.editorInput(ev) || w.keepEscapeFocus(st, ev)
 	}
+	st.OnDefinition = w.definitionHandler(st)
 	st.ContextMenu = w.editorMenu
+}
+
+func (w *Workspace) definitionHandler(st *editor.State) func(int) {
+	if !w.hasSymbolProviders(st) {
+		return nil
+	}
+	return func(int) { w.goToDefinition(st) }
+}
+
+func (w *Workspace) bindDefinition(st *editor.State) {
+	if has := w.hasSymbolProviders(st); has != (st.OnDefinition != nil) {
+		st.OnDefinition = w.definitionHandler(st)
+		st.Refresh()
+	}
+}
+
+func (w *Workspace) watchReconfigure() {
+	ui.Watch(w.config.Get, func(rev, prev int) {
+		if rev == prev {
+			return
+		}
+		for _, t := range w.tabs() {
+			if t.Editor != nil {
+				w.configure(t.Editor, t.Path)
+				t.Editor.Refresh()
+			}
+		}
+	})
 }
 
 func (w *Workspace) ConfigureEditor(st *editor.State, path string) {
@@ -84,7 +111,6 @@ func (w *Workspace) ConfigureDiff(d *editor.DiffState, path string) {
 	w.ConfigureEditor(&st, path)
 	d.Font, d.LineHeight, d.TabSize = st.Font, st.LineHeight, st.TabSize
 	d.Wrap, _ = w.wrapping(true, path)
-	w.trackDiff(path)
 	d.ScrollPastEnd = !st.NoScrollPastEnd
 	d.Bindings = slices.Concat(withoutHostCommands, w.env.Keys.Current.EditorBindings())
 	d.RenderFindBar = findwidget.ForEditor(nil, w.search.widget)

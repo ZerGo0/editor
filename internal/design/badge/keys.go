@@ -4,12 +4,20 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
 	modifierGlyphs = "⌘⇧⌥⌃"
 	controlGlyph   = "⌃"
+)
+
+var (
+	keysShape  = s.Of(s.Gap(token.GapInline.Px()), s.Align(s.Center), s.NoShrink(true))
+	chordShape = s.Of(s.Gap(token.GapTight.Px()), s.Align(s.Center))
+	capShape   = s.Of(s.Height(token.KeyCapHeight.Px()), s.MinWidth(token.KeyCapMinWidth.Px()), s.Padding(0, token.PadKeyX.Px()), s.Radius(token.RadiusControl.Px()),
+		s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(token.BorderWidth.Px(), token.BorderWidth.Px(), token.KeyCapBottomWidth.Px(), token.BorderWidth.Px()))
 )
 
 func KeyCaps(keys string) [][]string {
@@ -27,20 +35,18 @@ func KeyCaps(keys string) [][]string {
 	return chords
 }
 
-func Keys(c *ui.Context, keys string) ui.Element {
-	p := token.Of(c)
-	return ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Shrink(0).Label(keys).Children(func() {
+func Keys(keys string) ui.Element {
+	p := token.Of()
+	return ui.Row().Style(keysShape).Label(keys).Children(func() {
 		for _, chord := range KeyCaps(keys) {
-			ui.Row(c).Gap(token.GapTight.Px()).AlignItems(ui.Center).AccessHidden(true).Children(func() {
+			ui.Row().Style(chordShape).AccessHidden(true).Children(func() {
 				for _, k := range chord {
-					ui.Row(c).Height(token.KeyCapHeight.Px()).MinWidth(token.KeyCapMinWidth.Px()).Padding(0, token.PadKeyX.Px()).Radius(token.RadiusControl.Px()).
-						AlignItems(ui.Center).Justify(ui.Center).Background(p.Key.Background).Border(token.BorderWidth.Px(), p.Key.Border).
-						BorderWidth(token.BorderWidth.Px(), token.BorderWidth.Px(), token.KeyCapBottomWidth.Px(), token.BorderWidth.Px()).Children(func() {
+					ui.Row().Style(capShape, s.Background(p.Key.Background), s.BorderColor(p.Key.Border)).Children(func() {
 						glyph := token.TextCaption.WholeText
 						if k == controlGlyph {
 							glyph = token.TextCaption.WholeGlyphDropped
 						}
-						glyph(c, k).TextColor(p.Key.Text).SingleLine()
+						glyph(k).Style(s.TextColor(p.Key.Text), s.SingleLine(true))
 					})
 				}
 			})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -203,7 +204,7 @@ func TestDroppingFilesOnTheEditorOpensThem(t *testing.T) {
 	b := newMouseBed(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
 	b.open("a.txt")
 	r := b.editorRects()[0]
-	if !b.tt.DropFiles(r.X+r.W*dropAreaMid, r.Y+r.H*dropAreaMid, filepath.Join(b.root, "b.txt")) {
+	if !b.tt.DropFiles(ui.Point{X: r.X + r.W*dropAreaMid, Y: r.Y + r.H*dropAreaMid}, filepath.Join(b.root, "b.txt")) {
 		t.Fatal("the editor area did not take the files")
 	}
 	b.tt.Frame()
@@ -225,7 +226,7 @@ func TestDroppingAFolderOnTheEditorOpensTheFolder(t *testing.T) {
 	}
 	r := b.editorRects()[0]
 	sub := filepath.Join(b.root, "sub")
-	if !b.tt.DropFiles(r.X+r.W*dropAreaMid, r.Y+r.H*dropAreaMid, sub) {
+	if !b.tt.DropFiles(ui.Point{X: r.X + r.W*dropAreaMid, Y: r.Y + r.H*dropAreaMid}, sub) {
 		t.Fatal("the editor area did not take the folder")
 	}
 	b.tt.Frame()

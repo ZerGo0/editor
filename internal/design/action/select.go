@@ -3,6 +3,7 @@ package action
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,65 +13,77 @@ type Option[T comparable] struct {
 }
 
 type SelectOptions struct {
-	Disabled bool
+	Disabled func() bool
 	ID       string
 	Width    token.Size
 }
 
-func Select[T comparable](c *ui.Context, label string, selected *T, options []Option[T], o SelectOptions) ui.Element {
-	p := token.Of(c)
-	sel := ui.SelectBase(c.Key(keyOf(o.ID, label)), selected)
-	current := ""
-	for _, opt := range options {
-		if opt.Value == *selected {
-			current = opt.Label
-		}
-	}
-	if sel.Open() && !c.WindowActive() {
-		sel.SetOpen(false)
-	}
-	trigger := selectTrigger(c, sel.Trigger, label, current, sel.Open(), o)
-	sel.Popup(func(panel ui.Element) {
-		panel.Margin(token.OffsetPopover.Px(), 0, 0, 0).Padding(token.PadPopover.Px()).Radius(token.RadiusPopover.Px()).Background(p.Layer.Menu).
-			Border(token.BorderWidth.Px(), p.Menu.Border).ZIndex(token.LayerPopover.Z())
-		token.ElevationPopover.Apply(panel, p)
-		ui.Scroll(c).MaxHeight(token.RowHeight.Px() * token.QuickInputRows).Shrink(1).MinHeight(0).Children(func() {
-			for _, opt := range options {
-				item := sel.Item(opt.Value).Height(token.RowHeight.Px()).Padding(0, token.PadControlX.Px()).AlignItems(ui.Center).Radius(token.RadiusInline.Px())
-				color := p.Text.Primary
-				if item.Highlighted() {
-					item.Background(p.Menu.Selection)
-					color = p.Menu.SelectionText
-				}
-				item.Children(func() {
-					token.TextBody.Apply(ui.Text(c, opt.Label)).TextColor(color).SingleLine()
-				})
+var (
+	selectPlacement = ui.Placement{Offset: token.OffsetPopover.Px()}
+	triggerShape    = s.Of(s.Height(token.ControlHeight.Px()), s.Padding(0, token.PadControlEnd.Px(), 0, token.PadControlX.Px()), s.Gap(token.GapInline.Px()),
+		s.Align(s.Center), s.Radius(token.RadiusControl.Px()), s.BorderWidth(token.BorderWidth.Px()), s.NoShrink(true))
+	optionShape = s.Of(s.Height(token.RowHeight.Px()), s.Padding(0, token.PadControlX.Px()), s.Align(s.Center), s.Radius(token.RadiusInline.Px()))
+)
+
+func Select[T comparable, L []Option[T] | func() []Option[T]](label string, selected *ui.Signal[T], options L, o SelectOptions) ui.Element {
+	p := token.Of()
+	list := optionList[T](options)
+	open := ui.NewSignal(false)
+	closeWhenInactive(open)
+	sel := ui.SelectBaseOpen(selected, open)
+	current := func() string {
+		v := selected.Get()
+		for _, opt := range list() {
+			if opt.Value == v {
+				return opt.Label
 			}
+		}
+		return ""
+	}
+	trigger := selectTrigger(sel.Trigger.Key(keyOf(o.ID, label)), label, o, s.When(open, s.BorderColor(p.Accent.Focus)), func() { selectValue(p, current) })
+	option := s.Of(optionShape, s.TextColor(p.Text.Primary), s.Focused(s.Background(p.Menu.Selection), s.TextColor(p.Menu.SelectionText)))
+	sel.Popup(func(panel ui.Element) {
+		panel.Style(s.Padding(token.PadPopover.Px()), s.Radius(token.RadiusPopover.Px()), s.Background(p.Layer.Menu),
+			s.BorderWidth(token.BorderWidth.Px()), s.BorderColor(p.Menu.Border), s.ZIndex(token.LayerPopover.Z()), token.ElevationPopover.Attr(p))
+		ui.ScrollView().Style(s.MaxHeight(token.RowHeight.Px()*token.QuickInputRows), s.Shrink(1), s.MinHeight(0)).Children(func() {
+			ui.For(list, func(opt Option[T]) T { return opt.Value }, func(opt Option[T]) {
+				sel.Item(opt.Value).Style(option).Children(func() {
+					ui.Text(opt.Label).Style(token.TextBody.Attr(), s.SingleLine(true))
+				})
+			})
 		})
-	})
+	}, selectPlacement)
 	return trigger
 }
 
-func SelectButton(c *ui.Context, label, value string, o SelectOptions) ui.Element {
-	b := ui.ButtonBase(c.Key(keyOf(o.ID, label))).Role(ui.RolePopUpButton).Value(value)
-	return selectTrigger(c, b, label, value, false, o)
+func optionList[T comparable, L []Option[T] | func() []Option[T]](options L) func() []Option[T] {
+	if fn, ok := any(options).(func() []Option[T]); ok {
+		return fn
+	}
+	static := any(options).([]Option[T])
+	return func() []Option[T] { return static }
 }
 
-func selectTrigger(c *ui.Context, trigger ui.Element, label, current string, open bool, o SelectOptions) ui.Element {
-	p := token.Of(c)
-	border := p.Border.Input
-	if open {
-		border = p.Accent.Focus
-	}
-	trigger.Height(token.ControlHeight.Px()).Padding(0, token.PadControlEnd.Px(), 0, token.PadControlX.Px()).Gap(token.GapInline.Px()).
-		AlignItems(ui.Center).Radius(token.RadiusControl.Px()).Background(p.Layer.Input).Border(token.BorderWidth.Px(), border).
-		Label(label).Disabled(o.Disabled).Shrink(0)
+func SelectButton[V string | func() string](label string, value V, o SelectOptions) ui.Element {
+	p := token.Of()
+	b := ui.ButtonBase().Key(keyOf(o.ID, label)).Role(ui.RolePopUpButton).Value(value)
+	return selectTrigger(b, label, o, s.Attr{}, func() { selectValue(p, value) })
+}
+
+func selectTrigger(trigger ui.Element, label string, o SelectOptions, open s.Attr, value func()) ui.Element {
+	p := token.Of()
+	var width s.Attr
 	if o.Width.Px() > 0 {
-		trigger.Width(o.Width.Px())
+		width = s.Width(o.Width.Px())
 	}
-	trigger.Children(func() {
-		token.TextBody.Apply(ui.Text(c, current)).TextColor(p.Text.Primary).SingleLine().Grow(1).MinWidth(0)
-		ui.Icon(c, icons.ChevronDown).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Icon).Shrink(0)
+	trigger.Style(triggerShape, s.Background(p.Layer.Input), s.BorderColor(p.Border.Input), open, width).Label(label)
+	disable(trigger, o.Disabled)
+	return trigger.Children(func() {
+		value()
+		ui.Icon(icons.ChevronDown).Style(glyphShape, s.TextColor(p.Icon), s.NoShrink(true))
 	})
-	return trigger
+}
+
+func selectValue[V string | func() string](p *token.Palette, text V) {
+	ui.Text(text).Style(token.TextBody.Attr(), s.TextColor(p.Text.Primary), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/viewer"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 const (
@@ -24,8 +24,6 @@ const (
 
 type viewerState struct {
 	open   map[*layout.Tab]*viewer.State
-	shown  map[*layout.Tab]bool
-	drawn  map[*layout.Tab]bool
 	asText map[string]bool
 }
 
@@ -41,8 +39,6 @@ func (s fileStamp) same(o fileStamp) bool {
 func newViewerState() viewerState {
 	return viewerState{
 		open:   map[*layout.Tab]*viewer.State{},
-		shown:  map[*layout.Tab]bool{},
-		drawn:  map[*layout.Tab]bool{},
 		asText: map[string]bool{},
 	}
 }
@@ -76,7 +72,7 @@ func loadFile(path string, asText bool) (*document.Document, viewer.Kind, fileSt
 	return d, viewer.None, fileStamp{}, err
 }
 
-func (w *Workspace) viewerContent(c *ui.Context, g *layout.Group, tab *layout.Tab, e *docEntry) {
+func (w *Workspace) viewerContent(g *layout.Group, tab *layout.Tab, e *docEntry) {
 	v := w.viewers.open[tab]
 	if v == nil {
 		path := tab.Path
@@ -84,15 +80,14 @@ func (w *Workspace) viewerContent(c *ui.Context, g *layout.Group, tab *layout.Ta
 		opts.OpenAsText = func() { w.openAsText(path) }
 		opened, err := viewer.Open(w, path, e.kind, opts)
 		if err != nil {
-			w.openFailed(c, path, err)
+			w.openFailed(path, err)
 			return
 		}
 		v = opened
 		w.viewers.open[tab] = v
 	}
-	w.viewers.drawn[tab] = true
-	v.View(c.Key(tab.ID)).Grow(1).FillWidth()
-	w.focusContent(c, g, tab, v.Handle())
+	v.View().Style(s.Grow(1), s.Width(s.Fill)).Key(tab.ID)
+	w.focusContent(g, tab, v.Focus, v.FocusWithin)
 }
 
 func (w *Workspace) openAsText(path string) {
@@ -110,8 +105,6 @@ func (w *Workspace) dropViewer(t *layout.Tab) {
 		v.Close()
 	}
 	delete(w.viewers.open, t)
-	delete(w.viewers.shown, t)
-	delete(w.viewers.drawn, t)
 }
 
 func (w *Workspace) dropUnusedViewers(open map[string]bool) {
@@ -129,17 +122,6 @@ func (w *Workspace) dropUnusedViewers(open map[string]bool) {
 			delete(w.viewers.asText, p)
 		}
 	}
-}
-
-func (w *Workspace) endViewerFrame() {
-	vs := &w.viewers
-	for t := range vs.shown {
-		if v := vs.open[t]; v != nil && !vs.drawn[t] {
-			v.Pause()
-		}
-	}
-	vs.shown, vs.drawn = vs.drawn, vs.shown
-	clear(vs.drawn)
 }
 
 func (w *Workspace) reloadViewers(dir string) {
@@ -198,7 +180,7 @@ func (w *Workspace) openPreview(g *layout.Group) {
 			w.setNotice(noPreviewNotice)
 			return
 		}
-		w.virtual[p] = &virtualTab{title: previewTitlePrefix + filepath.Base(path), view: func(c *ui.Context) { pv.View(c).Grow(1).FillWidth() }, close: pv.Close}
+		w.virtual[p] = &virtualTab{title: previewTitlePrefix + filepath.Base(path), view: func() { pv.View().Style(s.Grow(1), s.Width(s.Fill)) }, close: pv.Close}
 	}
 	if g == nil {
 		g = w.sideGroup()

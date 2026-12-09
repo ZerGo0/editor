@@ -4,7 +4,7 @@ import "github.com/egoist/mygo/ui"
 
 type Keys struct {
 	Observe func(ev ui.InputEvent)
-	Handle  func(c *ui.Context)
+	Handle  func()
 }
 
 func (k Keys) Watch(back ui.Element) ui.Element {
@@ -14,8 +14,8 @@ func (k Keys) Watch(back ui.Element) ui.Element {
 	return back.ObserveInput(k.Observe)
 }
 
-func (k Keys) Run(c *ui.Context) {
+func (k Keys) Run() {
 	if k.Handle != nil {
-		k.Handle(c)
+		k.Handle()
 	}
 }

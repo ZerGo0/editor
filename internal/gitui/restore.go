@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/git"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -43,7 +42,7 @@ func parseDiffID(id string) (diffSource, bool) {
 	return diffSource{kind: diffKind(kind), rev: parts[1], oldPath: parts[2], path: parts[3]}, true
 }
 
-func (g *Git) restoreDiff(id, _ string) (func(c *ui.Context), bool) {
+func (g *Git) restoreDiff(id, _ string) (func(), bool) {
 	src, ok := parseDiffID(id)
 	if !ok {
 		return nil, false
@@ -51,7 +50,7 @@ func (g *Git) restoreDiff(id, _ string) (func(c *ui.Context), bool) {
 	return g.diffTabFor(src).view, true
 }
 
-func (g *Git) restoreGroup(id, _ string) (func(c *ui.Context), bool) {
+func (g *Git) restoreGroup(id, _ string) (func(), bool) {
 	for gr, name := range groupIDs {
 		if id == changesViewPrefix+name {
 			t := g.patchTabFor(id, groupTitles[gr])
@@ -62,7 +61,7 @@ func (g *Git) restoreGroup(id, _ string) (func(c *ui.Context), bool) {
 	return nil, false
 }
 
-func (g *Git) restoreCommit(id, title string) (func(c *ui.Context), bool) {
+func (g *Git) restoreCommit(id, title string) (func(), bool) {
 	oid, _ := strings.CutPrefix(id, commitViewPrefix)
 	if oid == "" {
 		return nil, false
@@ -72,7 +71,7 @@ func (g *Git) restoreCommit(id, title string) (func(c *ui.Context), bool) {
 	return t.render, true
 }
 
-func (g *Git) restoreHistory(id, _ string) (func(c *ui.Context), bool) {
+func (g *Git) restoreHistory(id, _ string) (func(), bool) {
 	rel, _ := strings.CutPrefix(id, historyViewPrefix)
 	if rel == "" {
 		return nil, false
@@ -80,7 +79,7 @@ func (g *Git) restoreHistory(id, _ string) (func(c *ui.Context), bool) {
 	return g.historyView(id, rel), true
 }
 
-func (g *Git) restoreLines(id, title string) (func(c *ui.Context), bool) {
+func (g *Git) restoreLines(id, title string) (func(), bool) {
 	rest, _ := strings.CutPrefix(id, linesViewPrefix)
 	i := strings.LastIndex(rest, ":")
 	if i <= 0 {

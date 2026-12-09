@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/picker"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,76 +21,99 @@ var galleryScopes = []string{"All", "Files", "Symbols", "Text", "Actions"}
 var galleryPickerTabs = []picker.Tab{{Title: "All"}, {Title: "Actions"}, {Title: "Files"}, {Title: "Text"}}
 
 type featureState struct {
-	scope, layout int
-	rows          ui.ListState
-	row           int
-	pickerTab     int
-	pickerRows    picker.ResultsState
-	fileOpen      bool
-	fileViewed    bool
+	scope, layout, row, pickerTab *ui.Signal[int]
+	pickerRows                    *picker.ResultsState
+	fileOpen, fileViewed          *ui.Signal[bool]
 }
 
-func galleryFeatures(c *ui.Context, g *gallery) {
+func newFeatureState() featureState {
+	rows := picker.NewResultsState()
+	rows.Clamp(galleryPickerRows)
+	return featureState{scope: ui.NewSignal(0), layout: ui.NewSignal(0), row: ui.NewSignal(0), pickerTab: ui.NewSignal(0),
+		pickerRows: rows, fileOpen: ui.NewSignal(true), fileViewed: ui.NewSignal(false)}
+}
+
+var galleryFlatRows = []list.Item{
+	{Label: "Waiting for My Review", Strong: true, Branch: true, Open: true, Count: 2},
+	{Label: "Fix the layout", Depth: 1, Description: "#12 · 3h ago", Leading: galleryPRIcon, Trailing: galleryPRTrailing},
+	{Label: "Add caching", Depth: 1, Description: "#31 · 1d ago", Leading: galleryPRIcon, Trailing: galleryPRTrailing},
+	{Label: "internal/design", Strong: true, Branch: true, Open: true, Count: 3},
+	{Depth: 1, Rich: galleryMatch, Description: "gallery.go:42"},
+}
+
+var (
+	galleryScopeRow = style.Of(style.Width(style.Fill), style.Gap(token.GapInline.Px()), style.Wrap(true))
+	galleryIconSize = style.Of(style.Width(token.IconSize.Px()), style.Height(token.IconSize.Px()), style.NoShrink(true))
+	gallerySmallIco = style.Of(style.Width(token.IconSizeSmall.Px()), style.Height(token.IconSizeSmall.Px()), style.NoShrink(true))
+)
+
+func galleryFeatures(g *gallery) {
 	f := &g.features
-	f.rows.Selected = &f.row
-	gallerySection(c, "Scope chips and flat trees", func() {
-		ui.Row(c).FillWidth().Gap(token.GapInline.Px()).Wrap().Role(ui.RoleTabList).Label("Search scope").Children(func() {
+	gallerySection("Scope chips and flat trees", func() {
+		ui.Row().Style(galleryScopeRow).Role(ui.RoleTabList).Label("Search scope").Children(func() {
 			for i, name := range galleryScopes {
 				count := ""
 				if name == "Text" {
 					count = "12"
 				}
-				if action.Chip(c, name, action.ChipOptions{Active: i == f.scope, Count: count, ID: "gallery-scope-" + name}).Clicked() {
-					f.scope = i
-				}
+				action.Chip(name, action.ChipOptions{Active: func() bool { return f.scope.Get() == i }, Count: count, ID: "gallery-scope-" + name}).
+					OnClick(func() { f.scope.Set(i) })
 			}
 		})
-		rows := []list.Item{
-			{Label: "Waiting for My Review", Strong: true, Branch: true, Open: true, Count: 2},
-			{Label: "Fix the layout", Depth: 1, Description: "#12 · 3h ago", Leading: galleryPRIcon, Trailing: galleryPRTrailing},
-			{Label: "Add caching", Depth: 1, Description: "#31 · 1d ago", Leading: galleryPRIcon, Trailing: galleryPRTrailing},
-			{Label: "internal/design", Strong: true, Branch: true, Open: true, Count: 3},
-			{Depth: 1, Rich: galleryMatch, Description: "gallery.go:42"},
-		}
-		ui.Column(c).FillWidth().Height(token.RowHeight.Px() * float32(len(rows))).Children(func() {
-			list.View(c, &f.rows, len(rows), list.ViewOptions{Label: "Results", Tree: true}, func(i int) list.Item { return rows[i] })
+		galleryRows(len(galleryFlatRows), func() {
+			list.View(rowIndexes(len(galleryFlatRows)), rowKey, list.ViewOptions[int, int]{Label: "Results", Tree: true, Select: f.row},
+				func(i int) list.Item { return galleryFlatRows[i] })
 		})
 	})
-	gallerySection(c, "Detail page parts", func() {
-		Inline(c, token.GapControl, func() {
-			action.Segmented(c, "Diff layout", &f.layout, []string{"Split", "Unified"}, action.SegmentedOptions{})
-			badge.Tag(c, "bug", badge.TagOptions{Hex: "d73a4a"})
-			badge.Tag(c, "docs", badge.TagOptions{Hex: "0075ca"})
-			badge.Tag(c, "Merged", badge.TagOptions{Tone: token.ToneInfo})
+	gallerySection("Detail page parts", func() {
+		Inline(token.GapControl, func() {
+			action.Segmented("Diff layout", f.layout, []string{"Split", "Unified"}, action.SegmentedOptions{})
+			badge.Tag("bug", badge.TagOptions{Hex: "d73a4a"})
+			badge.Tag("docs", badge.TagOptions{Hex: "0075ca"})
+			badge.Tag("Merged", badge.TagOptions{Tone: token.ToneInfo})
 		})
-		detail.Card(c, "Checks", detail.CardOptions{Count: 2}, func() {
-			detail.Property(c, "Labels", func(c *ui.Context) { badge.Tag(c, "bug", badge.TagOptions{Hex: "d73a4a"}) }, func(c *ui.Context) {
-				action.Button(c, "Edit Labels", action.ButtonOptions{Small: true})
+		detail.Card("Checks", detail.CardOptions{Count: 2}, func() {
+			detail.Property("Labels", func() { badge.Tag("bug", badge.TagOptions{Hex: "d73a4a"}) }, func() {
+				action.Button("Edit Labels", action.ButtonOptions{Small: true})
 			})
-			detail.Comment(c, detail.CommentOptions{Author: "Ada Lovelace", Verb: "commented", Time: "1h ago"}, func() { Text(c, "Looks good to me.", token.TextBody) })
-			detail.Activity(c, "Grace Hopper", "closed this pull request", "2h ago")
+			detail.Comment(detail.CommentOptions{Author: "Ada Lovelace", Verb: "commented", Time: "1h ago"}, func() { Text("Looks good to me.", token.TextBody) })
+			detail.Activity("Grace Hopper", "closed this pull request", "2h ago")
 		})
-		feedback.Empty(c, feedback.EmptyOptions{Icon: icons.Github, Title: "Sign in to GitHub", Message: "Run this command in a terminal, then check again:",
+		feedback.Empty(feedback.EmptyOptions{Icon: icons.Github, Title: "Sign in to GitHub", Message: "Run this command in a terminal, then check again:",
 			Code: "gh auth login", Action: "Check Again", OnAction: func() {}, Link: "Copy Command", OnLink: func() {}})
 	})
-	gallerySection(c, "File diff header", func() {
+	gallerySection("File diff header", func() {
 		for _, h := range galleryFileHeaders {
 			o := h
-			o.Open = f.fileOpen
-			o.OnToggle = func() { f.fileOpen = !f.fileOpen }
-			o.Viewed, o.OnViewed = f.fileViewed, func(on bool) { f.fileViewed = on }
-			o.Actions = func(c *ui.Context) {
-				action.IconButton(c, icons.Plus, "Stage Changes", action.IconOptions{})
-				action.IconButton(c, icons.File, "Open File", action.IconOptions{})
+			o.Open = f.fileOpen.Get
+			o.OnToggle = func() { f.fileOpen.Set(!f.fileOpen.Peek()) }
+			o.Viewed, o.OnViewed = f.fileViewed.Get, f.fileViewed.Set
+			o.Actions = func() {
+				action.IconButton(icons.Plus, "Stage Changes", action.IconOptions{})
+				action.IconButton(icons.File, "Open File", action.IconOptions{})
 			}
-			filediff.Header(c, o)
+			filediff.Header(o)
 		}
 	})
-	gallerySection(c, "Search popup parts", func() {
-		picker.Tabs(c, "Search scope", &f.pickerTab, galleryPickerTabs)
-		picker.Results(c, &f.pickerRows, galleryPickerRows, picker.ResultsOptions{Label: "Gallery results", Rows: galleryPickerRowCount})
+	gallerySection("Search popup parts", func() {
+		picker.Tabs("Search scope", f.pickerTab, galleryPickerTabs)
+		picker.Results(f.pickerRows, picker.ResultsOptions{Label: "Gallery results", Rows: galleryPickerRowCount})
 	})
 }
+
+func galleryRows(n int, body func()) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(token.RowHeight.Px()*float32(n))).Children(body)
+}
+
+func rowIndexes(n int) []int {
+	rows := make([]int, n)
+	for i := range rows {
+		rows[i] = i
+	}
+	return rows
+}
+
+func rowKey(i int) int { return i }
 
 var galleryFileHeaders = []filediff.HeaderOptions{
 	{Path: "internal/design/filediff/header.go", Status: token.GitModified, Adds: 24, Dels: 6},
@@ -104,16 +128,16 @@ var galleryPickerRows = []picker.Row{
 	{Item: list.Item{Label: "Go Back", Icon: icons.ArrowLeft}, Keys: "⌃-"},
 }
 
-func galleryPRIcon(c *ui.Context) {
-	ui.Icon(c, icons.PullRequest).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(token.Of(c).Tone(token.ToneSuccess)).Shrink(0)
+func galleryPRIcon() {
+	ui.Icon(icons.PullRequest).Style(galleryIconSize, style.TextColor(token.Of().Tone(token.ToneSuccess)))
 }
 
-func galleryPRTrailing(c *ui.Context) {
-	badge.Tag(c, "draft", badge.TagOptions{})
-	ui.Icon(c, icons.Check).Size(token.IconSizeSmall.Px(), token.IconSizeSmall.Px()).TextColor(token.Of(c).Tone(token.ToneSuccess)).Shrink(0)
-	badge.Avatar(c, "Ada Lovelace", token.AvatarSize)
+func galleryPRTrailing() {
+	badge.Tag("draft", badge.TagOptions{})
+	ui.Icon(icons.Check).Style(gallerySmallIco, style.TextColor(token.Of().Tone(token.ToneSuccess)))
+	badge.Avatar("Ada Lovelace", token.AvatarSize)
 }
 
 func galleryMatch(s list.Style) []ui.Span {
-	return []ui.Span{{Text: "func ", Color: s.Text}, {Text: "Gallery", Color: s.Text, Weight: token.WeightBold}, {Text: "(c *ui.Context)", Color: s.Text}}
+	return []ui.Span{{Text: "func ", Style: style.TextColor(s.Text)}, {Text: "Gallery", Style: style.Of(style.TextColor(s.Text), style.FontWeight(style.Weight(token.WeightBold)))}, {Text: "(c *ui.Context)", Style: style.TextColor(s.Text)}}
 }

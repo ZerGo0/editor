@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	blockSize     = 64 << 10
-	cacheBlocks   = 256
-	directReadMin = 4 * blockSize
+	blockSize     = 16 << 10
+	cacheBlocks   = 1024
+	directReadMin = 256 << 10
 )
 
 var errChanged = errors.New("file changed on disk")

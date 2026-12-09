@@ -51,10 +51,10 @@ type unicodeView struct {
 	config   unicodeConfig
 }
 
-func (w *Workspace) decorateCode(c *ui.Context, tab *layout.Tab) {
+func (w *Workspace) decorateCode(tab *layout.Tab) {
 	st := tab.Editor
-	brackets, bracketsChanged := w.colorBrackets(c, tab)
-	marks, marksChanged := w.markUnicode(c, st)
+	brackets, bracketsChanged := w.colorBrackets(tab)
+	marks, marksChanged := w.markUnicode(st)
 	if !bracketsChanged && !marksChanged {
 		return
 	}
@@ -78,7 +78,7 @@ func keepReplacements(rs []editor.Replacement, keep func(editor.Replacement) boo
 	return out
 }
 
-func (w *Workspace) unicodeConfig(c *ui.Context, st *editor.State) unicodeConfig {
+func (w *Workspace) unicodeConfig(st *editor.State) unicodeConfig {
 	s := w.settings
 	cfg := unicodeConfig{
 		control:   s.Bool(settings.ControlCharacters),
@@ -87,8 +87,8 @@ func (w *Workspace) unicodeConfig(c *ui.Context, st *editor.State) unicodeConfig
 		nonBasic:  s.String(settings.UnicodeNonBasicASCII) == settings.UnicodeOn,
 		allowed:   string(s.JSON(settings.UnicodeAllowedChars)),
 		locales:   string(s.JSON(settings.UnicodeAllowedLocale)),
-		font:      st.Font,
-		dark:      token.Of(c).Dark,
+		font:      ui.Font{Family: st.Font.Family, Size: st.Font.Size, Weight: st.Font.Weight, Italic: st.Font.Italic, Features: st.Font.Features},
+		dark:      token.Of().Dark,
 	}
 	if lang := st.Buffer.Language(); lang == nil || proseLanguages[lang.Name] {
 		cfg.invisible, cfg.ambiguous = false, false
@@ -96,12 +96,12 @@ func (w *Workspace) unicodeConfig(c *ui.Context, st *editor.State) unicodeConfig
 	return cfg
 }
 
-func (w *Workspace) markUnicode(c *ui.Context, st *editor.State) ([]editor.Replacement, bool) {
+func (w *Workspace) markUnicode(st *editor.State) ([]editor.Replacement, bool) {
 	u := &w.unicode
 	if u.views == nil {
 		u.views, u.widths = map[*editor.State]unicodeView{}, map[unicodeWidthKey]float32{}
 	}
-	cfg := w.unicodeConfig(c, st)
+	cfg := w.unicodeConfig(st)
 	if !cfg.control && !cfg.invisible && !cfg.ambiguous && !cfg.nonBasic {
 		if _, ok := u.views[st]; ok {
 			delete(u.views, st)
@@ -118,7 +118,7 @@ func (w *Workspace) markUnicode(c *ui.Context, st *editor.State) ([]editor.Repla
 	}
 	v = unicodeView{version: version, config: cfg, from: max(0, first-unicodeMargin), to: last + unicodeMargin}
 	u.views[st] = v
-	o := u.options(cfg, func(tag string) []string { return systemLanguages(c, tag, w.win != nil) })
+	o := u.options(cfg, func(tag string) []string { return systemLanguages(tag, w.win != nil) })
 	snap := buf.Snapshot()
 	var marks []unicodehighlight.Mark
 	for line := v.from; line <= min(v.to, snap.LineCount()-1); line++ {
@@ -126,7 +126,7 @@ func (w *Workspace) markUnicode(c *ui.Context, st *editor.State) ([]editor.Repla
 	}
 	rs := make([]editor.Replacement, 0, len(marks))
 	for _, m := range marks {
-		rs = append(rs, u.replacement(c, m, cfg.font))
+		rs = append(rs, u.replacement(m, cfg.font))
 	}
 	return rs, true
 }
@@ -154,7 +154,8 @@ func allowedCharacters(raw string) map[rune]bool {
 	return out
 }
 
-func systemLanguages(c *ui.Context, tag string, attached bool) []string {
+func systemLanguages(tag string, attached bool) []string {
+	c := ui.Current()
 	switch {
 	case tag == appLocale:
 		return []string{c.Locale()}
@@ -180,7 +181,7 @@ func allowedLanguages(raw string, system func(tag string) []string) []string {
 	return out
 }
 
-func (u *unicodeState) replacement(c *ui.Context, m unicodehighlight.Mark, font ui.Font) editor.Replacement {
+func (u *unicodeState) replacement(m unicodehighlight.Mark, font ui.Font) editor.Replacement {
 	text, sample, tone := string(m.Rune), string(m.Rune), token.ToneWarning
 	switch m.Kind {
 	case unicodehighlight.Control:
@@ -192,12 +193,12 @@ func (u *unicodeState) replacement(c *ui.Context, m unicodehighlight.Mark, font 
 	key := unicodeWidthKey{sample, font}
 	width, ok := u.widths[key]
 	if !ok {
-		width = float32(math.Ceil(float64(badge.CodeMarkWidth(c, sample, font))))
+		width = float32(math.Ceil(float64(badge.CodeMarkWidth(sample, font))))
 		u.widths[key] = width
 	}
 	label := unicodehighlight.Describe(m)
 	return editor.Replacement{Start: m.Start, End: m.End, Width: width, Label: label,
-		Content: func(c *ui.Context, e ui.Element, _ editor.Replacement) {
-			badge.CodeMark(c, e, text, badge.CodeMarkOptions{Font: font, Tone: tone, Tooltip: label})
+		Content: func(e ui.Element, _ editor.Replacement) {
+			badge.CodeMark(e, text, badge.CodeMarkOptions{Font: font, Tone: tone, Tooltip: label})
 		}}
 }

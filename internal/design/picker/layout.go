@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,19 +21,21 @@ type Layout struct {
 type handle struct {
 	name   string
 	x, y   float32
-	cursor ui.Cursor
+	cursor s.CursorShape
 }
 
 var handles = [...]handle{
-	{"Top", 0, -1, ui.CursorResizeNS},
-	{"Bottom", 0, 1, ui.CursorResizeNS},
-	{"Left", -1, 0, ui.CursorResizeEW},
-	{"Right", 1, 0, ui.CursorResizeEW},
-	{"Top Left", -1, -1, ui.CursorResizeNWSE},
-	{"Bottom Right", 1, 1, ui.CursorResizeNWSE},
-	{"Top Right", 1, -1, ui.CursorResizeNESW},
-	{"Bottom Left", -1, 1, ui.CursorResizeNESW},
+	{"Top", 0, -1, s.CursorResizeNS},
+	{"Bottom", 0, 1, s.CursorResizeNS},
+	{"Left", -1, 0, s.CursorResizeEW},
+	{"Right", 1, 0, s.CursorResizeEW},
+	{"Top Left", -1, -1, s.CursorResizeNWSE},
+	{"Bottom Right", 1, 1, s.CursorResizeNWSE},
+	{"Top Right", 1, -1, s.CursorResizeNESW},
+	{"Bottom Left", -1, 1, s.CursorResizeNESW},
 }
+
+var handleShape = s.Of(s.Position(s.Absolute), s.ZIndex(token.LayerSticky.Z()))
 
 func whole(v float32) float32 { return float32(math.Round(float64(v))) }
 
@@ -51,7 +54,7 @@ func centered(v, win float32) float32 {
 	return v
 }
 
-func (l *Layout) frame(win ui.Rect) (w, h float32) {
+func (l Layout) frame(win ui.Size) (w, h float32) {
 	w, h = token.SearchPopupWidth.Px(), token.SearchPopupHeight.Px()
 	if l.Width > 0 {
 		w = float32(l.Width)
@@ -59,15 +62,16 @@ func (l *Layout) frame(win ui.Rect) (w, h float32) {
 	if l.Height > 0 {
 		h = float32(l.Height)
 	}
-	w, h = fit(w, token.SearchPopupMinWidth.Px(), win.W), fit(h, token.SearchPopupMinHeight.Px(), win.H)
-	return centered(w, win.W), centered(h, win.H)
+	w, h = fit(w, token.SearchPopupMinWidth.Px(), win.Width), fit(h, token.SearchPopupMinHeight.Px(), win.Height)
+	return centered(w, win.Width), centered(h, win.Height)
 }
 
-func (l *Layout) offset(win ui.Rect, w, h float32) (x, y float32) {
-	if win.W > 0 && win.H > 0 {
-		l.X, l.Y = int(within(float32(l.X), win.W, w)), int(within(float32(l.Y), win.H, h))
+func (l Layout) placed(win ui.Size) Layout {
+	if win.Width > 0 && win.Height > 0 {
+		w, h := l.frame(win)
+		l.X, l.Y = int(within(float32(l.X), win.Width, w)), int(within(float32(l.Y), win.Height, h))
 	}
-	return float32(l.X), float32(l.Y)
+	return l
 }
 
 func within(v, win, size float32) float32 {
@@ -75,67 +79,111 @@ func within(v, win, size float32) float32 {
 	return max(min(v, room), -room)
 }
 
-func (l *Layout) Grip(el ui.Element) {
-	if el.DoubleClicked() {
-		l.X, l.Y = 0, 0
-		return
-	}
-	if dx, dy, ok := el.Dragged(); ok {
-		l.X += int(whole(dx))
-		l.Y += int(whole(dy))
-	}
+func place(panel ui.Element, layout *ui.Signal[Layout], win ui.Reader[ui.Size]) {
+	placed := ui.NewMemo(func() Layout { return layout.Get().placed(win.Get()) })
+	ui.Watch(placed.Get, func(l, _ Layout) { layout.Set(l) })
+	panel.Style(
+		s.MaxWidth(func() float32 { w, _ := layout.Get().frame(win.Get()); return w }),
+		s.Height(func() float32 { _, h := layout.Get().frame(win.Get()); return h }),
+		s.Shrink(1), s.MinHeight(0),
+		s.X(func() float32 { return float32(placed.Get().X) }),
+		s.Y(func() float32 { return float32(placed.Get().Y) }),
+	)
 }
 
-func (l *Layout) previewHeight() float32 {
+func Grip(layout *ui.Signal[Layout], el ui.Element) ui.Element {
+	var last ui.Point
+	held := false
+	return el.KeepFocus().OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Button != 0:
+		case ev.Kind == ui.PointerPress && ev.Clicks == 2:
+			l := layout.Peek()
+			l.X, l.Y = 0, 0
+			layout.Set(l)
+			held = false
+		case ev.Kind == ui.PointerPress:
+			last, held = ev.Window, true
+		case ev.Kind == ui.PointerMove && held:
+			dx, dy := whole(ev.Window.X-last.X), whole(ev.Window.Y-last.Y)
+			last.X, last.Y = last.X+dx, last.Y+dy
+			l := layout.Peek()
+			l.X += int(dx)
+			l.Y += int(dy)
+			layout.Set(l)
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			held = false
+		}
+	})
+}
+
+func (l Layout) previewHeight() float32 {
 	if l.Preview > 0 {
 		return float32(l.Preview)
 	}
 	return token.SearchPreviewHeight.Px()
 }
 
-func (l *Layout) resize(win, panel ui.Rect, growW, growH float32) {
-	if growW != 0 {
-		l.Width = int(fit(whole(panel.W+growW), token.SearchPopupMinWidth.Px(), win.W))
+func (l Layout) resized(win ui.Size, panel ui.Rect, h handle, dx, dy float32) Layout {
+	if h.x != 0 {
+		l.Width = int(fit(whole(panel.W+h.x*dx*2), token.SearchPopupMinWidth.Px(), win.Width))
 	}
-	if growH != 0 {
-		l.Height = int(fit(whole(panel.H+growH), token.SearchPopupMinHeight.Px(), win.H))
+	if h.y != 0 {
+		l.Height = int(fit(whole(panel.H+h.y*dy*2), token.SearchPopupMinHeight.Px(), win.Height))
 	}
+	return l
 }
 
-func (l *Layout) resizePreview(current, results, dy float32) {
+func (l Layout) resizedPreview(current, results, dy float32) Layout {
 	lo := token.PaneMinHeight.Px()
 	hi := current + results - lo
 	l.Preview = int(max(min(whole(current-dy), hi), lo))
+	return l
 }
 
-func (l *Layout) sashes(c *ui.Context, win, panel ui.Rect) {
-	p := token.Of(c)
+func (h handle) place() s.Attr {
 	corner, thick := token.SashCorner.Px(), token.SashSize.Px()
+	var at []s.Attr
+	switch {
+	case h.x == 0:
+		at = append(at, s.Left(corner), s.Right(corner), s.Height(thick))
+	case h.y == 0:
+		at = append(at, s.Top(corner), s.Bottom(corner), s.Width(thick))
+	default:
+		at = append(at, s.Width(corner), s.Height(corner))
+	}
+	if h.x < 0 {
+		at = append(at, s.Left(0))
+	} else if h.x > 0 {
+		at = append(at, s.Right(0))
+	}
+	if h.y < 0 {
+		at = append(at, s.Top(0))
+	} else if h.y > 0 {
+		at = append(at, s.Bottom(0))
+	}
+	return s.Of(at...)
+}
+
+func sashes(layout *ui.Signal[Layout], win ui.Reader[ui.Size], panel ui.Element) {
+	lit := s.Background(token.Of().Accent.Focus)
 	for _, h := range handles {
-		el := ui.Box(c.Key("resize-" + h.name)).Absolute().Cursor(h.cursor).ZIndex(token.LayerSticky.Z()).Role(ui.RoleSplitter).Label(resizeLabel + h.name)
-		switch {
-		case h.x == 0:
-			el.Left(corner).Right(corner).Height(thick)
-		case h.y == 0:
-			el.Top(corner).Bottom(corner).Width(thick)
-		default:
-			el.Width(corner).Height(corner)
-		}
-		if h.x < 0 {
-			el.Left(0)
-		} else if h.x > 0 {
-			el.Right(0)
-		}
-		if h.y < 0 {
-			el.Top(0)
-		} else if h.y > 0 {
-			el.Bottom(0)
-		}
-		if el.Hovered() || el.Dragging() {
-			el.Background(p.Accent.Focus)
-		}
-		if dx, dy, ok := el.Dragged(); ok {
-			l.resize(win, panel, h.x*dx*2, h.y*dy*2)
-		}
+		held := ui.NewSignal(false)
+		el := ui.Box().Style(handleShape, h.place(), s.Cursor(h.cursor), s.Hover(lit), s.When(held, lit)).
+			Role(ui.RoleSplitter).Label(resizeLabel + h.name).KeepFocus()
+		var from ui.Point
+		var start ui.Rect
+		el.OnPointer(func(ev ui.PointerEvent) {
+			switch {
+			case ev.Button != 0:
+			case ev.Kind == ui.PointerPress:
+				from, start = ev.Window, panel.LayoutBounds()
+				held.Set(true)
+			case ev.Kind == ui.PointerMove && held.Peek():
+				layout.Set(layout.Peek().resized(win.Peek(), start, h, ev.Window.X-from.X, ev.Window.Y-from.Y))
+			case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+				held.Set(false)
+			}
+		})
 	}
 }

@@ -338,8 +338,8 @@ func (hs *harness) start(t *testing.T) {
 func (hs *harness) ready(t *testing.T) {
 	t.Helper()
 	hs.start(t)
-	if hs.i.Phase != ghshared.PhaseReady {
-		t.Fatalf("phase %d, error %v", hs.i.Phase, hs.i.PhaseErr)
+	if hs.i.Phase() != ghshared.PhaseReady {
+		t.Fatalf("phase %d, error %v", hs.i.Phase(), hs.i.PhaseErr())
 	}
 }
 

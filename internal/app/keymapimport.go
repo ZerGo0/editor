@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/command"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/keymap"
 	"github.com/ZerGo0/editor/internal/keymap/vscodeimport"
 	"github.com/ZerGo0/editor/internal/workspace"
@@ -53,7 +54,7 @@ func (a *App) showImportError(pw *projectWindow, err error) {
 		pw.ws.Update(func() { pw.ws.ShowError(importErrorTitle, err) })
 		return
 	}
-	go mygo.Dialog.Error(importErrorTitle, err.Error())
+	go desktop.Error(importErrorTitle, err.Error())
 }
 
 func (a *App) runImport(src vscodeimport.Source, pw *projectWindow) {
@@ -86,10 +87,10 @@ func (a *App) importDone(pw *projectWindow, r vscodeimport.Report, err error) {
 			pw.ws.NotifyAction(r.Headline(), strings.Join(r.Details(), "\n"), showDetails, show)
 		})
 	case err != nil:
-		go mygo.Dialog.Error(importErrorTitle, err.Error())
+		go desktop.Error(importErrorTitle, err.Error())
 	default:
 		applog.Go(func() {
-			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageInfo, Message: r.Headline(), Detail: strings.Join(r.Details(), "\n")})
+			_, _ = desktop.Message(mygo.MessageOptions{Type: mygo.MessageInfo, Message: r.Headline(), Detail: strings.Join(r.Details(), "\n")})
 		})
 	}
 }

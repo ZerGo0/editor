@@ -161,7 +161,7 @@ func reviewJob(args []string, env Env) (job, error) {
 	if err != nil {
 		return job{}, err
 	}
-	root, ok := gitRoot(dir)
+	root, ok := GitRoot(dir)
 	if !ok {
 		return job{}, fmt.Errorf("%s is not in a Git repository", dir)
 	}
@@ -288,13 +288,13 @@ func folderOf(dir string) (string, error) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	if root, ok := gitRoot(dir); ok {
+	if root, ok := GitRoot(dir); ok {
 		return root, nil
 	}
 	return dir, nil
 }
 
-func gitRoot(dir string) (string, bool) {
+func GitRoot(dir string) (string, bool) {
 	for d := dir; ; d = filepath.Dir(d) {
 		if _, err := os.Stat(filepath.Join(d, gitDir)); err == nil {
 			return d, true

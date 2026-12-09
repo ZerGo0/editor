@@ -42,11 +42,11 @@ type remoteBranch struct {
 type pullStep func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error)
 
 func (g *Git) upstreamTarget() remoteBranch {
-	st := g.snap.status
+	st := g.status()
 	if st == nil || st.Upstream == "" || st.Branch == "" {
 		return remoteBranch{}
 	}
-	for _, r := range g.snap.remotes {
+	for _, r := range g.remoteList() {
 		if branch, ok := strings.CutPrefix(st.Upstream, r.Name+"/"); ok {
 			return remoteBranch{remote: r.Name, branch: branch}
 		}
@@ -56,7 +56,7 @@ func (g *Git) upstreamTarget() remoteBranch {
 }
 
 func (g *Git) readOnlyRemote(name string) bool {
-	for _, r := range g.snap.remotes {
+	for _, r := range g.remoteList() {
 		if r.Name == name {
 			return r.PushURL == "" || r.PushURL == readOnlyPushURL
 		}
@@ -65,7 +65,7 @@ func (g *Git) readOnlyRemote(name string) bool {
 }
 
 func (g *Git) hasRemotes(none string) bool {
-	if len(g.snap.remotes) > 0 {
+	if len(g.remoteList()) > 0 {
 		return true
 	}
 	g.h.Notify(none)
@@ -79,7 +79,7 @@ type fetchSpec struct {
 }
 
 func (g *Git) fetch() {
-	switch len(g.snap.remotes) {
+	switch len(g.remoteList()) {
 	case 0:
 		g.h.Notify(noRemotesToFetch)
 	case 1:
@@ -102,7 +102,7 @@ func (g *Git) fetchAll() {
 }
 
 func (g *Git) runFetch(s fetchSpec) {
-	prune := s.prune || g.settings.PruneOnFetch
+	prune := s.prune || g.settings.Peek().PruneOnFetch
 	g.do(op{
 		title:      fetchTitle,
 		banner:     true,
@@ -147,7 +147,7 @@ func (g *Git) pullFrom(t remoteBranch, rebase bool) {
 }
 
 func (g *Git) pullStep(o git.PullOptions) pullStep {
-	win, branch, s, upstream := g.h.Window(), g.currentBranch(), g.settings, g.upstreamTarget().remote
+	win, branch, s, upstream := g.h.Window(), g.currentBranch(), g.settings.Peek(), g.upstreamTarget().remote
 	return func(ctx context.Context, r repo, progress func(string)) (git.OpResult, error) {
 		if s.FetchOnPull {
 			if err := r.FetchAll(ctx, s.PruneOnFetch, progress); err != nil {
@@ -209,7 +209,7 @@ func (g *Git) replaceTags(ctx context.Context, r repo, win *mygo.Window, remote 
 }
 
 func (g *Git) pullFromRemote() {
-	remotes := g.snap.remotes
+	remotes := g.remoteList()
 	if len(remotes) == 0 {
 		g.h.Notify(noRemotesToPull)
 		return
@@ -229,7 +229,7 @@ func (g *Git) pullFromRemote() {
 
 func (g *Git) pickPullBranch(remote string) {
 	var choices []pickChoice
-	for _, b := range g.snap.branches {
+	for _, b := range g.branchList() {
 		if name, ok := strings.CutPrefix(b.Name, remote+"/"); ok && b.Remote {
 			choices = append(choices, pickChoice{label: b.Name, run: func() { g.pullFrom(remoteBranch{remote: remote, branch: name}, false) }})
 		}
@@ -261,7 +261,7 @@ func (g *Git) skipOp() {
 
 func (g *Git) abortOp() {
 	g.confirm(question{
-		message:     "Abort the " + g.snap.op.Kind.String() + "?",
+		message:     "Abort the " + g.opState().Kind.String() + "?",
 		detail:      "The work tree goes back to where it was before the operation started.",
 		action:      "Abort",
 		destructive: true,
@@ -289,7 +289,7 @@ func (g *Git) abortRebase() {
 
 func (g *Git) update() {
 	step := g.pullStep(g.pullOptions(false))
-	prune := g.settings.PruneOnFetch
+	prune := g.settings.Peek().PruneOnFetch
 	g.do(op{
 		title:  "Update Project",
 		banner: true,
@@ -305,7 +305,7 @@ func (g *Git) update() {
 }
 
 func (g *Git) syncChanges() {
-	g.syncWith(g.settings.RebaseWhenSync)
+	g.syncWith(g.settings.Peek().RebaseWhenSync)
 }
 
 func (g *Git) syncRebase() {
@@ -313,7 +313,7 @@ func (g *Git) syncRebase() {
 }
 
 func (g *Git) syncWith(rebase bool) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
@@ -322,7 +322,7 @@ func (g *Git) syncWith(rebase bool) {
 		return
 	}
 	t := g.upstreamTarget()
-	if !g.settings.ConfirmSync || g.readOnlyRemote(t.remote) {
+	if !g.settings.Peek().ConfirmSync || g.readOnlyRemote(t.remote) {
 		g.runSync(t, rebase)
 		return
 	}
@@ -338,8 +338,8 @@ func (g *Git) syncWith(rebase bool) {
 }
 
 func (g *Git) runSync(t remoteBranch, rebase bool) {
-	st := g.snap.status
-	branch, ahead, followTags := st.Branch, st.Ahead, g.settings.FollowTagsWhenSync
+	st := g.status()
+	branch, ahead, followTags := st.Branch, st.Ahead, g.settings.Peek().FollowTagsWhenSync
 	push := ahead > 0 && !g.readOnlyRemote(t.remote)
 	o := g.pullOptions(rebase)
 	o.Remote, o.Branch = t.remote, t.branch

@@ -68,7 +68,7 @@ func (g *Git) Run(id string) bool {
 }
 
 func (g *Git) notReady() {
-	switch g.phase {
+	switch g.phase.Get() {
 	case phaseNoGit:
 		g.h.Notify("Git is not installed.")
 	case phaseNoRepo:
@@ -76,7 +76,7 @@ func (g *Git) notReady() {
 	case phaseLoading:
 		g.h.Notify("The repository is still loading.")
 	case phaseError:
-		g.showError("Cannot open the repository", g.openErr)
+		g.showError("Cannot open the repository", g.openErr.Get())
 	default:
 		g.h.Notify("Cannot open the repository.")
 	}
@@ -143,7 +143,7 @@ func (g *Git) annotateActive() {
 }
 
 func (g *Git) statusRows(rel string) []changeRow {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return nil
 	}

@@ -12,44 +12,64 @@ import (
 
 const cancelLabel = "Cancel"
 
-type prompt struct {
-	open   bool
+type promptSpec struct {
 	title  string
 	action string
-	value  string
-	err    string
+}
+
+type prompt struct {
+	open   *ui.Signal[bool]
+	spec   *ui.Signal[promptSpec]
+	value  *ui.Signal[string]
+	err    *ui.Signal[string]
 	failed string
 	submit func(string) error
 }
 
-func (w *Workspace) ask(title, action, value string, submit func(string) error) {
-	w.prompt = prompt{open: true, title: title, action: action, value: value, submit: submit}
+func newPrompt() prompt {
+	return prompt{open: ui.NewSignal(false), spec: ui.NewSignal(promptSpec{}), value: ui.NewSignal(""), err: ui.NewSignal("")}
 }
 
-func (w *Workspace) promptView(c *ui.Context) {
+func (w *Workspace) surfaceOpen() bool {
+	return w.palette.IsOpen() || w.searchOpen() || w.prompt.open.Get() || w.noteCenter.Get() || w.tree.Editing() || w.gitDialogOpen()
+}
+
+func (w *Workspace) gitDialogOpen() bool {
+	return w.git != nil && w.git.DialogOpen()
+}
+
+func (w *Workspace) ask(title, action, value string, submit func(string) error) {
 	p := &w.prompt
-	if !p.open {
-		return
-	}
-	if p.err != "" && p.value != p.failed {
-		p.err = ""
-	}
-	dialog.Modal(c, &p.open, p.title, dialog.Options{}, func() {
-		input := field.TextInput(c, p.title, &p.value, field.InputOptions{AutoFocus: true, Error: p.err})
-		var ok, cancel ui.Element
-		dialog.Actions(c, func() {
-			cancel = action.Button(c, cancelLabel, action.ButtonOptions{})
-			ok = action.Button(c, p.action, action.ButtonOptions{Variant: action.Primary})
-		})
-		switch {
-		case cancel.Clicked():
-			p.open = false
-		case input.Submitted() || ok.Clicked():
-			if err := p.submit(strings.TrimSpace(p.value)); err != nil {
-				p.err, p.failed = errtext.Text(err), p.value
-				return
-			}
-			p.open = false
+	p.submit, p.failed = submit, ""
+	p.err.Set("")
+	p.value.Set(value)
+	p.spec.Set(promptSpec{title: title, action: action})
+	p.open.Set(true)
+}
+
+func (w *Workspace) promptView() {
+	p := &w.prompt
+	ui.Watch(p.value.Get, func(value, _ string) {
+		if p.err.Peek() != "" && value != p.failed {
+			p.err.Set("")
 		}
+	})
+	ui.DynamicOn(p.spec.Get, func(spec promptSpec) {
+		dialog.Modal(p.open, spec.title, dialog.Options{}, func() {
+			submit := func() {
+				value := p.value.Peek()
+				if err := p.submit(strings.TrimSpace(value)); err != nil {
+					p.err.Set(errtext.Text(err))
+					p.failed = value
+					return
+				}
+				p.open.Set(false)
+			}
+			field.TextInput(spec.title, p.value, field.InputOptions{AutoFocus: true, Error: p.err.Get}).OnSubmit(submit)
+			dialog.Actions(func() {
+				action.Button(cancelLabel, action.ButtonOptions{}).OnClick(func() { p.open.Set(false) })
+				action.Button(spec.action, action.ButtonOptions{Variant: action.Primary}).OnClick(submit)
+			})
+		})
 	})
 }

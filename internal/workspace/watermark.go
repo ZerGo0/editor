@@ -5,6 +5,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/resources"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,21 +23,21 @@ var watermarkHints = []watermarkHint{
 	{label: "Open Settings", command: "workbench.action.openSettings"},
 }
 
-func (w *Workspace) watermark(c *ui.Context) {
-	ui.Column(c).Grow(1).FillWidth().Center().Gap(token.GapSection.Px()).Role(ui.RoleRegion).Label(watermarkLabel).Children(func() {
+func (w *Workspace) watermark() {
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(token.GapSection.Px())).Role(ui.RoleRegion).Label(watermarkLabel).Children(func() {
 		if logo := resources.Logo(); logo != nil {
-			ui.Image(c, logo).Size(token.WatermarkLogoSize.Px(), token.WatermarkLogoSize.Px()).Opacity(token.OpacityDisabled.Value()).
+			ui.Image(logo).Style(s.Width(token.WatermarkLogoSize.Px()), s.Height(token.WatermarkLogoSize.Px()), s.Opacity(token.OpacityDisabled.Value())).
 				AccessHidden(true)
 		}
-		ui.Column(c).Width(token.WatermarkWidth.Px()).Gap(token.GapStack.Px()).Children(func() {
+		ui.Column().Style(s.Width(token.WatermarkWidth.Px()), s.Gap(token.GapStack.Px())).Children(func() {
 			for _, h := range watermarkHints {
 				keys := w.keyLabel(h.command)
 				if keys == "" {
 					continue
 				}
-				ui.Row(c).FillWidth().Gap(token.GapGroup.Px()).AlignItems(ui.Center).Children(func() {
-					design.Text(c, h.label, token.TextLabel).Grow(1).Basis(0).TextAlign(ui.End).SingleLine()
-					ui.Row(c).Grow(1).Basis(0).Children(func() { badge.Keys(c, keys) })
+				ui.Row().Style(s.Width(s.Fill), s.Gap(token.GapGroup.Px()), s.Align(s.Center)).Children(func() {
+					design.Text(h.label, token.TextLabel).Style(s.Grow(1), s.Basis(0), s.TextAlign(s.End), s.SingleLine(true))
+					ui.Row().Style(s.Grow(1), s.Basis(0)).Children(func() { badge.Keys(keys) })
 				})
 			}
 		})

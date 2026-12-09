@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,85 +17,77 @@ const (
 	ShiftEnter
 	AltEnter
 	CmdEnter
-	newline
 )
 
 const lineBreak = "\n"
 
 type FieldOptions struct {
-	Error     string
+	Error     func() string
 	Toggles   []field.Toggle
-	Disabled  bool
+	Disabled  func() bool
 	AutoFocus bool
 	History   *History
+	OnSubmit  func(Submit)
 }
 
-type fieldKeys struct{}
-
-type fieldState struct {
-	pending         Submit
-	history         *History
-	onFirst, onLast bool
+func Field(label string, value *ui.Signal[string], o FieldOptions) *ui.TextAreaElement {
+	in := field.TextArea(label, value, field.AreaOptions{Placeholder: label, Error: o.Error, MaxLines: token.FindInputMaxLines,
+		Toggles: o.Toggles, Disabled: o.Disabled, AutoFocus: o.AutoFocus})
+	in.Style(s.FixedLineHeight(token.FindLineHeight.Px()))
+	return in.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key == ui.KeyUp || k.Key == ui.KeyDown {
+			return browse(in, o.History, k)
+		}
+		if k.Key != ui.KeyEnter {
+			return false
+		}
+		if k.Mods == ui.Ctrl {
+			start, end := in.TextSelection()
+			in.ReplaceText(start, end, lineBreak)
+			return true
+		}
+		submit := submitOf(k.Mods)
+		if submit == NoSubmit {
+			return false
+		}
+		if o.OnSubmit != nil {
+			o.OnSubmit(submit)
+		}
+		return true
+	})
 }
 
-func Field(c *ui.Context, label string, value *string, o FieldOptions) (ui.Element, Submit) {
-	in := field.TextArea(c, label, value, field.AreaOptions{Placeholder: label, Error: o.Error, MaxLines: token.FindInputMaxLines,
-		Toggles: o.Toggles, Disabled: o.Disabled, AutoFocus: o.AutoFocus}).FixedLineHeight(token.FindLineHeight.Px())
-	st := *ui.Local(in, fieldKeys{}, func() *fieldState { return &fieldState{} })
-	start, end := in.TextSelection()
-	runes := []rune(*value)
-	st.history = o.History
-	st.onFirst = !strings.Contains(string(runes[:min(start, len(runes))]), lineBreak)
-	st.onLast = !strings.Contains(string(runes[min(end, len(runes)):]), lineBreak)
-	in.OnTextKey(st.take)
-	got := st.pending
-	st.pending = NoSubmit
-	if got == newline {
-		start, end := in.TextSelection()
-		in.ReplaceText(start, end, lineBreak)
-		return in, NoSubmit
-	}
-	return in, got
-}
-
-func (st *fieldState) take(k ui.TextKey) bool {
-	if k.Key == ui.KeyUp || k.Key == ui.KeyDown {
-		return st.browse(k)
-	}
-	if k.Key != ui.KeyEnter {
-		return false
-	}
-	switch k.Mods {
+func submitOf(mods ui.Modifiers) Submit {
+	switch mods {
 	case 0:
-		st.pending = Enter
+		return Enter
 	case ui.Shift:
-		st.pending = ShiftEnter
+		return ShiftEnter
 	case ui.Alt:
-		st.pending = AltEnter
+		return AltEnter
 	case ui.Cmd:
-		st.pending = CmdEnter
-	case ui.Ctrl:
-		st.pending = newline
-	default:
-		return false
+		return CmdEnter
 	}
-	return true
+	return NoSubmit
 }
 
-func (st *fieldState) browse(k ui.TextKey) bool {
-	if st.history == nil || k.Mods != 0 {
+func browse(in *ui.TextAreaElement, h *History, k ui.TextKey) bool {
+	if h == nil || k.Mods != 0 {
 		return false
 	}
-	step, edge := st.history.Next, st.onLast
+	text := k.Text()
+	runes := []rune(text)
+	start, end := in.TextSelection()
+	step, edge := h.Next, !strings.Contains(string(runes[min(end, len(runes)):]), lineBreak)
 	if k.Key == ui.KeyUp {
-		step, edge = st.history.Prev, st.onFirst
+		step, edge = h.Prev, !strings.Contains(string(runes[:min(start, len(runes))]), lineBreak)
 	}
 	if !edge {
 		return false
 	}
-	text, ok := step(k.Text())
+	next, ok := step(text)
 	if ok {
-		k.SetText(text)
+		k.SetText(next)
 	}
 	return ok
 }

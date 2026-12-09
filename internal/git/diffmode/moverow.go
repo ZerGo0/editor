@@ -6,7 +6,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/icons"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -15,11 +15,12 @@ const (
 	scrollAnchor   = 3.0
 )
 
-func (e *Engine) moveRow(c *ui.Context, k moveKey) {
-	if k.index >= len(e.moves) {
+func (e *Engine) moveRow(k moveKey) {
+	moves := e.moves.Peek()
+	if k.index >= len(moves) {
 		return
 	}
-	m := e.moves[k.index]
+	m := moves[k.index]
 	label := e.moveLabel(m, k.side)
 	down := m.NewStart > m.OldStart
 	if k.side == editor.DiffNew {
@@ -29,18 +30,16 @@ func (e *Engine) moveRow(c *ui.Context, k moveKey) {
 	if down {
 		icon = icons.ChevronDown
 	}
-	b := action.Button(c, label, action.ButtonOptions{Variant: action.Ghost, Small: true, Icon: icon, ID: fmt.Sprintf("move-%d-%d", k.index, k.side)}).
-		FillWidth().Justify(ui.Start)
-	if b.Clicked() {
-		e.Jump(k.index, k.side)
-	}
+	action.Button(label, action.ButtonOptions{Variant: action.Ghost, Small: true, Icon: icon, ID: fmt.Sprintf("move-%d-%d", k.index, k.side)}).
+		Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() { e.Jump(k.index, k.side) })
 }
 
 func (e *Engine) Jump(index int, from editor.DiffSide) {
-	if index < 0 || index >= len(e.moves) {
+	moves := e.moves.Peek()
+	if index < 0 || index >= len(moves) {
 		return
 	}
-	m, d := e.moves[index], e.State
+	m, d := moves[index], e.State
 	side, start, end := editor.DiffNew, m.NewStart, m.NewEnd
 	if from == editor.DiffNew {
 		side, start, end = editor.DiffOld, m.OldStart, m.OldEnd

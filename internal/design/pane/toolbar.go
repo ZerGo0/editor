@@ -2,19 +2,21 @@ package pane
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func Toolbar(c *ui.Context, label string, children func(c *ui.Context)) ui.Element {
-	return ui.Row(c).Height(token.ToolbarHeight.Px()).Gap(token.GapTight.Px()).AlignItems(ui.Center).Shrink(0).
-		Role(ui.RoleToolbar).Label(label).FocusGroup(ui.Horizontal).Children(func() { children(c) })
+var toolbarRow = s.Of(s.Height(token.ToolbarHeight.Px()), s.Gap(token.GapTight.Px()), s.Align(s.Center), s.NoShrink(true))
+
+func Toolbar(label string, children func()) ui.Element {
+	return ui.Row().Style(toolbarRow).Role(ui.RoleToolbar).Label(label).FocusGroup(ui.Horizontal).Children(children)
 }
 
-func Separator(c *ui.Context, vertical bool) ui.Element {
-	p := token.Of(c)
-	line := ui.Box(c).Background(p.Border.Default).Shrink(0).Role(ui.RoleSeparator)
+func Separator(vertical bool) ui.Element {
+	p := token.Of()
+	line := ui.Box().Style(s.Background(p.Border.Default), s.NoShrink(true)).Role(ui.RoleSeparator)
 	if vertical {
-		return line.Width(token.BorderWidth.Px()).Height(token.IconSize.Px()).Margin(0, token.GapInline.Px())
+		return line.Style(s.Width(token.BorderWidth.Px()), s.Height(token.IconSize.Px()), s.Margin(0, token.GapInline.Px()))
 	}
-	return line.Height(token.BorderWidth.Px()).FillWidth()
+	return line.Style(s.Height(token.BorderWidth.Px()), s.Width(s.Fill))
 }

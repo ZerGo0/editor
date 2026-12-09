@@ -5,8 +5,11 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var checkIconShape = s.Of(s.Width(token.IconSizeSmall.Px()), s.Height(token.IconSizeSmall.Px()), s.NoShrink(true))
 
 func stateTone(pr github.PullRequest) token.Tone {
 	switch prStateLabel(pr) {
@@ -20,16 +23,12 @@ func stateTone(pr github.PullRequest) token.Tone {
 	return token.ToneSuccess
 }
 
-func stateTag(c *ui.Context, pr github.PullRequest) ui.Element {
-	return badge.Tag(c, prStateLabel(pr), badge.TagOptions{Tone: stateTone(pr)})
+func mutedTag(text string) ui.Element {
+	return badge.Tag(text, badge.TagOptions{})
 }
 
-func mutedTag(c *ui.Context, text string) ui.Element {
-	return badge.Tag(c, text, badge.TagOptions{})
-}
-
-func branchChip(c *ui.Context, name string) ui.Element {
-	return badge.Tag(c, name, badge.TagOptions{Icon: icons.GitBranch, Tooltip: "Branch"})
+func branchChip(name string) ui.Element {
+	return badge.Tag(name, badge.TagOptions{Icon: icons.GitBranch, Tooltip: "Branch"})
 }
 
 func checkAppearance(state checkState) (*ui.SVG, token.Tone, bool) {
@@ -44,10 +43,10 @@ func checkAppearance(state checkState) (*ui.SVG, token.Tone, bool) {
 	return nil, token.ToneNeutral, false
 }
 
-func checkIcon(c *ui.Context, state checkState) {
+func checkIcon(state checkState) {
 	svg, tone, ok := checkAppearance(state)
 	if !ok {
 		return
 	}
-	ui.Icon(c, svg).Size(token.IconSizeSmall.Px(), token.IconSizeSmall.Px()).TextColor(token.Of(c).Tone(tone)).Shrink(0).Label(checkStateLabel(state))
+	ui.Icon(svg).Style(checkIconShape, s.TextColor(token.Of().Tone(tone))).Label(checkStateLabel(state))
 }

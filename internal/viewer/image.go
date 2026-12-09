@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,11 +32,28 @@ const (
 var (
 	backdropLabels = []string{"Checker", "Plain", "Invert"}
 	errEmptySource = errors.New("empty source")
+	canvasShape    = style.Of(style.Grow(1), style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
+	zoomLabelShape = style.Of(style.Width(token.ValueLabelWidth.Px()), style.TextAlign(style.Center), style.SingleLine(true))
+)
+
+type imagePhase int
+
+const (
+	imageLoading imagePhase = iota
+	imageShown
+	imageTooLarge
+	imageFailed
+	imageEmpty
 )
 
 type dragState struct {
 	active bool
 	x, y   float32
+}
+
+type pictureKey struct {
+	pic *decoded
+	fit bool
 }
 
 type imagePane struct {
@@ -46,19 +64,16 @@ type imagePane struct {
 	source   func() ([]byte, error)
 	label    string
 	gen      uint64
-	loading  bool
-	err      error
-	big      *tooLargeError
-	empty    bool
-	pic      *decoded
+	err      *ui.Signal[error]
+	big      *ui.Signal[*tooLargeError]
+	empty    *ui.Signal[bool]
+	pic      *ui.Signal[*decoded]
 	player   *ui.VideoPlayer
 	size     int64
-	zoom     zoomState
-	backdrop int
-	viewW    float32
-	viewH    float32
+	zoom     *ui.Signal[zoomState]
+	backdrop *ui.Signal[int]
+	view     *ui.Signal[ui.Size]
 	drag     dragState
-	painted  bool
 	released bool
 }
 
@@ -72,7 +87,13 @@ func newImagePane(s *State, kind Kind) *imagePane {
 func newImageSurface(s *State, kind Kind, label string) *imagePane {
 	return &imagePane{
 		s: s, kind: kind, limit: imagePixelLimit, convert: sipsConvert, label: label,
-		zoom: zoomState{fit: true, enlargeToFit: kind == SVG},
+		err:      ui.NewSignal[error](nil),
+		big:      ui.NewSignal[*tooLargeError](nil),
+		empty:    ui.NewSignal(false),
+		pic:      ui.NewSignal[*decoded](nil),
+		zoom:     ui.NewSignal(zoomState{fit: true, enlargeToFit: kind == SVG}),
+		backdrop: ui.NewSignal(backdropChecker),
+		view:     ui.NewSignal(ui.Size{}),
 	}
 }
 
@@ -85,12 +106,13 @@ func (p *imagePane) load() {
 	p.gen++
 	gen := p.gen
 	source, kind, path, limit, convert := p.source, p.kind, p.s.path, p.limit, p.convert
-	p.loading, p.err, p.big, p.empty = true, nil, nil, false
+	p.err.Set(nil)
+	p.big.Set(nil)
+	p.empty.Set(false)
 	applog.Go(func() {
 		res, size, err := decodeSource(source, kind, path, limit, convert)
 		p.s.publish(func() { p.finish(gen, res, size, err) })
 	})
-	p.s.redraw()
 }
 
 func decodeSource(source func() ([]byte, error), kind Kind, path string, limit int64, convert converter) (*decoded, int64, error) {
@@ -114,17 +136,16 @@ func (p *imagePane) finish(gen uint64, res *decoded, size int64, err error) {
 	if gen != p.gen {
 		return
 	}
-	p.loading = false
 	var big *tooLargeError
 	switch {
 	case errors.Is(err, errEmptySource):
-		p.empty = true
+		p.empty.Set(true)
 		p.dropPicture()
 	case errors.As(err, &big):
-		p.big = big
+		p.big.Set(big)
 		p.dropPicture()
 	case err != nil:
-		p.err = err
+		p.err.Set(err)
 		p.dropPicture()
 	default:
 		p.install(res, size)
@@ -136,18 +157,18 @@ func (p *imagePane) install(res *decoded, size int64) {
 	if res.frames != nil {
 		var err error
 		if player, err = ui.NewVideoPlayer(res.frames); err != nil {
-			p.err = fmt.Errorf("play animation: %w", err)
+			p.err.Set(fmt.Errorf("play animation: %w", err))
 			p.dropPicture()
 			return
 		}
 		player.SetLoop(true)
 	}
-	if p.pic == nil || p.pic.width != res.width || p.pic.height != res.height {
-		p.zoom = zoomState{fit: true, enlargeToFit: p.zoom.enlargeToFit}
+	if old := p.pic.Peek(); old == nil || old.width != res.width || old.height != res.height {
+		p.zoom.Set(zoomState{fit: true, enlargeToFit: p.zoom.Peek().enlargeToFit})
 	}
 	p.dropPlayer()
-	p.pic, p.player, p.size = res, player, size
-	p.painted, p.released = false, false
+	p.player, p.size, p.released = player, size, false
+	p.pic.Set(res)
 }
 
 func (p *imagePane) dropPlayer() {
@@ -159,7 +180,7 @@ func (p *imagePane) dropPlayer() {
 
 func (p *imagePane) dropPicture() {
 	p.dropPlayer()
-	p.pic = nil
+	p.pic.Set(nil)
 }
 
 func (p *imagePane) reload() { p.load() }
@@ -176,107 +197,144 @@ func (p *imagePane) close() {
 }
 
 func (p *imagePane) info() string {
-	if p.pic == nil {
+	pic := p.pic.Get()
+	if pic == nil {
 		return ""
 	}
-	parts := []string{fmt.Sprintf("%d x %d px", p.pic.width, p.pic.height), formatSize(p.size), p.pic.format}
-	if len(p.pic.unsupported) > 0 {
-		parts = append(parts, "Not shown: "+strings.Join(p.pic.unsupported, ", "))
+	parts := []string{fmt.Sprintf("%d x %d px", pic.width, pic.height), formatSize(p.size), pic.format}
+	if len(pic.unsupported) > 0 {
+		parts = append(parts, "Not shown: "+strings.Join(pic.unsupported, ", "))
 	}
 	return joinInfo(parts...)
 }
 
-func (p *imagePane) body(c *ui.Context) {
+func (p *imagePane) phase() imagePhase {
 	switch {
-	case p.big != nil:
-		message(c, "This image is too large to show", p.big.Error(), "Open in Preview", p.s.openInPreview)
-	case p.err != nil:
-		detail.Failed(c, "Cannot show this image", p.err, p.load)
-	case p.empty:
-		message(c, "Nothing to preview", "Add SVG markup to the file to see it here.", "", nil)
-	case p.pic == nil:
-		detail.Loading(c, "Loading image")
+	case p.big.Get() != nil:
+		return imageTooLarge
+	case p.err.Get() != nil:
+		return imageFailed
+	case p.empty.Get():
+		return imageEmpty
+	case p.pic.Get() == nil:
+		return imageLoading
+	}
+	return imageShown
+}
+
+func (p *imagePane) body() {
+	ui.DynamicOn(p.phase, func(phase imagePhase) {
+		switch phase {
+		case imageTooLarge:
+			message("This image is too large to show", p.big.Peek().Error(), "Open in Preview", p.s.openInPreview)
+		case imageFailed:
+			detail.Failed("Cannot show this image", p.err.Peek(), p.load)
+		case imageEmpty:
+			message("Nothing to preview", "Add SVG markup to the file to see it here.", "", nil)
+		case imageLoading:
+			detail.Loading("Loading image")
+		default:
+			p.canvas()
+		}
+	})
+}
+
+func (p *imagePane) controls() {
+	ui.Show(func() bool { return p.pic.Get() != nil }, func() {
+		action.IconButton(icons.ZoomOut, "Zoom Out", action.IconOptions{ID: "zoom-out", Keys: zoomOutKeys}).OnClick(func() { p.zoomStep(-1) })
+		design.Text(func() string { return fmt.Sprintf("%d%%", percentLabel(p.effective())) }, token.TextLabel).Key("zoom-level").Style(zoomLabelShape)
+		action.IconButton(icons.ZoomIn, "Zoom In", action.IconOptions{ID: "zoom-in", Keys: zoomInKeys}).OnClick(func() { p.zoomStep(1) })
+		action.Button("Fit", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Fit to Window", ID: "fit"}).OnClick(p.fit)
+		action.Button("1:1", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Actual Size", Keys: "⌘0", ID: "actual"}).Label("Actual Size").OnClick(func() { p.zoomTo(1) })
+		action.Segmented("Image background", p.backdrop, backdropLabels, action.SegmentedOptions{})
+		ui.Show(p.animated, func() {
+			playButton("animation", p.animationPlaying, nil, p.toggleAnimation)
+		})
+	})
+}
+
+func (p *imagePane) animated() bool {
+	pic := p.pic.Get()
+	return pic != nil && pic.frames != nil
+}
+
+func (p *imagePane) animationPlaying() bool {
+	p.pic.Get()
+	return p.player != nil && p.player.IsPlaying()
+}
+
+func (p *imagePane) toggleAnimation() {
+	switch {
+	case p.player == nil:
+	case p.player.Playing():
+		p.player.Pause()
 	default:
-		p.canvas(c)
+		p.player.Play()
 	}
 }
 
-func (p *imagePane) controls(c *ui.Context) {
-	if p.pic == nil {
-		return
-	}
-	if action.IconClicked(c, icons.ZoomOut, "Zoom Out", action.IconOptions{ID: "zoom-out", Keys: zoomOutKeys}) {
-		p.zoomStep(-1)
-	}
-	design.Text(c.Key("zoom-level"), fmt.Sprintf("%d%%", percentLabel(p.effective())), token.TextLabel).Width(token.ValueLabelWidth.Px()).TextAlign(ui.Center).SingleLine()
-	if action.IconClicked(c, icons.ZoomIn, "Zoom In", action.IconOptions{ID: "zoom-in", Keys: zoomInKeys}) {
-		p.zoomStep(1)
-	}
-	if action.Button(c, "Fit", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Fit to Window", ID: "fit"}).Clicked() {
-		p.zoom = zoomState{fit: true, enlargeToFit: p.zoom.enlargeToFit}
-	}
-	if action.Button(c, "1:1", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Actual Size", Keys: "⌘0", ID: "actual"}).Label("Actual Size").Clicked() {
-		p.zoomTo(1)
-	}
-	action.Segmented(c, "Image background", &p.backdrop, backdropLabels, action.SegmentedOptions{})
-	if p.player != nil {
-		label, icon := "Pause", icons.Pause
-		if !p.player.Playing() {
-			label, icon = "Play", icons.Play
+func (p *imagePane) fit() {
+	p.zoom.Set(zoomState{fit: true, enlargeToFit: p.zoom.Peek().enlargeToFit})
+}
+
+func (p *imagePane) canvas() {
+	pal := token.Of()
+	c := ui.Current()
+	box := ui.Column().Key("canvas").Style(canvasShape, style.When(p.pannable, style.Cursor(style.CursorGrab))).Focusable().FocusRing(false).
+		Role(ui.RoleImage).Label(p.label)
+	p.s.focusable(box)
+	size := box.Size()
+	ui.Watch(size.Get, func(v, _ ui.Size) { p.view.Set(v) })
+	box.OnScroll(p.scroll).OnPinch(p.pinch).OnPointer(p.pointer).OnKey(p.key).
+		Draw(func(pnt *ui.Painter, r ui.Rect) { p.paintBackdrop(c, pnt, r, pal) })
+	ui.Effect(func() {
+		p.backdrop.Get()
+		p.pic.Get()
+		box.Repaint()
+	})
+	box.Children(p.picture)
+}
+
+func (p *imagePane) picture() {
+	ui.DynamicOn(func() pictureKey { return pictureKey{pic: p.pic.Get(), fit: p.zoom.Get().fit} }, func(k pictureKey) {
+		if k.pic == nil {
+			return
 		}
-		if action.IconClicked(c, icon, label, action.IconOptions{ID: "animation"}) {
-			if p.player.Playing() {
-				p.player.Pause()
-			} else {
-				p.player.Play()
+		var img *ui.ImageElement
+		switch {
+		case p.player != nil:
+			img = ui.Video(p.player)
+		case k.pic.svg != nil:
+			img = ui.Image(k.pic.svg)
+		default:
+			img = ui.Image(k.pic.bitmap)
+		}
+		if k.fit {
+			fit := ui.ScaleDown
+			if p.zoom.Peek().enlargeToFit {
+				fit = ui.Contain
 			}
+			img.Fit(fit).Key("picture").Style(viewShape).Label(p.s.name())
+			return
 		}
-	}
+		img.Fit(ui.FillBox).Key("picture").Style(
+			style.Position(style.Absolute),
+			style.Width(func() float32 { w, _ := p.scaledSize(); return w }),
+			style.Height(func() float32 { _, h := p.scaledSize(); return h }),
+			style.Left(func() float32 { x, _ := p.centeredOrigin(); return x }),
+			style.Top(func() float32 { _, y := p.centeredOrigin(); return y }),
+			style.X(func() float32 { return p.zoom.Get().panX }),
+			style.Y(func() float32 { return p.zoom.Get().panY }),
+		).Label(p.s.name())
+	})
 }
 
-func (p *imagePane) canvas(c *ui.Context) {
-	pal := token.Of(c)
-	if p.painted && !p.released && p.pic.bitmap != nil {
-		p.pic.bitmap.ReleasePixels()
+func (p *imagePane) paintBackdrop(c *ui.Context, pnt *ui.Painter, r ui.Rect, t *token.Palette) {
+	if pic := p.pic.Peek(); pic != nil && pic.bitmap != nil && !p.released {
 		p.released = true
+		c.Post(pic.bitmap.ReleasePixels)
 	}
-	box := ui.Column(c.Key("canvas")).Grow(1).FillWidth().Center().Clip().Focusable().FocusRing(false).
-		Role(ui.RoleImage).Label(p.label).Bind(&p.s.focus)
-	if b := box.Bounds(); b.W > 0 && b.H > 0 {
-		p.viewW, p.viewH = b.W, b.H
-	}
-	if p.pannable() {
-		box.Cursor(ui.CursorGrab)
-	}
-	box.HandleInput(p.input).Draw(func(pnt *ui.Painter, r ui.Rect) { p.paintBackdrop(pnt, r, pal) })
-	box.Children(func() { p.picture(c) })
-}
-
-func (p *imagePane) picture(c *ui.Context) {
-	var el ui.Element
-	if p.player != nil {
-		el = ui.Video(c.Key("picture"), p.player)
-	} else if p.pic.svg != nil {
-		el = ui.Image(c.Key("picture"), p.pic.svg)
-	} else {
-		el = ui.Image(c.Key("picture"), p.pic.bitmap)
-	}
-	el.Label(p.s.name())
-	if p.zoom.fit {
-		fit := ui.ScaleDown
-		if p.zoom.enlargeToFit {
-			fit = ui.Contain
-		}
-		el.Fill().Fit(fit)
-		return
-	}
-	w, h := p.scaledSize()
-	el.Size(w, h).Fit(ui.FillBox).Shrink(0).Translate(p.zoom.panX, p.zoom.panY)
-}
-
-func (p *imagePane) paintBackdrop(pnt *ui.Painter, r ui.Rect, t *token.Palette) {
-	p.painted = true
-	switch p.backdrop {
+	switch p.backdrop.Peek() {
 	case backdropPlain:
 		pnt.Fill(r, t.Layer.Editor, 0)
 	case backdropInverse:
@@ -293,24 +351,45 @@ func (p *imagePane) paintBackdrop(pnt *ui.Painter, r ui.Rect, t *token.Palette) 
 	}
 }
 
+func (p *imagePane) centeredOrigin() (float32, float32) {
+	w, h := p.scaledSize()
+	viewW, viewH := p.viewSize()
+	return (viewW - w) / 2, (viewH - h) / 2
+}
+
+func (p *imagePane) viewSize() (float32, float32) {
+	v := p.view.Get()
+	return v.Width, v.Height
+}
+
 func (p *imagePane) effective() float32 {
-	if !p.zoom.fit {
-		return p.zoom.scale
+	zoom, pic := p.zoom.Get(), p.pic.Get()
+	if !zoom.fit {
+		return zoom.scale
 	}
-	return fitScale(p.viewW, p.viewH, float32(p.pic.width), float32(p.pic.height), p.zoom.enlargeToFit)
+	if pic == nil {
+		return 1
+	}
+	viewW, viewH := p.viewSize()
+	return fitScale(viewW, viewH, float32(pic.width), float32(pic.height), zoom.enlargeToFit)
 }
 
 func (p *imagePane) scaledSize() (float32, float32) {
+	pic := p.pic.Get()
+	if pic == nil {
+		return 0, 0
+	}
 	s := p.effective()
-	return float32(p.pic.width) * s, float32(p.pic.height) * s
+	return float32(pic.width) * s, float32(pic.height) * s
 }
 
 func (p *imagePane) pannable() bool {
-	if p.zoom.fit {
+	if p.zoom.Get().fit {
 		return false
 	}
 	w, h := p.scaledSize()
-	return w > p.viewW || h > p.viewH
+	viewW, viewH := p.viewSize()
+	return w > viewW || h > viewH
 }
 
 func (p *imagePane) panBy(dx, dy float32) bool {
@@ -318,68 +397,68 @@ func (p *imagePane) panBy(dx, dy float32) bool {
 		return false
 	}
 	w, h := p.scaledSize()
-	p.zoom.panX = clampPan(p.zoom.panX+dx, w, p.viewW)
-	p.zoom.panY = clampPan(p.zoom.panY+dy, h, p.viewH)
+	viewW, viewH := p.viewSize()
+	zoom := p.zoom.Peek()
+	zoom.panX = clampPan(zoom.panX+dx, w, viewW)
+	zoom.panY = clampPan(zoom.panY+dy, h, viewH)
+	p.zoom.Set(zoom)
 	return true
 }
 
 func (p *imagePane) zoomAt(factor, px, py float32) {
 	cur := p.effective()
 	next := clampScale(cur * factor)
-	panX, panY := p.zoom.panX, p.zoom.panY
-	if p.zoom.fit {
+	zoom := p.zoom.Peek()
+	panX, panY := zoom.panX, zoom.panY
+	if zoom.fit {
 		panX, panY = 0, 0
 	}
-	p.zoom.fit = false
-	p.zoom.scale = next
-	p.zoom.panX = zoomAround(panX, cur, next, px, p.viewW/2)
-	p.zoom.panY = zoomAround(panY, cur, next, py, p.viewH/2)
-	w, h := p.scaledSize()
-	p.zoom.panX = clampPan(p.zoom.panX, w, p.viewW)
-	p.zoom.panY = clampPan(p.zoom.panY, h, p.viewH)
+	viewW, viewH := p.viewSize()
+	pic := p.pic.Peek()
+	w, h := float32(pic.width)*next, float32(pic.height)*next
+	zoom.fit = false
+	zoom.scale = next
+	zoom.panX = clampPan(zoomAround(panX, cur, next, px, viewW/2), w, viewW)
+	zoom.panY = clampPan(zoomAround(panY, cur, next, py, viewH/2), h, viewH)
+	p.zoom.Set(zoom)
 }
 
 func (p *imagePane) zoomTo(scale float32) {
-	p.zoomAt(scale/p.effective(), p.viewW/2, p.viewH/2)
+	viewW, viewH := p.viewSize()
+	p.zoomAt(scale/p.effective(), viewW/2, viewH/2)
 }
 
 func (p *imagePane) zoomStep(dir int) {
 	p.zoomTo(stepStop(p.effective(), dir))
 }
 
-func (p *imagePane) input(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputScroll:
-		if ev.Mods&ui.Cmd != 0 {
-			p.zoomAt(wheelFactor(ev.DY), ev.X, ev.Y)
-			return true
-		}
-		return p.panBy(-ev.DX, -ev.DY)
-	case ui.InputZoom:
-		p.zoomAt(ev.Scale, ev.X, ev.Y)
+func (p *imagePane) scroll(ev ui.ScrollEvent) bool {
+	if ev.Mods&ui.Cmd != 0 {
+		p.zoomAt(wheelFactor(ev.DY), ev.X, ev.Y)
 		return true
-	case ui.InputPointerDown:
+	}
+	return p.panBy(-ev.DX, -ev.DY)
+}
+
+func (p *imagePane) pinch(ev ui.Pinch) { p.zoomAt(ev.Scale, ev.X, ev.Y) }
+
+func (p *imagePane) pointer(ev ui.PointerEvent) {
+	switch ev.Kind {
+	case ui.PointerPress:
 		p.s.focus.Focus()
 		p.drag = dragState{active: p.pannable(), x: ev.X, y: ev.Y}
-		return p.drag.active
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !p.drag.active {
-			return false
+			return
 		}
 		p.panBy(ev.X-p.drag.x, ev.Y-p.drag.y)
 		p.drag.x, p.drag.y = ev.X, ev.Y
-		return true
-	case ui.InputPointerUp:
-		held := p.drag.active
+	default:
 		p.drag.active = false
-		return held
-	case ui.InputKeyDown:
-		return p.key(ev)
 	}
-	return false
 }
 
-func (p *imagePane) key(ev ui.InputEvent) bool {
+func (p *imagePane) key(ev ui.KeyEvent) bool {
 	if ev.Mods&^ui.Shift == ui.Cmd {
 		switch ev.Key {
 		case ui.KeyEqual:

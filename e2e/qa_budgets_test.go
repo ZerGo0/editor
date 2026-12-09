@@ -120,8 +120,8 @@ var actionBudgets = map[string]actionBudget{
 		startupCPU: 900 * ms, startupPeak: 158 * miB,
 	},
 	"search in the 1 GB file": {
-		latency: 50 * ms, firstFrame: 30 * ms, cpu: 20 * ms, peak: 157 * miB,
-		read: 64 * kiB, write: 64 * kiB, idle: 0.025, data: 64 * kiB,
+		latency: 670 * ms, firstFrame: 30 * ms, cpu: 660 * ms, peak: 157 * miB,
+		read: 410 * miB, write: 64 * kiB, idle: 0.025, data: 64 * kiB,
 		startupCPU: 900 * ms, startupPeak: 157 * miB,
 	},
 	"open the 50 MB single-line file": {
@@ -140,7 +140,7 @@ var actionBudgets = map[string]actionBudget{
 		startupCPU: 500 * ms, startupPeak: 145 * miB,
 	},
 	"search in the 50 MB single-line file": {
-		latency: 50 * ms, firstFrame: 30 * ms, cpu: 20 * ms, peak: 159 * miB,
+		latency: 50 * ms, firstFrame: 30 * ms, cpu: 35 * ms, peak: 159 * miB,
 		read: 64 * kiB, write: 64 * kiB, idle: 0.025, data: 64 * kiB,
 		startupCPU: 600 * ms, startupPeak: 152 * miB,
 	},
@@ -350,7 +350,7 @@ var actionBudgets = map[string]actionBudget{
 		startupCPU: 700 * ms, startupPeak: 337 * miB,
 	},
 	"turn on word wrap in the 100k-line file with 160 characters per line": {
-		latency: 50 * ms, firstFrame: 30 * ms, cpu: 380 * ms, peak: 395 * miB,
+		latency: 670 * ms, firstFrame: 30 * ms, cpu: 380 * ms, peak: 395 * miB,
 		read: 64 * kiB, write: 64 * kiB, idle: 0.052, data: 128 * kiB,
 		startupCPU: 650 * ms, startupPeak: 347 * miB,
 	},

@@ -3,12 +3,14 @@ package insights
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +19,8 @@ const (
 	filterNoHits = "No matching results"
 	clearFilter  = "Clear Filter"
 )
+
+var entryIconShape = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()), s.NoShrink(true))
 
 type Entry struct {
 	Icon      *ui.SVG
@@ -36,58 +40,51 @@ type rowKey struct {
 	entry int
 }
 
+type node struct {
+	key   rowKey
+	count int
+	entry Entry
+}
+
+type outline struct {
+	roots []node
+	kids  map[string][]node
+}
+
 type List struct {
-	Filter    string
+	Filter    *ui.Signal[string]
 	EntryMenu func(m *ui.Menu, path string, e Entry)
-	state     ui.OutlineState[rowKey]
-	row       int
-	key       uint64
-	filtered  string
-	built     bool
-	all       []Group
-	groups    []Group
-	byPath    map[string]int
-	roots     []rowKey
+	open      *ui.Set[rowKey]
+	chosen    *ui.Signal[rowKey]
 	seen      map[string]bool
+	tree      *ui.TreeElement[node, rowKey]
+}
+
+func NewList() *List {
+	return &List{
+		Filter: ui.NewSignal(""),
+		open:   ui.NewSet[rowKey](),
+		chosen: ui.NewSignal(rowKey{}),
+		seen:   map[string]bool{},
+	}
 }
 
 func (l *List) Focus() bool {
-	if len(l.roots) == 0 {
+	if l.tree == nil {
 		return false
 	}
-	l.state.List.Handle.Focus()
+	l.tree.Focus()
 	return true
 }
 
 func (l *List) CollapseAll() {
-	l.state.Open.Clear()
+	l.open.Clear()
 }
 
-func (l *List) build(key uint64, groups func() []Group) {
-	if !l.built || key != l.key {
-		l.all, l.key, l.built = groups(), key, true
-		l.filtered = "\x00"
-	}
-	if l.filtered == l.Filter {
-		return
-	}
-	l.filtered = l.Filter
-	l.groups = filterGroups(l.all, l.Filter)
-	l.byPath = map[string]int{}
-	l.roots = l.roots[:0]
-	if l.seen == nil {
-		l.seen = map[string]bool{}
-	}
-	for i, g := range l.groups {
-		l.byPath[g.Path] = i
-		k := rowKey{path: g.Path, entry: noGroup}
-		l.roots = append(l.roots, k)
-		if !l.seen[g.Path] {
-			l.seen[g.Path] = true
-			l.state.Open.Add(k)
-		}
-	}
-	l.state.Generation++
+func sameGroups(a, b []Group) bool {
+	return slices.EqualFunc(a, b, func(x, y Group) bool {
+		return x.Path == y.Path && slices.Equal(x.Entries, y.Entries)
+	})
 }
 
 func filterGroups(groups []Group, filter string) []Group {
@@ -111,108 +108,131 @@ func filterGroups(groups []Group, filter string) []Group {
 	return out
 }
 
-func (l *List) children(k rowKey) []rowKey {
-	if k.entry != noGroup {
-		return nil
-	}
-	g := l.groups[l.byPath[k.path]]
-	out := make([]rowKey, len(g.Entries))
-	for i := range g.Entries {
-		out[i] = rowKey{path: k.path, entry: i}
-	}
-	return out
-}
-
-func (l *List) entry(k rowKey) (Group, Entry, bool) {
-	i, ok := l.byPath[k.path]
-	if !ok {
-		return Group{}, Entry{}, false
-	}
-	g := l.groups[i]
-	if k.entry < 0 || k.entry >= len(g.Entries) {
-		return g, Entry{}, false
-	}
-	return g, g.Entries[k.entry], true
-}
-
-func (l *List) View(c *ui.Context, label, empty string, key uint64, groups func() []Group, rel func(string) string, open func(path string, line, col int)) {
-	l.build(key, groups)
-	if len(l.groups) == 0 {
-		l.empty(c, empty)
-		return
-	}
-	if l.state.List.Selected == nil {
-		l.row = -1
-		l.state.List.Selected = &l.row
-	}
-	l.state.List.Label = func(i int) string {
-		k := l.state.Item(i)
-		if k.entry == noGroup {
-			return rel(k.path)
+func outlineOf(groups []Group) outline {
+	o := outline{roots: make([]node, len(groups)), kids: make(map[string][]node, len(groups))}
+	for i, g := range groups {
+		o.roots[i] = node{key: rowKey{path: g.Path, entry: noGroup}, count: len(g.Entries)}
+		kids := make([]node, len(g.Entries))
+		for j, e := range g.Entries {
+			kids[j] = node{key: rowKey{path: g.Path, entry: j}, entry: e}
 		}
-		_, e, _ := l.entry(k)
-		return e.Title
+		o.kids[g.Path] = kids
 	}
-	submitted := list.Tree(c, &l.state, l.roots, l.children, list.ViewOptions{Label: label}, func(k rowKey) list.Item {
-		if k.entry == noGroup {
-			return l.groupItem(c, k, rel, open)
-		}
-		return l.entryItem(c, k, rel, open)
-	}).Submitted()
-	l.shortcuts(c, rel, open, submitted)
+	return o
 }
 
-func (l *List) empty(c *ui.Context, empty string) {
-	if l.Filter == "" || len(l.all) == 0 {
-		feedback.Empty(c, feedback.EmptyOptions{Message: empty})
-		return
-	}
-	feedback.Empty(c, feedback.EmptyOptions{Message: filterNoHits, Link: clearFilter, OnLink: func() { l.Filter = "" }})
-}
-
-func (l *List) shortcuts(c *ui.Context, rel func(string) string, open func(path string, line, col int), submitted bool) {
-	if l.row < 0 || l.row >= l.state.Rows() {
-		return
-	}
-	k := l.state.Item(l.row)
-	list := &l.state.List
+func (o outline) node(k rowKey) (node, bool) {
+	kids, ok := o.kids[k.path]
 	switch {
-	case submitted, list.Shortcut(c, 0, ui.KeySpace):
-		l.activate(k, open)
-	case list.Shortcut(c, ui.Cmd, ui.KeyC):
-		l.copy(c, k, rel, false)
+	case !ok:
+		return node{}, false
+	case k.entry == noGroup:
+		return node{key: k, count: len(kids)}, true
+	case k.entry < 0 || k.entry >= len(kids):
+		return node{}, false
 	}
+	return kids[k.entry], true
 }
 
-func (l *List) activate(k rowKey, open func(path string, line, col int)) {
-	if k.entry == noGroup {
-		if l.state.Open.Has(k) {
-			l.state.Open.Remove(k)
-		} else {
-			l.state.Open.Add(k)
+func (l *List) expandNew(o outline) {
+	for _, n := range o.roots {
+		if !l.seen[n.key.path] {
+			l.seen[n.key.path] = true
+			l.open.Add(n.key)
 		}
-		return
-	}
-	if _, e, ok := l.entry(k); ok {
-		open(k.path, e.Line, e.Col)
 	}
 }
 
-func (l *List) copy(c *ui.Context, k rowKey, rel func(string) string, message bool) {
-	if k.entry == noGroup {
-		c.WriteClipboard(rel(k.path))
-		return
+func (l *List) View(label, empty string, groups func() []Group, rel func(string) string, open func(path string, line, col int)) {
+	all := ui.NewMemoFunc(groups, sameGroups)
+	rows := ui.NewMemoFunc(func() outline { return outlineOf(filterGroups(all.Get(), l.Filter.Get())) }, nil)
+	ui.WatchFunc(rows.Get, func(o, _ outline) { l.expandNew(o) }, nil)
+	ui.Show(func() bool { return len(rows.Get().roots) == 0 }, func() {
+		l.empty(empty, all)
+	}, func() {
+		l.treeView(label, rows, rel, open)
+	})
+}
+
+func (l *List) treeView(label string, rows *ui.Memo[outline], rel func(string) string, open func(path string, line, col int)) {
+	roots := func() []node { return rows.Get().roots }
+	children := func(n node) []node {
+		if n.key.entry != noGroup {
+			return nil
+		}
+		return rows.Get().kids[n.key.path]
 	}
-	_, e, ok := l.entry(k)
+	rowLabel := func(n node) string {
+		if n.key.entry == noGroup {
+			return rel(n.key.path)
+		}
+		return n.entry.Title
+	}
+	t := list.Tree(roots, func(n node) rowKey { return n.key }, children,
+		list.ViewOptions[node, rowKey]{Label: label, RowLabel: rowLabel, Select: l.chosen, Expanded: l.open},
+		func(n node) list.Item {
+			if n.key.entry == noGroup {
+				return l.groupItem(n, rel, open)
+			}
+			return l.entryItem(n, rel, open)
+		})
+	t.OnActivate(func(n node) { l.activate(n, open) })
+	t.OnKey(func(k ui.KeyEvent) bool { return l.shortcut(k, rows.Peek(), rel, open) })
+	l.tree = t
+	ui.OnCleanup(func() {
+		if l.tree == t {
+			l.tree = nil
+		}
+	})
+}
+
+func (l *List) empty(empty string, all *ui.Memo[[]Group]) {
+	ui.DynamicOn(func() bool { return l.Filter.Get() != "" && len(all.Get()) > 0 }, func(filtered bool) {
+		if !filtered {
+			feedback.Empty(feedback.EmptyOptions{Message: empty})
+			return
+		}
+		feedback.Empty(feedback.EmptyOptions{Message: filterNoHits, Link: clearFilter, OnLink: func() { l.Filter.Set("") }})
+	})
+}
+
+func (l *List) shortcut(k ui.KeyEvent, o outline, rel func(string) string, open func(path string, line, col int)) bool {
+	n, ok := o.node(l.chosen.Peek())
 	if !ok {
+		return false
+	}
+	switch {
+	case k.Mods == 0 && k.Key == ui.KeySpace:
+		l.activate(n, open)
+	case k.Mods == ui.Cmd && k.Key == ui.KeyC:
+		l.copy(n, rel, false)
+	default:
+		return false
+	}
+	return true
+}
+
+func (l *List) activate(n node, open func(path string, line, col int)) {
+	if n.key.entry == noGroup {
+		l.open.Toggle(n.key)
 		return
 	}
+	open(n.key.path, n.entry.Line, n.entry.Col)
+}
+
+func (l *List) copy(n node, rel func(string) string, message bool) {
+	c := ui.Current()
+	if n.key.entry == noGroup {
+		c.WriteClipboard(rel(n.key.path))
+		return
+	}
+	e := n.entry
 	text := e.Title
 	switch {
 	case !message && e.Line < 0:
-		text = fmt.Sprintf("%s: %s", rel(k.path), e.Title)
+		text = fmt.Sprintf("%s: %s", rel(n.key.path), e.Title)
 	case !message:
-		text = fmt.Sprintf("%s:%d:%d: %s", rel(k.path), e.Line+1, e.Col+1, e.Title)
+		text = fmt.Sprintf("%s:%d:%d: %s", rel(n.key.path), e.Line+1, e.Col+1, e.Title)
 	}
 	if !message && e.Detail != "" {
 		text += " (" + e.Detail + ")"
@@ -220,39 +240,36 @@ func (l *List) copy(c *ui.Context, k rowKey, rel func(string) string, message bo
 	c.WriteClipboard(text)
 }
 
-func (l *List) groupItem(c *ui.Context, k rowKey, rel func(string) string, open func(path string, line, col int)) list.Item {
-	g := l.groups[l.byPath[k.path]]
-	name := filepath.Base(g.Path)
-	dir := filepath.Dir(rel(g.Path))
+func (l *List) groupItem(n node, rel func(string) string, open func(path string, line, col int)) list.Item {
+	path := n.key.path
+	name := filepath.Base(path)
+	dir := filepath.Dir(rel(path))
 	if dir == "." {
 		dir = ""
 	}
 	return list.Item{
 		Label:       name,
 		Description: dir,
-		Leading:     func(c *ui.Context) { icons.FileIcon(c, name, false, false, token.IconSize.Px()) },
-		Count:       len(g.Entries),
-		OnClick:     func() { l.activate(k, open) },
+		Leading:     icons.FileLeading(name, false, false),
+		Count:       n.count,
+		OnClick:     func() { l.activate(n, open) },
 		Menu: func(m *ui.Menu) {
-			if m.Item("Open File").Chosen() {
-				open(g.Path, -1, 0)
-			}
-			if m.Item("Copy Path").Chosen() {
-				l.copy(c, k, rel, false)
-			}
+			m.Item("Open File").OnClick(func() {
+				open(path, -1, 0)
+			})
+			m.Item("Copy Path").OnClick(func() {
+				l.copy(n, rel, false)
+			})
 			m.Separator()
-			if m.Item("Collapse All").Chosen() {
+			m.Item("Collapse All").OnClick(func() {
 				l.CollapseAll()
-			}
+			})
 		},
 	}
 }
 
-func (l *List) entryItem(c *ui.Context, k rowKey, rel func(string) string, open func(path string, line, col int)) list.Item {
-	_, e, ok := l.entry(k)
-	if !ok {
-		return list.Item{}
-	}
+func (l *List) entryItem(n node, rel func(string) string, open func(path string, line, col int)) list.Item {
+	e := n.entry
 	var parts []string
 	if e.Detail != "" {
 		parts = append(parts, e.Detail)
@@ -264,23 +281,22 @@ func (l *List) entryItem(c *ui.Context, k rowKey, rel func(string) string, open 
 	it := list.Item{
 		Label:       e.Title,
 		Description: detail,
-		OnClick:     func() { open(k.path, e.Line, e.Col) },
+		OnClick:     func() { open(n.key.path, e.Line, e.Col) },
 		Menu: func(m *ui.Menu) {
-			if m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Chosen() {
-				l.copy(c, k, rel, false)
-			}
-			if m.Item("Copy Message").Chosen() {
-				l.copy(c, k, rel, true)
-			}
+			m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
+				l.copy(n, rel, false)
+			})
+			m.Item("Copy Message").OnClick(func() {
+				l.copy(n, rel, true)
+			})
 			if l.EntryMenu != nil {
-				l.EntryMenu(m, k.path, e)
+				l.EntryMenu(m, n.key.path, e)
 			}
 		},
 	}
 	if e.Icon != nil {
-		tone := e.Tone
-		it.Leading = func(c *ui.Context) {
-			ui.Icon(c, e.Icon).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(token.Of(c).Tone(tone)).Shrink(0).AccessHidden(true)
+		it.Leading = func() {
+			ui.Icon(e.Icon).Style(entryIconShape, s.TextColor(token.Of().Tone(e.Tone))).AccessHidden(true)
 		}
 	}
 	return it

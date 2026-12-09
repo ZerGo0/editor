@@ -62,6 +62,7 @@ func openTemp(t *testing.T, data []byte) *Doc {
 func waitIndexed(t *testing.T, d *Doc) {
 	t.Helper()
 	deadline := time.Now().Add(indexWait)
+	d.IndexAll()
 	for !d.base.idx.isDone() {
 		if _, _, err := d.Indexing(); err != nil {
 			t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/settings"
+	"github.com/egoist/mygo/ui"
 )
 
 const noStagedChanges = "There are no staged changes to commit."
@@ -23,24 +24,26 @@ func stagedStatus() *git.Status {
 
 func TestCommitSuggestsStagingAllChanges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: unstagedStatus()}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "feat: all"
+	g.commit.message.Set("feat: all")
 	g.startCommit(commitOpts{})
 	h.drain(t, func() bool { return r.called("commit") })
 	if !r.called("stage all tracked false") || !slices.Equal(h.questions(), []string{noStagedChanges}) || h.setting != nil {
 		t.Fatalf("calls %v, asks %v, settings %v", r.calls, h.questions(), h.setting)
 	}
-	if g.commit.message != "" || g.commit.history[0] != "feat: all" {
-		t.Fatalf("message %q, history %v", g.commit.message, g.commit.history)
+	if g.commit.message.Peek() != "" || g.commit.history[0] != "feat: all" {
+		t.Fatalf("message %q, history %v", g.commit.message.Peek(), g.commit.history)
 	}
 }
 
 func TestSmartCommitNeverAndAlways(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: unstagedStatus()}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "feat: all"
+	g.commit.message.Set("feat: all")
 	h.choice = smartCommitNever
 	g.startCommit(commitOpts{})
 	h.drain(t, func() bool { return h.setting[settings.GitSuggestSmartCommit] == false })
@@ -58,12 +61,13 @@ func TestSmartCommitNeverAndAlways(t *testing.T) {
 
 func TestSmartCommitTrackedStagesTrackedFilesOnly(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: unstagedStatus()}
 	g, h := newFakeGit(t, r)
 	s := DefaultSettings()
 	s.SmartCommit, s.SmartCommitTracked = true, true
 	g.SetSettings(s)
-	g.commit.message = "fix: tracked"
+	g.commit.message.Set("fix: tracked")
 	g.startCommit(commitOpts{})
 	h.drain(t, func() bool { return r.called("commit") })
 	if !r.called("stage all tracked true") || len(h.questions()) != 0 {
@@ -73,9 +77,10 @@ func TestSmartCommitTrackedStagesTrackedFilesOnly(t *testing.T) {
 
 func TestNoChangesOffersAnEmptyCommit(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "c1"}}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "chore: empty"
+	g.commit.message.Set("chore: empty")
 	g.startCommit(commitOpts{})
 	create := h.actions[noChangesToCommit]
 	if create == nil || r.called("commit") {
@@ -90,6 +95,7 @@ func TestNoChangesOffersAnEmptyCommit(t *testing.T) {
 
 func TestAmendWithoutChangesUsesTheEditor(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "c1"}}
 	g, h := newFakeGit(t, r)
 	g.startCommit(commitOpts{amend: true})
@@ -108,9 +114,10 @@ func TestAmendWithoutChangesUsesTheEditor(t *testing.T) {
 
 func TestCommitAndPushRunsOnceAndForgetsThePostCommand(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: stagedStatus(), remotes: []git.Remote{originRemote}}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "feat: push"
+	g.commit.message.Set("feat: push")
 	g.startCommit(commitOpts{post: postPush})
 	h.drain(t, func() bool { return r.called("push") })
 	if g.primaryPost() != postNone || r.called("stage all tracked false") {
@@ -131,12 +138,13 @@ func TestPrimaryButtonFollowsThePostCommitSetting(t *testing.T) {
 
 func TestSavePromptSavesAndStagesStagedFiles(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: stagedStatus()}
 	r.dir = tempDir(t)
 	h := newFakeHost(r.dir)
 	h.unsaved = []string{filepath.Join(r.dir, "staged.go"), filepath.Join(r.dir, "other.go")}
 	g, _ := newFakeGitOn(t, r, h)
-	g.commit.message = "fix: saved"
+	g.commit.message.Set("fix: saved")
 	g.startCommit(commitOpts{})
 	h.drain(t, func() bool { return r.called("commit") })
 	if !slices.Equal(h.saved, h.unsaved[:1]) || !r.called("stage staged.go") {
@@ -146,9 +154,10 @@ func TestSavePromptSavesAndStagesStagedFiles(t *testing.T) {
 
 func TestNoVerifyNeedsTheSettingAndConfirms(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: stagedStatus()}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "fix: hooks"
+	g.commit.message.Set("fix: hooks")
 	g.startCommit(commitOpts{noVerify: true})
 	if len(h.errs) != 1 || r.called("commit") {
 		t.Fatalf("errors %v", h.errs)
@@ -166,17 +175,19 @@ func TestNoVerifyNeedsTheSettingAndConfirms(t *testing.T) {
 
 func TestUndoLastCommitRestoresTheMessage(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "c2"}, commits: []git.Commit{{OID: "c2", Parents: []string{"c1"}, Subject: "feat: x", Body: "body"}}}
 	g, h := newFakeGit(t, r)
 	g.Run(undoCommitCommand)
-	h.drain(t, func() bool { return r.called("reset c1") && g.commit.message == "feat: x\n\nbody" })
+	h.drain(t, func() bool { return r.called("reset c1") && g.commit.message.Peek() == "feat: x\n\nbody" })
 }
 
 func TestCommitEmptyConfirms(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "c1"}}
 	g, h := newFakeGit(t, r)
-	g.commit.message = "chore: empty"
+	g.commit.message.Set("chore: empty")
 	h.choice = confirmNeverAgain
 	g.Run("git.commitEmpty")
 	h.drain(t, func() bool { return r.called("commit") })

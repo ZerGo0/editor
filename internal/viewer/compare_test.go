@@ -65,16 +65,16 @@ func compareTester(t *testing.T, oldData, newData string) (*Compare, *fakeHost, 
 		t.Fatalf("open: %v %v", cmp, err)
 	}
 	t.Cleanup(cmp.Close)
-	tt := ui.NewTester(func(c *ui.Context) { cmp.View(c) }, testWidth, testHeight)
+	tt := ui.NewTester(func() { cmp.View() }, testWidth, testHeight)
 	return cmp, h, tt
 }
 
 func sidesDecoded(cmp *Compare, sides int) bool {
-	if !cmp.ready || len(cmp.sides) != sides {
+	if !cmp.ready.Peek() || len(cmp.sides) != sides {
 		return false
 	}
 	for _, s := range cmp.sides {
-		if s.state.pane.(*imagePane).pic == nil {
+		if s.state.pane.(*imagePane).pic.Peek() == nil {
 			return false
 		}
 	}
@@ -107,7 +107,7 @@ func TestCompareShowsOnlyTheAddedVersion(t *testing.T) {
 
 func TestCompareRemovesItsFilesOnClose(t *testing.T) {
 	cmp, h, tt := compareTester(t, "", readPNG(t, 4, 3))
-	settle(t, h, tt, func() bool { return cmp.ready })
+	settle(t, h, tt, func() bool { return cmp.ready.Peek() })
 	cmp.mu.Lock()
 	dir := cmp.dir
 	cmp.mu.Unlock()

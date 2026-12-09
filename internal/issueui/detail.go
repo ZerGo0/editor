@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo/ui"
@@ -17,28 +18,52 @@ import (
 
 type issueData struct {
 	number      int
-	issue       github.Issue
-	comments    []github.Comment
-	loaded      bool
-	loading     bool
-	stale       bool
 	gen         int
-	err         error
-	partErr     string
-	busy        string
-	draft       string
-	editing     bool
-	editTitle   string
-	editBody    string
-	editErr     string
 	openedTitle string
 	md          markdown.Options
+	st          *ui.Signal[detailState]
+	busy        *ui.Signal[string]
+	draft       *ui.Signal[string]
+	editing     *ui.Signal[bool]
+	editTitle   *ui.Signal[string]
+	editBody    *ui.Signal[string]
+	editErr     *ui.Signal[string]
+}
+
+type detailState struct {
+	issue    github.Issue
+	comments []github.Comment
+	loaded   bool
+	loading  bool
+	stale    bool
+	err      error
+	partErr  string
+}
+
+func newIssueData(number int) *issueData {
+	return &issueData{
+		number:    number,
+		st:        ui.NewSignalFunc(detailState{}, nil),
+		busy:      ui.NewSignal(""),
+		draft:     ui.NewSignal(""),
+		editing:   ui.NewSignal(false),
+		editTitle: ui.NewSignal(""),
+		editBody:  ui.NewSignal(""),
+		editErr:   ui.NewSignal(""),
+	}
+}
+
+func (d *issueData) update(fn func(st *detailState)) {
+	st := d.st.Peek()
+	fn(&st)
+	d.st.Set(st)
 }
 
 func (i *Issues) dataFor(number int) *issueData {
 	d := i.details[number]
 	if d == nil {
-		d = &issueData{number: number}
+		d = newIssueData(number)
+		d.md.Theme = detail.MarkdownTheme()
 		d.md.Resolve = i.resolveReference
 		d.md.OnLink = i.openLink
 		i.details[number] = d
@@ -85,7 +110,8 @@ func (i *Issues) openLink(raw string) {
 	}
 }
 
-func openExternal(c *ui.Context, raw string) {
+func openExternal(raw string) {
+	c := ui.Current()
 	if safeURL(raw) {
 		c.OpenURL(raw)
 	}
@@ -115,16 +141,16 @@ func fetchDetail(ctx context.Context, be Backend, repo github.Remote, number int
 	return res
 }
 
-func (i *Issues) showRestored(c *ui.Context, number int) {
+func (i *Issues) showRestored(number int) {
 	d := i.dataFor(number)
-	if !d.loaded && !d.loading && d.err == nil {
+	if st := d.st.Peek(); !st.loaded && !st.loading && st.err == nil {
 		i.loadDetail(d)
 	}
-	i.detailView(c, d)
+	i.detailView(d)
 }
 
 func (i *Issues) loadDetail(d *issueData) {
-	d.loading, d.stale = true, false
+	d.update(func(st *detailState) { st.loading, st.stale = true, false })
 	be, repo, number := i.be, i.repo, d.number
 	ghshared.Latest(&i.Session, &d.gen, func(ctx context.Context) detailResult {
 		return fetchDetail(ctx, be, repo, number)
@@ -132,27 +158,33 @@ func (i *Issues) loadDetail(d *issueData) {
 }
 
 func (i *Issues) applyDetail(d *issueData, res detailResult) {
-	d.loading = false
+	d.update(func(st *detailState) {
+		st.loading = false
+		if res.err != nil {
+			st.err = res.err
+			return
+		}
+		st.err, st.partErr = nil, res.partErr
+		st.loaded = true
+		st.issue = res.issue
+		if res.partErr == "" {
+			st.comments = res.comments
+		}
+	})
 	if res.err != nil {
-		d.err = res.err
 		i.AuthFailure(res.err)
 		return
-	}
-	d.err, d.partErr = nil, res.partErr
-	d.loaded = true
-	d.issue = res.issue
-	if res.partErr == "" {
-		d.comments = res.comments
 	}
 	i.retitle(d)
 }
 
 func (i *Issues) retitle(d *issueData) {
-	if d.openedTitle == d.issue.Title {
+	title := d.st.Peek().issue.Title
+	if d.openedTitle == title {
 		return
 	}
-	d.openedTitle = d.issue.Title
-	i.Host.OpenView(detailID(i.repo, d.number), detailTitle(d.number, d.issue.Title), func(c *ui.Context) { i.detailView(c, d) })
+	d.openedTitle = title
+	i.Host.OpenView(detailID(i.repo, d.number), detailTitle(d.number, title), func() { i.detailView(d) })
 }
 
 func (i *Issues) openIssue(number int, preload *github.Issue) {
@@ -160,37 +192,42 @@ func (i *Issues) openIssue(number int, preload *github.Issue) {
 		return
 	}
 	d := i.dataFor(number)
-	if preload != nil && !d.loaded {
-		d.issue = *preload
+	if preload != nil && !d.st.Peek().loaded {
+		d.update(func(st *detailState) { st.issue = *preload })
 	}
-	if !d.loaded && !d.loading {
+	if st := d.st.Peek(); !st.loaded && !st.loading {
 		i.loadDetail(d)
 	}
-	d.openedTitle = d.issue.Title
-	i.Host.OpenView(detailID(i.repo, number), detailTitle(number, d.issue.Title), func(c *ui.Context) { i.detailView(c, d) })
+	title := d.st.Peek().issue.Title
+	d.openedTitle = title
+	i.Host.OpenView(detailID(i.repo, number), detailTitle(number, title), func() { i.detailView(d) })
 }
 
 func (i *Issues) postComment(d *issueData) {
 	be, repo, number := i.be, i.repo, d.number
-	i.PostComment(&d.busy, d.draft, func(ctx context.Context, body string) (github.Comment, error) {
+	i.PostComment(d.busy, d.draft.Peek(), func(ctx context.Context, body string) (github.Comment, error) {
 		return be.AddIssueComment(ctx, repo, number, body)
 	}, func(comment github.Comment) {
-		d.comments = append(d.comments, comment)
-		d.issue.Comments++
-		d.draft = ""
+		d.update(func(st *detailState) {
+			st.comments = append(st.comments, comment)
+			st.issue.Comments++
+		})
+		d.draft.Set("")
 	})
 }
 
 func (i *Issues) editIssue(d *issueData, edit github.IssueEdit, status, failure string, done func()) {
 	be, repo, number := i.be, i.repo, d.number
-	i.Act(&d.busy, status, failure, func(ctx context.Context) (func(), error) {
+	i.Act(d.busy, status, failure, func(ctx context.Context) (func(), error) {
 		updated, err := be.EditIssue(ctx, repo, number, edit)
 		if err != nil {
 			return nil, err
 		}
 		return func() {
-			updated.LinkedPRs = d.issue.LinkedPRs
-			d.issue = updated
+			d.update(func(st *detailState) {
+				updated.LinkedPRs = st.issue.LinkedPRs
+				st.issue = updated
+			})
 			i.markListsStale()
 			i.retitle(d)
 			if done != nil {
@@ -201,14 +238,14 @@ func (i *Issues) editIssue(d *issueData, edit github.IssueEdit, status, failure 
 }
 
 func (i *Issues) markListsStale() {
-	for _, s := range i.side.all() {
-		s.stale = true
+	for _, s := range ui.Untrack(i.side.Peek().all) {
+		s.Update(func(d *sectionData) { d.Stale = true })
 	}
 }
 
 func (i *Issues) toggleState(d *issueData) {
 	next, notice := github.StateClosed, "Closed"
-	if !isOpen(d.issue) {
+	if !isOpen(d.st.Peek().issue) {
 		next, notice = github.StateOpen, "Reopened"
 	}
 	number := d.number
@@ -218,27 +255,30 @@ func (i *Issues) toggleState(d *issueData) {
 }
 
 func (i *Issues) startEdit(d *issueData) {
-	d.editing, d.editErr = true, ""
-	d.editTitle, d.editBody = d.issue.Title, d.issue.Body
+	issue := d.st.Peek().issue
+	d.editErr.Set("")
+	d.editTitle.Set(issue.Title)
+	d.editBody.Set(issue.Body)
+	d.editing.Set(true)
 }
 
 func (i *Issues) saveEdit(d *issueData) {
-	title := trimmed(d.editTitle)
+	issue := d.st.Peek().issue
+	title := trimmed(d.editTitle.Peek())
 	if title == "" {
-		d.editErr = "Enter a title."
+		d.editErr.Set("Enter a title.")
 		return
 	}
 	var edit github.IssueEdit
-	if title != d.issue.Title {
+	if title != issue.Title {
 		edit.Title = &title
 	}
-	if d.editBody != d.issue.Body {
-		body := d.editBody
+	if body := d.editBody.Peek(); body != issue.Body {
 		edit.Body = &body
 	}
 	if edit.Title == nil && edit.Body == nil {
-		d.editing = false
+		d.editing.Set(false)
 		return
 	}
-	i.editIssue(d, edit, "Saving issue", "Cannot save the issue", func() { d.editing = false })
+	i.editIssue(d, edit, "Saving issue", "Cannot save the issue", func() { d.editing.Set(false) })
 }

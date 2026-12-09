@@ -16,7 +16,6 @@ const (
 	recentLabel       = "Recent Files"
 	toolWindowsGroup  = "Views"
 	recentPlaceholder = "Type to filter recent files and views"
-	recentID          = "recent"
 	recentListLabel   = "Recent files and views"
 )
 
@@ -27,34 +26,33 @@ type recentRow struct {
 
 type RecentFiles struct {
 	env     Env
-	open    bool
-	query   string
-	results picker.ResultsState
+	open    *ui.Signal[bool]
+	query   *ui.Signal[string]
+	results *picker.ResultsState
 	items   []recentRow
 	rows    []picker.Row
-	field   ui.Handle
-	focus   bool
 	listed  string
 }
 
 func NewRecentFiles(env Env) *RecentFiles {
-	return &RecentFiles{env: env}
+	return &RecentFiles{env: env, open: ui.NewSignal(false), query: ui.NewSignal(""), results: picker.NewResultsState()}
 }
 
-func (r *RecentFiles) IsOpen() bool { return r.open }
+func (r *RecentFiles) IsOpen() bool { return r.open.Get() }
 
 func (r *RecentFiles) Open() {
-	r.open, r.focus, r.query = true, true, ""
+	r.query.Set("")
 	r.refresh()
+	r.open.Set(true)
 }
 
 func (r *RecentFiles) Close() {
-	r.open = false
+	r.open.Set(false)
 }
 
 func (r *RecentFiles) refresh() {
-	r.listed = r.query
-	q := strings.TrimSpace(r.query)
+	r.listed = r.query.Peek()
+	q := strings.TrimSpace(r.listed)
 	var files []everywhere.Result
 	if r.env.Engine != nil {
 		sess := r.env.Engine.Session()
@@ -69,7 +67,7 @@ func (r *RecentFiles) refresh() {
 	r.items, r.rows = nil, nil
 	var fileRows []picker.Row
 	for _, f := range filterFiles(files, q, active) {
-		item := list.Item{Label: f.Label, Matches: f.Positions, Description: f.Detail, Leading: fileIcon(f.Label)}
+		item := list.Item{Label: f.Label, Matches: f.Positions, Description: f.Detail, Leading: icons.FileLeading(f.Label, false, false)}
 		r.items = append(r.items, recentRow{file: f})
 		fileRows = append(fileRows, picker.Row{Item: item})
 	}
@@ -109,39 +107,37 @@ func filterFiles(files []everywhere.Result, q, active string) []everywhere.Resul
 	return out
 }
 
-func (r *RecentFiles) View(c *ui.Context) {
-	if !r.open {
-		return
-	}
-	if r.query != r.listed {
-		r.refresh()
-	}
-	if picker.Dialog(c, picker.DialogOptions{Label: recentLabel, ID: recentID, WindowKeys: r.env.WindowKeys}, func() { r.body(c) }) {
-		r.Close()
-	}
+func (r *RecentFiles) View() {
+	ui.Show(r.open.Get, r.mount)
 }
 
-func (r *RecentFiles) body(c *ui.Context) {
-	keys := picker.Query(c, recentLabel, &r.query, picker.QueryOptions{Placeholder: recentPlaceholder, Handle: &r.field})
-	if r.focus {
-		r.field.SelectAll()
-		r.focus = false
-	}
+func (r *RecentFiles) mount() {
+	ui.Watch(r.query.Get, func(q, _ string) {
+		if q != r.listed {
+			r.refresh()
+		}
+	})
+	picker.Dialog(recentLabel, picker.DialogOptions{WindowKeys: r.env.WindowKeys, OnClose: r.Close}, r.body)
+}
+
+func (r *RecentFiles) body() {
+	in := picker.Query(recentLabel, r.query, picker.QueryOptions{Placeholder: recentPlaceholder, SelectAll: true, OnKeys: r.keys})
+	picker.Results(r.results, picker.ResultsOptions{Label: recentListLabel, Empty: r.empty, Input: func() ui.Element { return in }, OnAccept: r.accept})
+}
+
+func (r *RecentFiles) keys(k picker.Keys) {
 	switch {
-	case keys.Down:
+	case k.Down:
 		r.results.Move(1)
-	case keys.Up:
+	case k.Up:
 		r.results.Move(-1)
-	case keys.Submitted:
-		r.accept(r.results.Selected)
-	}
-	if i := picker.Results(c, &r.results, r.rows, picker.ResultsOptions{Label: recentListLabel, Empty: r.empty, Input: &r.field}); i >= 0 && r.open {
-		r.accept(i)
+	case k.Submitted:
+		r.accept(r.results.Selected.Peek())
 	}
 }
 
-func (r *RecentFiles) empty(c *ui.Context) {
-	feedback.Empty(c, feedback.EmptyOptions{Icon: icons.History, Title: "No recent files or views"})
+func (r *RecentFiles) empty() {
+	feedback.Empty(feedback.EmptyOptions{Icon: icons.History, Title: "No recent files or views"})
 }
 
 func (r *RecentFiles) accept(row int) {

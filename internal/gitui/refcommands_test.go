@@ -19,7 +19,7 @@ func TestDirtyCheckoutMigratesChanges(t *testing.T) {
 	g, h := newFakeGit(t, r)
 	h.choice = 1
 	h.answer = "wip"
-	g.checkoutRef("feature")
+	g.checkoutRef("feature", false)
 	want := []string{"checkout feature", `stash "wip" untracked true staged false`, "checkout feature", "stash apply -1 pop true"}
 	h.drain(t, func() bool { return slices.Equal(r.log(), want) })
 	if len(h.questions()) != 1 || h.questions()[0] != dirtyCheckoutMessage {
@@ -151,7 +151,7 @@ func TestInitUsesTheDefaultBranchName(t *testing.T) {
 		watch:     func(context.Context, string, func()) {},
 	})
 	t.Cleanup(g.Close)
-	h.drain(t, func() bool { return g.phase == phaseNoRepo })
+	h.drain(t, func() bool { return g.phase.Peek() == phaseNoRepo })
 	g.Run("git.init")
 	h.drain(t, func() bool { return r.called("init main") })
 	if len(h.notes) != 0 {

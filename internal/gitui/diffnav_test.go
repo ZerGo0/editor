@@ -124,13 +124,13 @@ func TestConflictsDialogOpensTheMergeToolOnEnter(t *testing.T) {
 	}
 	g, h := newFakeGit(t, r)
 	g.openConflicts()
-	tt := newTester(g, func(*ui.Context) {})
+	tt := newTester(g, func() {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("m.txt") })
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if _, ok := g.mergeTools["git-merge:m.txt"]; !ok || g.conflicts.open {
-		t.Fatalf("Enter did not open the merge tool (dialog open %v)", g.conflicts.open)
+	if _, ok := g.mergeTools["git-merge:m.txt"]; !ok || g.conflicts.open.Peek() {
+		t.Fatalf("Enter did not open the merge tool (dialog open %v)", g.conflicts.open.Peek())
 	}
 }
 
@@ -165,7 +165,7 @@ func TestMergeToolKeysStepAndAccept(t *testing.T) {
 	}
 	tt.Key(ui.Shift, ui.KeyF7)
 	tt.Frame()
-	if first := tool.model.changes()[0]; tool.current != first {
-		t.Errorf("after Shift+F7 the current change is %d, want %d", tool.current, first)
+	if first := tool.model.changes()[0]; tool.current.Peek() != first {
+		t.Errorf("after Shift+F7 the current change is %d, want %d", tool.current.Peek(), first)
 	}
 }

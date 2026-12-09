@@ -1,71 +1,115 @@
 package pane
 
 import (
+	"maps"
 	"math"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const defaultWeight float32 = 1
 
-var sashOffset = -token.SashSize.Px() / 2
-
 type Pane struct {
 	ID          string
 	Title       string
-	Count       int
-	Actions     func(c *ui.Context)
+	Count       func() int
+	Actions     func()
 	ShowActions bool
-	Busy        bool
-	Body        func(c *ui.Context)
+	Busy        func() bool
+	Body        func()
 }
 
 type StackState struct {
-	Collapsed map[string]bool
-	Weights   map[string]float32
-	heights   map[string]float32
+	Collapsed *ui.Signal[map[string]bool]
+	Weights   *ui.Signal[map[string]float32]
 }
 
-func Stack(c *ui.Context, s *StackState, panes []Pane) ui.Element {
-	if s.Collapsed == nil {
-		s.Collapsed = map[string]bool{}
+func NewStackState() StackState {
+	return StackState{
+		Collapsed: ui.NewSignalFunc(map[string]bool{}, maps.Equal[map[string]bool]),
+		Weights:   ui.NewSignalFunc(map[string]float32{}, maps.Equal[map[string]float32]),
 	}
-	if s.Weights == nil {
-		s.Weights = map[string]float32{}
-	}
-	if s.heights == nil {
-		s.heights = map[string]float32{}
-	}
-	stack := ui.Column(c.Key("pane-stack")).Fill().MinHeight(0)
-	sizes := s.openSizes(stack.Bounds().H, panes)
+}
+
+type stacker struct {
+	st      *StackState
+	panes   []Pane
+	room    ui.Reader[ui.Size]
+	heights map[string]ui.Reader[ui.Size]
+}
+
+type sashDrag struct {
+	above, below, moved float32
+	on                  bool
+}
+
+var paneColumn = s.Of(s.Width(s.Fill), s.MinHeight(0), s.Shrink(0))
+
+func Stack(st *StackState, panes []Pane) ui.Element {
+	stack := ui.Column().Key("pane-stack").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
+	k := &stacker{st: st, panes: panes, room: stack.Size(), heights: map[string]ui.Reader[ui.Size]{}}
 	stack.Children(func() {
-		prev := ""
+		cols := make([]ui.Element, len(panes))
 		for i, pn := range panes {
-			open := !s.Collapsed[pn.ID]
-			col := ui.Column(c.Key(pn.ID)).FillWidth().MinHeight(0).Shrink(0)
-			if open {
-				h, grow := sizes[pn.ID].basis, sizes[pn.ID].grow
-				col.Grow(grow).Basis(h).Shrink(1).MinHeight(token.PaneMinHeight.Px())
-			}
-			s.heights[pn.ID] = col.Bounds().H
-			col.Children(func() {
-				if open && prev != "" {
-					s.sash(c, prev, pn.ID, panes)
-				}
+			open := func() bool { return !k.st.Collapsed.Get()[pn.ID] }
+			cols[i] = ui.Column().Key(pn.ID).Style(paneColumn).Children(func() {
+				ui.DynamicOn(func() string { return k.above(i) }, func(above string) {
+					if above != "" {
+						k.sash(above, pn.ID)
+					}
+				})
 				o := SectionOptions{Count: pn.Count, Actions: pn.Actions, ShowActions: pn.ShowActions, Busy: pn.Busy, Border: i > 0}
-				Header(c, pn.Title, &open, o)
-				if open && pn.Body != nil {
-					ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() { pn.Body(c) })
+				header(pn.Title, open, func() { k.toggle(pn.ID) }, o)
+				if pn.Body != nil {
+					showBody(open, pn.Body)
 				}
 			})
-			s.Collapsed[pn.ID] = !open
-			if open {
-				prev = pn.ID
-			}
+			k.heights[pn.ID] = cols[i].Size()
+		}
+		for i, pn := range panes {
+			cols[i].Style(s.Dynamic(func() s.Attr { return k.paneStyle(pn.ID) }))
 		}
 	})
 	return stack
+}
+
+func (k *stacker) toggle(id string) {
+	collapsed := maps.Clone(k.st.Collapsed.Peek())
+	if collapsed == nil {
+		collapsed = map[string]bool{}
+	}
+	collapsed[id] = !collapsed[id]
+	k.st.Collapsed.Set(collapsed)
+}
+
+func (k *stacker) above(i int) string {
+	collapsed := k.st.Collapsed.Get()
+	if collapsed[k.panes[i].ID] {
+		return ""
+	}
+	for j := i - 1; j >= 0; j-- {
+		if id := k.panes[j].ID; !collapsed[id] {
+			return id
+		}
+	}
+	return ""
+}
+
+func (k *stacker) height(id string) float32 {
+	if h, ok := k.heights[id]; ok {
+		return h.Get().Height
+	}
+	return 0
+}
+
+func (k *stacker) paneStyle(id string) s.Attr {
+	if k.st.Collapsed.Get()[id] {
+		return s.Attr{}
+	}
+	size := k.openSizes()[id]
+	return s.Of(s.Grow(size.grow), s.Basis(size.basis), s.Shrink(1), s.MinHeight(token.PaneMinHeight.Px()))
 }
 
 type paneSize struct {
@@ -73,22 +117,23 @@ type paneSize struct {
 	grow  float32
 }
 
-func (s *StackState) openSizes(total float32, panes []Pane) map[string]paneSize {
+func (k *stacker) openSizes() map[string]paneSize {
+	collapsed := k.st.Collapsed.Get()
 	sizes := map[string]paneSize{}
 	var open []string
 	var weights, used float32
-	for _, pn := range panes {
-		if s.Collapsed[pn.ID] {
-			used += s.heights[pn.ID]
+	for _, pn := range k.panes {
+		if collapsed[pn.ID] {
+			used += k.height(pn.ID)
 			continue
 		}
 		open = append(open, pn.ID)
-		weights += s.weight(pn.ID)
+		weights += k.weight(pn.ID)
 	}
-	free := float32(math.Floor(float64(total - used)))
+	free := float32(math.Floor(float64(k.room.Get().Height - used)))
 	if len(open) == 0 || free <= 0 {
 		for _, id := range open {
-			sizes[id] = paneSize{grow: s.weight(id)}
+			sizes[id] = paneSize{grow: k.weight(id)}
 		}
 		return sizes
 	}
@@ -97,36 +142,46 @@ func (s *StackState) openSizes(total float32, panes []Pane) map[string]paneSize 
 			sizes[id] = paneSize{basis: free, grow: 1}
 			break
 		}
-		h := float32(math.Floor(float64(free * s.weight(id) / weights)))
+		h := float32(math.Floor(float64(free * k.weight(id) / weights)))
 		sizes[id] = paneSize{basis: h}
 		free -= h
-		weights -= s.weight(id)
+		weights -= k.weight(id)
 	}
 	return sizes
 }
 
-func (s *StackState) weight(id string) float32 {
-	if w, ok := s.Weights[id]; ok && w > 0 {
+func (k *stacker) weight(id string) float32 {
+	if w, ok := k.st.Weights.Get()[id]; ok && w > 0 {
 		return w
 	}
 	return defaultWeight
 }
 
-func (s *StackState) sash(c *ui.Context, above, below string, panes []Pane) {
-	var r SashResult
-	sashAnchor(c.Key("sash"), true, -sashOffset).Children(func() {
-		var sash ui.Element
-		sash, r = Sash(c, SashOptions{Label: "Resize " + titleOf(panes, above), Rows: true})
-		sash.Top(0).Left(0).Right(0).Bottom(0)
-	})
-	switch {
-	case r.Reset:
-		clear(s.Weights)
-		c.Invalidate()
-	case r.Delta != 0:
-		s.resize(above, below, r.Delta, panes)
-		c.Invalidate()
+func (k *stacker) sash(above, below string) {
+	var drag sashDrag
+	resize := func(r SashResult) {
+		switch {
+		case r.Reset:
+			k.st.Weights.Set(map[string]float32{})
+			return
+		case r.Held && !drag.on:
+			drag = sashDrag{above: k.height(above), below: k.height(below), on: true}
+		case !r.Held:
+			drag.on = false
+		}
+		switch {
+		case r.Delta == 0:
+		case drag.on:
+			drag.moved += r.Delta
+			k.resize(above, below, drag.above, drag.below, drag.moved)
+		default:
+			k.resize(above, below, k.height(above), k.height(below), r.Delta)
+		}
 	}
+	sashAnchor(true, func() float32 { return token.SashSize.Px() / 2 }).Key("sash").Children(func() {
+		Sash(SashOptions{Label: "Resize " + titleOf(k.panes, above), Rows: true, OnResize: resize}).
+			Style(s.Top(0), s.Left(0), s.Right(0), s.Bottom(0))
+	})
 }
 
 func titleOf(panes []Pane, id string) string {
@@ -138,18 +193,21 @@ func titleOf(panes []Pane, id string) string {
 	return id
 }
 
-func (s *StackState) resize(above, below string, dy float32, panes []Pane) {
-	for _, pn := range panes {
-		if !s.Collapsed[pn.ID] && s.heights[pn.ID] > 0 {
-			s.Weights[pn.ID] = s.heights[pn.ID]
+func (k *stacker) resize(above, below string, a, b, dy float32) {
+	collapsed := k.st.Collapsed.Peek()
+	weights := maps.Clone(k.st.Weights.Peek())
+	if weights == nil {
+		weights = map[string]float32{}
+	}
+	for _, pn := range k.panes {
+		if h := k.height(pn.ID); !collapsed[pn.ID] && h > 0 {
+			weights[pn.ID] = h
 		}
 	}
-	a, b := s.heights[above], s.heights[below]
-	if a <= 0 || b <= 0 {
-		return
+	if a > 0 && b > 0 {
+		dy = max(dy, token.PaneMinHeight.Px()-a)
+		dy = min(dy, b-token.PaneMinHeight.Px())
+		weights[above], weights[below] = a+dy, b-dy
 	}
-	dy = max(dy, token.PaneMinHeight.Px()-a)
-	dy = min(dy, b-token.PaneMinHeight.Px())
-	s.Weights[above], s.Weights[below] = a+dy, b-dy
-	s.heights[above], s.heights[below] = a+dy, b-dy
+	k.st.Weights.Set(weights)
 }

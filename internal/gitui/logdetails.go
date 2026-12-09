@@ -3,14 +3,17 @@ package gitui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,16 +25,56 @@ const (
 	changedFilesTitle = "Changed Files"
 )
 
-type commitDetails struct {
-	oid      string
+type detailData struct {
 	files    []git.ChangedFile
 	contains []string
 	loading  bool
 	err      error
-	list     ui.ListState
-	selected int
+}
+
+type detailKind int
+
+const (
+	detailFailed detailKind = iota
+	detailLoading
+	detailEmpty
+	detailShown
+)
+
+type commitDetails struct {
+	oid      string
+	data     *ui.Signal[detailData]
+	selected *ui.Signal[string]
+	split    *ui.Signal[float32]
 	gen      int
-	split    float32
+}
+
+func newCommitDetails() commitDetails {
+	return commitDetails{
+		data:     ui.NewSignalFunc(detailData{}, nil),
+		selected: ui.NewSignal(""),
+		split:    ui.NewSignal[float32](filesSplit),
+	}
+}
+
+func (d *commitDetails) reset() {
+	d.gen++
+	d.oid = ""
+	d.data.Set(detailData{})
+	d.selected.Set("")
+}
+
+func (d *commitDetails) kind() detailKind {
+	data := d.data.Get()
+	switch {
+	case data.err != nil:
+		return detailFailed
+	case data.loading:
+		return detailLoading
+	case len(data.files) == 0:
+		return detailEmpty
+	}
+	return detailShown
 }
 
 func (s *logState) loadDetails(cm git.Commit) {
@@ -39,11 +82,9 @@ func (s *logState) loadDetails(cm git.Commit) {
 	d := &s.details
 	d.gen++
 	gen := d.gen
-	split := d.split
-	if split == 0 {
-		split = filesSplit
-	}
-	*d = commitDetails{oid: cm.OID, loading: true, selected: -1, gen: gen, split: split}
+	d.oid = cm.OID
+	d.data.Set(detailData{loading: true})
+	d.selected.Set("")
 	r := g.repo
 	applog.Go(func() {
 		files, err := r.CommitFiles(g.ctx, cm.OID)
@@ -52,7 +93,7 @@ func (s *logState) loadDetails(cm git.Commit) {
 			if gen != d.gen {
 				return
 			}
-			d.loading, d.err, d.files, d.contains = false, err, files, contains
+			d.data.Set(detailData{files: files, contains: contains, err: err})
 		})
 	})
 }
@@ -65,85 +106,99 @@ func commitSource(cm git.Commit, f git.ChangedFile) diffSource {
 	return src
 }
 
-func (s *logState) detailsView(c *ui.Context) {
-	cm, ok := s.selectedCommit()
-	if !ok {
-		ui.Column(c).Fill().Padding(token.PadPanel.Px()).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			secondary(c, selectCommitHint).SingleLine().MinWidth(0).Tooltip(selectCommitHint)
-		})
-		return
-	}
-	d := &s.details
-	ui.SplitVerticalPercent(c, &d.split, func() {
-		ui.Column(c).Fill().Children(func() {
-			headerRow(c, changedFilesTitle).Padding(0, token.PadRow.Px()).Children(func() {
-				columnTitle(c, changedFilesTitle).Grow(1).Shrink(1).MinWidth(0)
-				if len(d.files) > 0 {
-					badge.Count(c, len(d.files), badge.CountOptions{})
-				}
+func (s *logState) detailsView() {
+	ui.DynamicOn(s.selected.Get, func(oid string) {
+		cm, ok := s.commitByOID(oid)
+		if !ok {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(token.PadPanel.Px()), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				secondary(selectCommitHint).Style(style.SingleLine(true), style.MinWidth(0)).Tooltip(selectCommitHint)
 			})
-			s.filesView(c, cm)
+			return
+		}
+		s.detailsPane(cm)
+	})
+}
+
+func (s *logState) detailsPane(cm git.Commit) {
+	d := &s.details
+	ui.SplitVerticalPercent(d.split, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			headerRow(changedFilesTitle).Style(style.Padding(0, token.PadRow.Px())).Children(func() {
+				columnTitle(changedFilesTitle).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
+				badge.CountIfAny(func() int { return len(d.data.Get().files) })
+			})
+			s.filesView(cm)
 		})
 	}, func() {
-		ui.Scroll(c).Fill().Children(func() { s.g.commitInfo(c, cm, d.contains, s.focusCommit) })
-	}).SplitReset(filesSplit).Fill()
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			s.g.commitInfo(cm, func() []string { return d.data.Get().contains }, s.focusCommit)
+		})
+	}).Reset(filesSplit).Style(style.Width(style.Fill), style.Height(style.Fill))
 }
 
-func (s *logState) filesView(c *ui.Context, cm git.Commit) {
+func (s *logState) filesView(cm git.Commit) {
 	d := &s.details
-	switch {
-	case d.err != nil:
-		errorState(c, "Cannot load the changed files", d.err, func() { s.loadDetails(cm) })
-		return
-	case d.loading:
-		filesSkeleton(c, "Loading files")
-		return
-	case len(d.files) == 0:
-		emptyState(c, "No changes", "")
-		return
-	}
-	files := d.files
-	d.list.Key = func(i int) any { return files[i].Path }
-	d.list.Selected = &d.selected
-	l := list.View(c.Key("files"), &d.list, len(files), list.ViewOptions{Label: changedFilesTitle, RowLabel: func(i int) string { return files[i].Path }}, func(i int) list.Item {
-		f := files[i]
-		it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
-		it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(c, m, cm, f) }
-		return it
+	ui.DynamicOn(d.kind, func(k detailKind) {
+		switch k {
+		case detailFailed:
+			errorState("Cannot load the changed files", d.data.Peek().err, func() { s.loadDetails(cm) })
+		case detailLoading:
+			filesSkeleton("Loading files")
+		case detailEmpty:
+			emptyState("No changes", "")
+		default:
+			s.fileList(cm)
+		}
 	})
-	if d.selected < 0 || d.selected >= len(files) {
-		return
-	}
-	if l.Submitted() {
-		s.g.openDiffWith(commitSource(cm, files[d.selected]), false, true)
-	}
-	s.g.commitFileKeys(l, cm, files[d.selected])
 }
 
-func (g *Git) commitFileMenu(c *ui.Context, m *ui.Menu, cm git.Commit, f git.ChangedFile) {
+func (s *logState) fileList(cm git.Commit) {
+	d := &s.details
+	list.View(func() []git.ChangedFile { return d.data.Get().files }, func(f git.ChangedFile) string { return f.Path },
+		list.ViewOptions[git.ChangedFile, string]{Label: changedFilesTitle, Select: d.selected, RowLabel: func(f git.ChangedFile) string { return f.Path }},
+		func(f git.ChangedFile) list.Item {
+			it := changedFileItem(f.Path, f.Status, func(preview, focus bool) { s.g.openDiffWith(commitSource(cm, f), preview, focus) })
+			it.Menu = func(m *ui.Menu) { s.g.commitFileMenu(m, cm, f) }
+			return it
+		}).OnKey(func(k ui.KeyEvent) bool {
+		i := slices.IndexFunc(d.data.Peek().files, func(f git.ChangedFile) bool { return f.Path == d.selected.Peek() })
+		if i < 0 {
+			return false
+		}
+		f := d.data.Peek().files[i]
+		if keyIs(k, 0, ui.KeyEnter) {
+			s.g.openDiffWith(commitSource(cm, f), false, true)
+			return true
+		}
+		return s.g.commitFileKeys(k, cm, f)
+	})
+}
+
+func (g *Git) commitFileMenu(m *ui.Menu, cm git.Commit, f git.ChangedFile) {
+	c := ui.Current()
 	src := commitSource(cm, f)
-	if m.Item("Show Diff").Shortcut(showDiffMods, showDiffKey).Chosen() {
+	m.Item("Show Diff").Shortcut(showDiffMods, showDiffKey).OnClick(func() {
 		g.openDiffSource(src)
-	}
-	if m.Item("Compare with Local").Chosen() {
+	})
+	m.Item("Compare with Local").OnClick(func() {
 		g.openDiffSource(diffSource{kind: diffCompare, path: f.Path, rev: cm.OID})
-	}
-	if m.Item("Compare Before with Local").Disabled(src.parent == "").Chosen() {
+	})
+	m.Item("Compare Before with Local").Disabled(src.parent == "").OnClick(func() {
 		g.openDiffSource(diffSource{kind: diffCompare, path: beforePath(f), rev: src.parent})
-	}
-	if m.Item("Open File").Shortcut(0, jumpToSourceKey).Chosen() {
+	})
+	m.Item("Open File").Shortcut(0, jumpToSourceKey).OnClick(func() {
 		g.jumpToSource(f.Path)
-	}
-	if m.Item("Revert Selected Changes").Disabled(src.parent == "").Chosen() {
+	})
+	m.Item("Revert Selected Changes").Disabled(src.parent == "").OnClick(func() {
 		g.revertCommitFile(cm, f)
-	}
+	})
 	m.Separator()
-	if m.Item("Show History").Chosen() {
+	m.Item("Show History").OnClick(func() {
 		g.fileHistory(f.Path)
-	}
-	if m.Item("Copy Path").Chosen() {
+	})
+	m.Item("Copy Path").OnClick(func() {
 		c.WriteClipboard(f.Path)
-	}
+	})
 }
 
 func beforePath(f git.ChangedFile) string {
@@ -177,41 +232,46 @@ func (g *Git) revertCommitFile(cm git.Commit, f git.ChangedFile) {
 	}, func() { g.reloadBuffers(paths) })
 }
 
-func (g *Git) commitInfo(c *ui.Context, cm git.Commit, contains []string, focus func(string)) {
-	p := token.Of(c)
+func (g *Git) commitInfo(cm git.Commit, contains func() []string, focus func(string)) {
+	c := ui.Current()
+	p := token.Of()
 	now := c.Now()
-	ui.Column(c).FillWidth().Padding(token.PadView.Px()).Gap(token.GapStack.Px()).Children(func() {
-		token.TextStrong.Apply(ui.Text(c, cm.Subject)).TextColor(p.Text.Primary).Wrap().Selectable()
+	ui.Column().Style(style.Width(style.Fill), style.Padding(token.PadView.Px()), style.Gap(token.GapStack.Px())).Children(func() {
+		token.TextStrong.Apply(ui.Text(cm.Subject)).Style(style.TextColor(p.Text.Primary), style.Wrap(true)).Selectable()
 		if body := strings.TrimSpace(cm.Body); body != "" {
-			paragraph(c, body).Selectable()
+			paragraph(body).Selectable()
 		}
-		ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Wrap().Children(func() {
-			token.TextMono.Apply(ui.Text(c, cm.OID)).TextColor(p.Text.Secondary).Selectable()
-			if iconButton(c, "Copy Hash", icons.Copy, false) {
-				c.WriteClipboard(cm.OID)
-			}
+		ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			token.TextMono.Apply(ui.Text(cm.OID)).Style(style.TextColor(p.Text.Secondary)).Selectable()
+			iconButton("Copy Hash", icons.Copy, nil, func() { c.WriteClipboard(cm.OID) })
 		})
-		secondary(c, fmt.Sprintf("%s <%s>, %s", cm.Author, cm.AuthorEmail, formatTime(cm.AuthorTime, now))).Wrap().Selectable()
+		secondary(fmt.Sprintf("%s <%s>, %s", cm.Author, cm.AuthorEmail, formatTime(cm.AuthorTime, now))).Style(style.Wrap(true)).Selectable()
 		if cm.Committer != "" && cm.Committer != cm.Author {
-			secondary(c, fmt.Sprintf("Committed by %s, %s", cm.Committer, formatTime(cm.CommitTime, now))).Wrap()
+			secondary(fmt.Sprintf("Committed by %s, %s", cm.Committer, formatTime(cm.CommitTime, now))).Style(style.Wrap(true))
 		}
 		if len(cm.Parents) > 0 {
-			ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Wrap().Children(func() {
-				secondary(c, "Parents:")
+			ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				secondary("Parents:")
 				for _, parent := range cm.Parents {
-					if smallButton(c, shortHash(parent), focus == nil) && focus != nil {
-						focus(parent)
-					}
+					ghshared.SmallButton(shortHash(parent), func() bool { return focus == nil }).OnClick(func() {
+						if focus != nil {
+							focus(parent)
+						}
+					})
 				}
 			})
 		}
-		if len(contains) > 0 {
-			shown := contains[:min(len(contains), containsShown)]
-			label := "In " + strings.Join(shown, ", ")
-			if more := len(contains) - len(shown); more > 0 {
-				label += fmt.Sprintf(" and %d more", more)
-			}
-			secondary(c, label).Wrap()
+		if contains != nil {
+			secondary(func() string { return containedIn(contains()) }).Style(style.Wrap(true)).Hidden(func() bool { return len(contains()) == 0 })
 		}
 	})
+}
+
+func containedIn(contains []string) string {
+	shown := contains[:min(len(contains), containsShown)]
+	label := "In " + strings.Join(shown, ", ")
+	if more := len(contains) - len(shown); more > 0 {
+		label += fmt.Sprintf(" and %d more", more)
+	}
+	return label
 }

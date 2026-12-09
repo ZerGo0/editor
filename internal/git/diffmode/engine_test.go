@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/git"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -29,9 +30,9 @@ type harness struct {
 
 func newHarness(t *testing.T, differ Differ) *harness {
 	t.Helper()
-	saved := Session
-	t.Cleanup(func() { Session = saved })
-	Session = Options{ShowMoves: true}
+	saved := Session.Get()
+	t.Cleanup(func() { Session.Set(saved) })
+	Session.Set(Options{ShowMoves: true})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h := &harness{t: t, posts: make(chan func(), 64), d: &editor.DiffState{}}
@@ -77,7 +78,7 @@ func TestEngineIgnoreWhitespaceHidesIndentChange(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	h := newHarness(t, nil)
-	Session.Whitespace = git.WhitespaceIgnore
+	Session.Whitespace.Set(git.WhitespaceIgnore)
 	h.e.SetSource(Source{Old: indentedOld, New: indentedNew})
 	h.until(h.e.Filtered)
 	hunks := h.d.Hunks()
@@ -87,7 +88,7 @@ func TestEngineIgnoreWhitespaceHidesIndentChange(t *testing.T) {
 	if h.d.New.String() != indentedNew || h.d.Editable {
 		t.Fatalf("new text changed or editable: %q", h.d.New.String())
 	}
-	Session.Whitespace = git.WhitespaceNone
+	Session.Whitespace.Set(git.WhitespaceNone)
 	h.until(func() bool { return !h.e.Filtered() && len(h.d.Hunks()) == 2 })
 	if h.d.Old.String() != indentedOld {
 		t.Fatalf("old = %q", h.d.Old.String())
@@ -98,7 +99,7 @@ func TestEngineFallsBackWithNotice(t *testing.T) {
 	h := newHarness(t, func(context.Context, string, string, git.WhitespaceMode) ([]byte, error) {
 		return nil, errors.New("git exploded")
 	})
-	Session.Whitespace = git.WhitespaceIgnore
+	Session.Whitespace.Set(git.WhitespaceIgnore)
 	h.e.SetSource(Source{Old: indentedOld, New: indentedNew})
 	h.until(func() bool { return h.e.Notice() != "" })
 	if !strings.Contains(h.e.Notice(), "git exploded") || h.e.Filtered() || h.e.Busy() {
@@ -119,10 +120,10 @@ func TestEngineDropsStaleResults(t *testing.T) {
 		}
 		return nil, nil
 	})
-	Session.Whitespace = git.WhitespaceIgnore
+	Session.Whitespace.Set(git.WhitespaceIgnore)
 	h.e.SetSource(Source{Old: "a\n  b\n", New: "a\nb\n"})
 	<-calls
-	Session.Whitespace = git.WhitespaceTrim
+	Session.Whitespace.Set(git.WhitespaceTrim)
 	h.until(func() bool { return h.e.Filtered() })
 	close(release)
 	select {
@@ -142,7 +143,7 @@ func TestEngineRecomputesLiveEditsAfterDelay(t *testing.T) {
 		return nil, nil
 	})
 	live := editor.NewBuffer("a\nb\n")
-	Session.Whitespace = git.WhitespaceIgnore
+	Session.Whitespace.Set(git.WhitespaceIgnore)
 	h.e.SetSource(Source{Old: "a\n b\n", New: "a\nb\n", Live: live})
 	h.until(h.e.Filtered)
 	before := runs.Load()
@@ -164,7 +165,7 @@ func TestEngineFindsMovesAndKeepsOtherAnnotations(t *testing.T) {
 	if len(got) != 3 || got[0] != other {
 		t.Fatalf("annotations = %+v", got)
 	}
-	Session.ShowMoves = false
+	Session.ShowMoves.Set(false)
 	h.e.Refresh()
 	if len(h.e.Moves()) != 0 || len(h.e.Annotations(nil)) != 0 {
 		t.Fatal("moves stay after they are turned off")
@@ -193,12 +194,18 @@ func TestMoveRowShowsAndJumps(t *testing.T) {
 	h.e.SetSource(Source{Old: joinLines(head, block, mid, tail), New: joinLines(head, mid, tail, block)})
 	h.e.Install(nil)
 	h.until(func() bool { return len(h.e.Moves()) == 1 })
-	tt := ui.NewTester(func(c *ui.Context) {
-		h.e.Refresh()
-		ui.Row(c).FillWidth().Children(func() { Controls(c, h.e) })
-		h.d.Annotations = h.e.Annotations(nil)
-		editor.DiffView(c, h.d).Grow(1).FillWidth()
+	tt := ui.NewTester(func() {
+		h.e.Follow()
+		ui.WatchFunc(func() []editor.DiffAnnotation { return h.e.Annotations(nil) }, func(a, _ []editor.DiffAnnotation) {
+			h.d.Annotations = a
+			h.d.Refresh()
+		}, nil)
+		ui.Row().Style(s.Width(s.Fill)).Children(func() { Controls(h.e) })
+		editor.DiffView(h.d).Style(s.Grow(1), s.Width(s.Fill))
 	}, 1000, 700)
+	if n := len(tt.Untracked()); n != 0 {
+		t.Fatalf("untracked reads: %v", tt.Untracked())
+	}
 	for _, want := range []string{"Moved to line 21", "Moved from line 7", "Ignore Whitespace", "Show Moved Code"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
@@ -214,21 +221,59 @@ func TestMoveRowShowsAndJumps(t *testing.T) {
 	h.until(func() bool { _, ok := h.d.SelectedLines(); return !ok })
 }
 
+func TestFollowAppliesSessionChanges(t *testing.T) {
+	h := newHarness(t, func(context.Context, string, string, git.WhitespaceMode) ([]byte, error) {
+		return nil, errors.New("git exploded")
+	})
+	head, block, mid, tail := numbered("head", 0, 6), numbered("moved", 0, 4), numbered("mid", 0, 8), numbered("tail", 0, 6)
+	h.e.SetSource(Source{Old: joinLines(head, block, mid, tail), New: joinLines(head, mid, tail, block)})
+	h.until(func() bool { return len(h.e.Moves()) == 1 })
+	tt := ui.NewTester(func() {
+		h.e.Follow()
+		Controls(h.e)
+	}, 600, 100)
+	Session.ShowMoves.Set(false)
+	tt.Frame()
+	if len(h.e.Moves()) != 0 {
+		t.Fatal("moves stay after the session turned them off")
+	}
+	Session.Whitespace.Set(git.WhitespaceIgnore)
+	tt.Frame()
+	if !h.e.Busy() {
+		t.Fatal("a whitespace change did not start a comparison")
+	}
+	select {
+	case fn := <-h.posts:
+		fn()
+	case <-time.After(testTimeout):
+		t.Fatal("the comparison did not finish")
+	}
+	tt.Frame()
+	if !tt.HasText(h.e.Notice()) || !strings.Contains(h.e.Notice(), "git exploded") {
+		t.Fatalf("notice %q not shown in %v", h.e.Notice(), tt.Texts())
+	}
+}
+
 func TestWhitespaceToggleSwitchesMode(t *testing.T) {
 	h := newHarness(t, func(context.Context, string, string, git.WhitespaceMode) ([]byte, error) { return nil, nil })
 	h.e.SetSource(Source{Old: "a\n", New: "b\n"})
-	tt := ui.NewTester(func(c *ui.Context) { Controls(c, h.e) }, 600, 100)
+	tt := ui.NewTester(func() { Controls(h.e) }, 600, 100)
 	if err := tt.Click("Ignore Whitespace"); err != nil {
 		t.Fatal(err)
 	}
-	if Session.Whitespace != git.WhitespaceIgnore {
-		t.Fatalf("mode = %v", Session.Whitespace)
+	if got := Session.Whitespace.Peek(); got != git.WhitespaceIgnore {
+		t.Fatalf("mode = %v", got)
 	}
 	if err := tt.Click("Ignore Whitespace"); err != nil {
 		t.Fatal(err)
 	}
-	if Session.Whitespace != git.WhitespaceNone {
-		t.Fatalf("mode = %v", Session.Whitespace)
+	if got := Session.Whitespace.Peek(); got != git.WhitespaceNone {
+		t.Fatalf("mode = %v", got)
+	}
+	Session.Whitespace.Set(git.WhitespaceTrim)
+	tt.Frame()
+	if !tt.Checked("Ignore Whitespace") {
+		t.Fatal("the toggle does not follow the session")
 	}
 }
 

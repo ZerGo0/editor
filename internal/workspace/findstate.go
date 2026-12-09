@@ -8,7 +8,8 @@ import (
 const findWidgetStateKey = "findwidget.state"
 
 func (w *Workspace) initFindWidget() {
-	sh := &findwidget.Shared{Steps: func() []editor.Binding { return w.env.Keys.Current.FindSteps() }}
+	sh := findwidget.NewShared()
+	sh.Steps = func() []editor.Binding { return w.env.Keys.Current.FindSteps() }
 	w.views.Load(findWidgetStateKey, sh)
 	w.views.Track(findWidgetStateKey, func() any { return sh })
 	w.search.widget = sh

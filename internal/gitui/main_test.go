@@ -16,7 +16,7 @@ import (
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -91,10 +91,11 @@ type fakeHost struct {
 	setting  map[string]any
 	edited   []string
 	revealed []string
+	edits    map[string]string
 }
 
 func newFakeHost(root string) *fakeHost {
-	return &fakeHost{root: root, updates: make(chan func(), 256), views: map[string]string{}, buffers: map[string]*editor.Buffer{}}
+	return &fakeHost{root: root, updates: make(chan func(), 256), views: map[string]string{}, buffers: map[string]*editor.Buffer{}, edits: map[string]string{}}
 }
 
 func (h *fakeHost) RootDir() string      { return h.root }
@@ -112,7 +113,12 @@ func (h *fakeHost) ActiveEditor() *editor.State    { return h.editor }
 func (h *fakeHost) UserDataDir() string            { return h.root }
 func (h *fakeHost) Buffer(p string) *editor.Buffer { return h.buffers[p] }
 
-func (h *fakeHost) OpenView(id, title string, _ func(c *ui.Context)) { h.views[id] = title }
+func (h *fakeHost) OpenView(id, title string, _ func()) { h.views[id] = title }
+
+func (h *fakeHost) OpenViewWith(id, title string, view func(), _, _ bool, edits string) {
+	h.OpenView(id, title, view)
+	h.edits[id] = edits
+}
 
 func (h *fakeHost) Language(string, string) *editor.Language { return nil }
 func (h *fakeHost) ConfigureEditor(*editor.State, string)    {}
@@ -244,6 +250,7 @@ type fakeRepo struct {
 	stashes     []git.Stash
 	unmerged    bool
 	checkoutErr error
+	watching    bool
 }
 
 func (r *fakeRepo) record(s string) {
@@ -413,6 +420,16 @@ func (r *fakeRepo) StashClear(context.Context) error {
 	return nil
 }
 
+func (r *fakeRepo) CreateTag(_ context.Context, name, _, _ string) error {
+	r.record("create tag " + name)
+	return nil
+}
+
+func (r *fakeRepo) DeleteTag(_ context.Context, name string) error {
+	r.record("delete tag " + name)
+	return nil
+}
+
 func (r *fakeRepo) DeleteBranch(_ context.Context, name string, force bool) error {
 	r.record(fmt.Sprintf("delete %s force %t", name, force))
 	if !force && r.unmerged {
@@ -446,14 +463,18 @@ func newFakeGitOn(t *testing.T, r *fakeRepo, h *fakeHost) (*Git, *fakeHost) {
 		available: func() bool { return true },
 		open:      func(context.Context, string, string) (repo, error) { return r, nil },
 		initRepo:  func(_ context.Context, _, branch string) error { r.record("init " + branch); return nil },
-		watch:     func(context.Context, string, func()) {},
-		ask:       func(_ *mygo.Window, q question) int { return h.choose(q) },
-		trash:     func(path string) error { return r.trashed(path) },
-		reveal:    func(path string) { h.revealed = append(h.revealed, path) },
+		watch: func(ctx context.Context, _ string, _ func()) {
+			if r.watching {
+				<-ctx.Done()
+			}
+		},
+		ask:    func(_ *mygo.Window, q question) int { return h.choose(q) },
+		trash:  func(path string) error { return r.trashed(path) },
+		reveal: func(path string) { h.revealed = append(h.revealed, path) },
 	}
 	g := newGit(h, d)
 	t.Cleanup(g.Close)
-	h.drain(t, func() bool { return g.ready() && g.snap.status != nil })
+	h.drain(t, func() bool { return g.ready() && g.status() != nil })
 	return g, h
 }
 

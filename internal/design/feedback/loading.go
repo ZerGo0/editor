@@ -4,38 +4,30 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-const (
-	captionTrim     = ".… "
-	loadingSinceKey = "loading-since"
+const captionTrim = ".… "
+
+var (
+	loadingShape = s.Of(s.Align(s.Center), s.Gap(token.GapControl.Px()))
+	spinnerLarge = s.Of(s.Width(token.SpinnerSizeLarge.Px()), s.Height(token.SpinnerSizeLarge.Px()))
 )
 
-func LoadingPane(c *ui.Context, text string) ui.Element {
-	p := token.Of(c)
-	col := ui.Column(c).AlignItems(ui.Center).Gap(token.GapControl.Px()).Role(ui.RoleProgress).Busy(true).Label(text)
-	if !pastDelay(c, col) {
-		return col
-	}
-	return col.Children(func() {
-		ui.Spinner(c).Size(token.SpinnerSizeLarge.Px(), token.SpinnerSizeLarge.Px()).TextColor(p.Text.Secondary).AccessHidden(true)
-		token.TextLabel.Apply(ui.Text(c, strings.TrimRight(text, captionTrim))).TextColor(p.Text.Secondary).AccessHidden(true)
+func LoadingPane(text string) ui.Element {
+	p := token.Of()
+	shown := pastDelay()
+	return ui.Column().Style(loadingShape).Role(ui.RoleProgress).Busy(true).Label(text).Children(func() {
+		ui.Show(shown, func() {
+			ui.Spinner().Style(spinnerLarge, s.TextColor(p.Text.Secondary)).AccessHidden(true)
+			ui.Text(strings.TrimRight(text, captionTrim)).Style(token.TextLabel.Attr(), s.TextColor(p.Text.Secondary)).AccessHidden(true)
+		})
 	})
 }
 
-func pastDelay(c *ui.Context, e ui.Element) bool {
-	since := *ui.Local(e, loadingSinceKey, c.Now)
-	if c.Now().Sub(since) >= token.SpinnerDelay {
-		return true
-	}
-	svc := c.Services()
-	e.Draw(func(pt *ui.Painter, _ ui.Rect) {
-		if wait := token.SpinnerDelay - pt.Now().Sub(since); wait > 0 {
-			pt.After(wait)
-			return
-		}
-		svc.Invalidate()
-	})
-	return false
+func pastDelay() *ui.Signal[bool] {
+	shown := ui.NewSignal(false)
+	ui.OnCleanup(ui.Current().After(token.SpinnerDelay, func() { shown.Set(true) }))
+	return shown
 }

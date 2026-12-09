@@ -86,26 +86,28 @@ func (s *Session) Files(q string, limit int) ([]Result, int) {
 	paths, _ := s.env.Files.Paths()
 	rs := fuzzy.Filter(q, len(paths), func(i int) string { return paths[i] })
 	rs = slices.DeleteFunc(rs, func(r fuzzy.Result) bool { return !s.allowed(paths[r.Index]) })
-	rank := make(map[string]int, len(s.recent))
+	bonus := make(map[string]int, len(s.recent)+len(s.open))
 	for i, p := range s.recent {
-		rank[p] = i
+		bonus[s.rel(p)] = max(recentFileBonus-i*recentBonusStep, 1)
 	}
-	bonus := func(abs string) int {
-		if s.open[abs] {
-			return openFileBonus
-		}
-		if i, ok := rank[abs]; ok {
-			return max(recentFileBonus-i*recentBonusStep, 1)
-		}
-		return 0
+	open := make(map[string]bool, len(s.open))
+	for p := range s.open {
+		rel := s.rel(p)
+		open[rel], bonus[rel] = true, openFileBonus
 	}
-	out := make([]Result, 0, min(len(rs), limit*2))
+	var out []Result
+	plain := 0
 	for _, r := range rs {
 		rel := paths[r.Index]
-		abs := filepath.Join(s.env.Root, filepath.FromSlash(rel))
-		fr := fileResult(rel, abs, r.Match.Positions)
-		b := bonus(abs)
-		fr.Open, fr.Recent = s.open[abs], b > 0
+		b := bonus[rel]
+		if b == 0 {
+			if plain == limit {
+				continue
+			}
+			plain++
+		}
+		fr := fileResult(rel, filepath.Join(s.env.Root, filepath.FromSlash(rel)), r.Match.Positions)
+		fr.Open, fr.Recent = open[rel], b > 0
 		fr.score = r.Match.Score + b
 		out = append(out, fr)
 	}

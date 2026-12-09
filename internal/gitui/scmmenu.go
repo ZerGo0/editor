@@ -6,17 +6,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (g *Git) TitleActions(c *ui.Context) {
-	if !g.ready() {
-		return
-	}
-	if iconButton(c, commitLabel, icons.Check, g.busy != "") {
-		g.startCommit(commitOpts{})
-	}
-	if iconButton(c, "Refresh", icons.Refresh, false) {
-		g.refreshNow()
-	}
-	action.MenuIconButton(c, icons.More, "More Actions...", action.IconOptions{}, g.moreMenu)
+func (g *Git) TitleActions() {
+	ui.Show(g.ready, func() {
+		iconButton(commitLabel, icons.Check, func() bool { return g.isBusy() || g.status() == nil }, func() { g.startCommit(commitOpts{}) })
+		iconButton("Refresh", icons.Refresh, nil, g.refreshNow)
+		action.MenuIconButton(icons.More, "More Actions...", action.IconOptions{}, g.moreMenu)
+	})
 }
 
 func (g *Git) actionTitle(id string) string {
@@ -29,13 +24,13 @@ func (g *Git) actionTitle(id string) string {
 }
 
 func (g *Git) menuRun(m *ui.Menu, id string, disabled bool) {
-	if m.Item(g.actionTitle(id)).Disabled(disabled).Chosen() {
+	m.Item(g.actionTitle(id)).Disabled(disabled).OnClick(func() {
 		g.Run(id)
-	}
+	})
 }
 
 func (g *Git) moreMenu(m *ui.Menu) {
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	m.Submenu("View & Sort", g.viewSortMenu)
 	m.Separator()
 	for _, id := range []string{"git.pull", "git.push", cloneCommand, "git.checkout", "git.fetch"} {
@@ -44,7 +39,7 @@ func (g *Git) moreMenu(m *ui.Menu) {
 	m.Separator()
 	m.Submenu("Commit", g.commitMenu)
 	m.Submenu("Changes", func(m *ui.Menu) {
-		groups := changeGroups(g.snap.status)
+		groups := changeGroups(g.status())
 		g.menuRun(m, "git.stageAll", busy || len(groups[groupChanges]) == 0)
 		g.menuRun(m, "git.unstageAll", busy || len(groups[groupStaged]) == 0)
 		g.menuRun(m, "git.cleanAll", busy || len(groups[groupChanges]) == 0)
@@ -92,7 +87,7 @@ func (g *Git) moreMenu(m *ui.Menu) {
 }
 
 func (g *Git) pushIDs() []string {
-	if g.settings.AllowForcePush {
+	if g.settings.Get().AllowForcePush {
 		return []string{"git.push", "git.pushForce", "git.pushTo", "git.pushToForce"}
 	}
 	return []string{"git.push", "git.pushTo"}
@@ -120,16 +115,17 @@ var sortChoices = []struct {
 
 func (g *Git) viewSortMenu(m *ui.Menu) {
 	s := &g.changes
-	if m.Item("View as List").Checked(!s.tree).Chosen() {
+	tree, sort := s.tree.Peek(), s.sort.Peek()
+	m.Item("View as List").Checked(!tree).OnClick(func() {
 		s.setTree(false)
-	}
-	if m.Item("View as Tree").Checked(s.tree).Chosen() {
+	})
+	m.Item("View as Tree").Checked(tree).OnClick(func() {
 		s.setTree(true)
-	}
+	})
 	m.Separator()
 	for _, choice := range sortChoices {
-		if m.Item(choice.title).Checked(s.sort == choice.key).Disabled(s.tree).Chosen() {
+		m.Item(choice.title).Checked(sort == choice.key).Disabled(tree).OnClick(func() {
 			s.setSort(choice.key)
-		}
+		})
 	}
 }

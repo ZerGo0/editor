@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/ZerGo0/editor/internal/app"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo"
@@ -22,6 +23,9 @@ const (
 	transparentEnv = "EDITOR_E2E_TRANSPARENT"
 	githubURLEnv   = "EDITOR_E2E_GITHUB_URL"
 	githubTokenEnv = "EDITOR_E2E_GITHUB_TOKEN"
+	dialogsEnv     = "EDITOR_E2E_DIALOGS"
+	acceptDialogs  = "accept"
+	trashDirName   = "e2e-trash"
 	logsDirName    = "logs"
 )
 
@@ -37,6 +41,11 @@ func e2eOptions() app.Options {
 	if url := os.Getenv(githubURLEnv); url != "" {
 		github.SetOverride(url, os.Getenv(githubTokenEnv))
 	}
+	trashRoot := dir
+	if trashRoot == "" {
+		trashRoot = os.TempDir()
+	}
+	desktop.SetHeadless(desktop.Headless{AcceptDialogs: os.Getenv(dialogsEnv) == acceptDialogs, TrashDir: filepath.Join(trashRoot, trashDirName)})
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	return app.Options{Hidden: true, ShowUnfocused: os.Getenv(unfocusedEnv) != "", Transparent: os.Getenv(transparentEnv) != "", DiscardOnClose: true, NoBackups: dir == "", NoMenuAccelerators: true, PickedPaths: filepath.SplitList(os.Getenv(pickedEnv))}
 }

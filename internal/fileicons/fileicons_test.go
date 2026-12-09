@@ -260,11 +260,11 @@ func TestNilIconIsSafe(t *testing.T) {
 
 func TestViewDrawsAtRequestedSize(t *testing.T) {
 	const customSize = 24
-	view := func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			For("main.go").View(c).Label("default")
-			Folder("src", true).ViewSize(c, customSize).Label("custom")
-			(*Icon)(nil).View(c).Label("missing")
+	view := func() {
+		ui.Column().Children(func() {
+			For("main.go").View().Label("default")
+			Folder("src", true).ViewSize(customSize).Label("custom")
+			(*Icon)(nil).View().Label("missing")
 		})
 	}
 	for _, dark := range []bool{true, false} {

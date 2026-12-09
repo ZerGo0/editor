@@ -24,7 +24,7 @@ const (
 )
 
 type workingRuntime struct {
-	busy string
+	busy *ui.Signal[string]
 }
 
 type mentionState struct {
@@ -42,7 +42,7 @@ func (i *Issues) plan(prevBase string) workPlan {
 
 // TECHDEBT: Writes the small state file on the UI thread; move it to a goroutine if the state grows.
 func (i *Issues) saveWork() {
-	if err := saveWork(i.Host.UserDataDir(), i.repo, i.work); err != nil {
+	if err := saveWork(i.Host.UserDataDir(), i.repo, i.work.Peek()); err != nil {
 		i.Host.ShowError("Cannot save the working issue", err)
 	}
 }
@@ -69,18 +69,18 @@ func (i *Issues) startWorking(number int, preload *github.Issue) {
 	if !i.requireReady() {
 		return
 	}
-	if active := i.work.Active; active != nil && active.Number == number {
+	if active := i.work.Peek().Active; active != nil && active.Number == number {
 		i.Host.Notify(fmt.Sprintf("You are already working on #%d.", number))
 		return
 	}
-	prev, _ := i.work.previous(number)
+	prev, _ := i.work.Peek().previous(number)
 	plan := i.plan(prev.Base)
 	var known *github.Issue
 	if preload != nil {
 		copied := *preload
 		known = &copied
 	}
-	i.Act(&i.working.busy, fmt.Sprintf("Starting work on #%d", number), fmt.Sprintf("Cannot start working on #%d", number), func(ctx context.Context) (func(), error) {
+	i.Act(i.working.busy, fmt.Sprintf("Starting work on #%d", number), fmt.Sprintf("Cannot start working on #%d", number), func(ctx context.Context) (func(), error) {
 		issue := known
 		if issue == nil {
 			fetched, err := plan.be.GetIssue(ctx, plan.repo, number)
@@ -97,12 +97,20 @@ func (i *Issues) startWorking(number int, preload *github.Issue) {
 	})
 }
 
-func (i *Issues) finishStart(out startOutcome) {
-	i.work.activate(out.item)
+func (i *Issues) updateWork(fn func(w *workState)) {
+	w := i.work.Peek()
+	fn(&w)
+	i.work.Set(w)
 	i.saveWork()
-	if d := i.details[out.item.Number]; d != nil && d.loaded {
-		out.issue.LinkedPRs = d.issue.LinkedPRs
-		d.issue = out.issue
+}
+
+func (i *Issues) finishStart(out startOutcome) {
+	i.updateWork(func(w *workState) { w.activate(out.item) })
+	if d := i.details[out.item.Number]; d != nil && d.st.Peek().loaded {
+		d.update(func(st *detailState) {
+			out.issue.LinkedPRs = st.issue.LinkedPRs
+			st.issue = out.issue
+		})
 	}
 	i.markListsStale()
 	notice := fmt.Sprintf("Working on #%d in branch %s", out.item.Number, out.item.Branch)
@@ -113,23 +121,22 @@ func (i *Issues) finishStart(out startOutcome) {
 }
 
 func (i *Issues) stopWorking() {
-	active := i.work.Active
+	active := i.work.Peek().Active
 	if active == nil {
 		i.Host.Notify("You are not working on an issue.")
 		return
 	}
 	item := *active
 	local := i.local
-	i.working.busy = "Stopping work"
+	i.working.busy.Set("Stopping work")
 	applog.Go(func() {
 		var err error
 		if item.Base != "" {
 			err = switchBack(i.Ctx, local, item)
 		}
 		i.Post(func() {
-			i.working.busy = ""
-			i.work.deactivate()
-			i.saveWork()
+			i.working.busy.Set("")
+			i.updateWork((*workState).deactivate)
 			if err != nil {
 				i.Host.ShowError("Cannot switch back to "+item.Base, err)
 			}
@@ -153,20 +160,21 @@ func (i *Issues) continueWorkingAction() {
 	if !i.requireReady() {
 		return
 	}
-	if active := i.work.Active; active != nil {
+	work := i.work.Peek()
+	if active := work.Active; active != nil {
 		i.Host.Notify(fmt.Sprintf("You are already working on #%d.", active.Number))
 		return
 	}
-	if len(i.work.Recent) == 0 {
+	if len(work.Recent) == 0 {
 		i.Host.Notify("No earlier issue to continue. Start working on an issue first.")
 		return
 	}
-	i.Host.Ask("Continue Working on Issue", "Continue Working", strconv.Itoa(i.work.Recent[0].Number), func(value string) error {
+	i.Host.Ask("Continue Working on Issue", "Continue Working", strconv.Itoa(work.Recent[0].Number), func(value string) error {
 		number, err := parseIssueNumber(value)
 		if err != nil {
 			return err
 		}
-		item, ok := i.work.previous(number)
+		item, ok := i.work.Peek().previous(number)
 		if !ok {
 			return fmt.Errorf("You have not worked on #%d. Use Start Working instead.", number)
 		}
@@ -180,60 +188,61 @@ func (i *Issues) continueWorking(item workItem) {
 		return
 	}
 	plan := i.plan(item.Base)
-	i.Act(&i.working.busy, fmt.Sprintf("Continuing work on #%d", item.Number), fmt.Sprintf("Cannot continue working on #%d", item.Number), func(ctx context.Context) (func(), error) {
+	i.Act(i.working.busy, fmt.Sprintf("Continuing work on #%d", item.Number), fmt.Sprintf("Cannot continue working on #%d", item.Number), func(ctx context.Context) (func(), error) {
 		if _, err := plan.ensureBranch(ctx, item.Branch, item.Number, false); err != nil {
 			return nil, err
 		}
 		return func() {
-			i.work.activate(item)
-			i.saveWork()
+			i.updateWork(func(w *workState) { w.activate(item) })
 			i.Host.Notify(fmt.Sprintf("Working on #%d in branch %s", item.Number, item.Branch))
 		}, nil
 	})
 }
 
 func (i *Issues) BranchChanged() {
-	if i.Closed || !i.ready() || i.work.Active == nil {
+	if i.Closed() || !i.ready() || i.work.Peek().Active == nil {
 		return
 	}
-	local, active := i.local, *i.work.Active
+	local, active := i.local, *i.work.Peek().Active
 	applog.Go(func() {
 		status, err := local.Status(i.Ctx)
 		i.Post(func() {
-			current := i.work.Active
+			current := i.work.Peek().Active
 			if err != nil || current == nil || current.Number != active.Number || status.Branch == current.Branch {
 				return
 			}
-			i.work.deactivate()
-			i.saveWork()
+			i.updateWork((*workState).deactivate)
 		})
 	})
 }
 
 func (i *Issues) CommitTemplate() string {
-	active := i.work.Active
+	active := i.work.Get().Active
 	if active == nil || !i.ready() {
 		return ""
 	}
 	return commitMessage(i.settings.WorkingIssueFormatSCM, templateVars{User: i.user, Owner: i.repo.Owner, Repo: i.repo.Name, Number: active.Number, Title: active.Title})
 }
 
-func (i *Issues) StatusItems(c *ui.Context) {
-	active := i.work.Active
-	if i.Closed || !i.ready() || active == nil {
-		return
-	}
-	number := active.Number
-	label := fmt.Sprintf("Working on issue #%d", number)
-	b := chrome.StatusItem(c, "#"+strconv.Itoa(number), chrome.StatusOptions{Icon: icons.GitBranch, Label: label, Tooltip: label + ": " + active.Title,
-		OnClick: func() { i.openIssue(number, nil) }})
-	b.ContextMenu(func(m *ui.Menu) {
-		if action.Item(m, "Open Issue", action.ItemOptions{}).Chosen() {
-			i.openIssue(number, nil)
+func (i *Issues) StatusItems() {
+	ui.DynamicOn(func() workItem {
+		active := i.work.Get().Active
+		if i.Closed() || !i.ready() || active == nil {
+			return workItem{}
 		}
-		if action.Item(m, "Stop Working", action.ItemOptions{Disabled: i.working.busy != ""}).Chosen() {
-			i.stopWorking()
+		return *active
+	}, func(active workItem) {
+		if active.Number == 0 {
+			return
 		}
+		number := active.Number
+		label := fmt.Sprintf("Working on issue #%d", number)
+		b := chrome.StatusItem("#"+strconv.Itoa(number), chrome.StatusOptions{Icon: icons.GitBranch, Label: label, Tooltip: label + ": " + active.Title,
+			OnClick: func() { i.openIssue(number, nil) }})
+		b.ContextMenu(func(m *ui.Menu) {
+			action.Item(m, "Open Issue", action.ItemOptions{}).OnClick(func() { i.openIssue(number, nil) })
+			action.Item(m, "Stop Working", action.ItemOptions{Disabled: i.working.busy.Peek() != ""}).OnClick(i.stopWorking)
+		})
 	})
 }
 
@@ -269,7 +278,7 @@ func (i *Issues) ensureCompletionData() {
 }
 
 func (i *Issues) Completions(prefix string) []editor.Completion {
-	if i.Closed || !i.ready() || prefix == "" {
+	if i.Closed() || !i.ready() || prefix == "" {
 		return nil
 	}
 	i.ensureCompletionData()

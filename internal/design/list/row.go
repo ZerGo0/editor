@@ -5,6 +5,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,7 @@ type Item struct {
 	Description   string
 	Aside         string
 	Icon          *ui.SVG
-	Leading       func(c *ui.Context)
+	Leading       func()
 	Git           token.GitStatus
 	Count         int
 	Strike        bool
@@ -28,239 +29,335 @@ type Item struct {
 	Pills         []Pill
 	LeadingWidth  float32
 	TrailingWidth float32
-	Trailing      func(c *ui.Context)
-	Content       func(c *ui.Context)
+	Trailing      func()
+	Content       func()
 	Tone          token.Tone
 	Tooltip       string
-	Actions       func(c *ui.Context)
+	Actions       func()
 	Menu          func(m *ui.Menu)
 	OnClick       func()
 	OnDoubleClick func()
 	OnAuxClick    func()
-	Drop          func(row ui.Element) bool
+	Drop          func(row ui.Element) func() bool
 }
 
-const middleButton = 2
+const (
+	middleButton          = 2
+	twistieClosed float32 = 0
+)
 
 type Style struct {
-	Text      ui.Color
-	Secondary ui.Color
-	Highlight ui.Color
+	Text      s.Color
+	Secondary s.Color
+	Highlight s.Color
 }
 
 type State struct {
-	Selected bool
-	Focused  bool
-	Hovered  bool
-	Depth    int
-	Width    float32
-	Guides   bool
-	Branch   bool
-	Open     bool
-	arrow    func() ui.Element
-	tree     bool
-	flat     bool
+	Row     ui.ListRow
+	Focused func() bool
+	Width   func() float32
+	Depth   int
+	Branch  bool
+	Open    bool
+	Guides  bool
+	shown   func() bool
+	tree    *ui.TreeRow
+	flat    bool
 }
 
-func Row(c *ui.Context, s State, it Item) ui.Element {
-	p := token.Of(c)
-	row := ui.Row(c).Height(token.RowHeight.Px()).FillWidth().AlignItems(ui.Center).Padding(0, token.PadRow.Px())
-	hovered := s.Hovered
-	if s.tree {
-		hovered = row.Hovered()
+var (
+	rowShape         = s.Of(s.Height(token.RowHeight.Px()), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, token.PadRow.Px()))
+	inlineShape      = s.Of(s.Gap(token.GapInline.Px()), s.Align(s.Center), s.NoShrink(true))
+	pillsShape       = s.Of(inlineShape, s.Margin(0, 0, 0, token.GapInline.Px()))
+	actionsShown     = s.Of(s.Invisible(false), s.Collapse(false))
+	actionsShape     = s.Of(s.Gap(token.GapTight.Px()), s.Align(s.Center), s.NoShrink(true), s.Invisible(true), s.Collapse(true), s.GroupHover(actionsShown))
+	indentShape      = s.Of(s.NoShrink(true))
+	twistieShape     = s.Of(s.Width(token.TwistieWidth.Px()), s.Height(token.RowHeight.Px()), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+	iconBox          = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()))
+	iconGap          = s.Margin(0, token.GapRowIcon.Px(), 0, 0)
+	iconShape        = s.Of(iconBox, s.NoShrink(true), iconGap)
+	leadingShape     = s.Of(s.NoShrink(true), s.Align(s.Center), iconGap)
+	contentShape     = s.Of(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center))
+	labelShape       = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(token.GapRowIcon.Px()), s.Align(s.Baseline))
+	nameShape        = s.Of(token.TextBody.Attr(), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	strongShape      = s.FontWeight(s.Weight(token.WeightSemibold))
+	descriptionShape = s.Of(token.TextLabel.Attr(), s.SingleLine(true), s.Shrink(descriptionShrink), s.MinWidth(0))
+	asideShape       = s.Of(token.TextLabel.Attr(), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.MaxWidth(s.Percent(token.AsideMaxPercent)), s.Margin(0, 0, 0, token.GapControl.Px()))
+)
+
+type rowLooks struct {
+	idle, selected, active, drop s.Attr
+}
+
+func looks(p *token.Palette) rowLooks {
+	return rowLooks{
+		idle:     s.Hover(s.Background(p.List.Hover), Outline(p.List.HoverOutline)),
+		selected: s.Of(s.Background(p.List.InactiveSelection), Outline(p.List.SelectionOutline)),
+		active:   s.Of(s.Background(p.List.ActiveSelection), s.BorderWidth(token.BorderWidth.Px()), s.BorderColor(p.List.FocusOutline)),
+		drop:     s.Background(p.List.Drop),
 	}
-	active := s.Selected && s.Focused
-	dropping := it.Drop != nil && it.Drop(row)
-	switch {
-	case dropping:
-		row.Background(p.List.Drop)
-	case active:
-		row.Background(p.List.ActiveSelection).Border(token.BorderWidth.Px(), p.List.FocusOutline)
-	case s.Selected:
-		Outline(row.Background(p.List.InactiveSelection), p.List.SelectionOutline)
-	case hovered:
-		Outline(row.Background(p.List.Hover), p.List.HoverOutline)
+}
+
+func (st State) inList() bool { return st.Row != (ui.ListRow{}) }
+
+func (st State) indented() bool { return st.tree != nil || st.flat }
+
+func (st State) selected() bool { return st.inList() && st.Row.Selected() }
+
+func (st State) active() bool { return st.selected() && st.Focused != nil && st.Focused() }
+
+func (st State) open() bool {
+	if st.tree != nil {
+		return st.tree.Expanded()
 	}
-	showDescription := s.showDescription(c, it)
-	shown, dropped := s.fitPills(c, it, showDescription)
+	return st.Open
+}
+
+func Row(st State, it Item) ui.Element {
+	p := token.Of()
+	row := ui.Row().Style(rowShape).Group()
+	host := row
+	if st.inList() {
+		host = st.Row.Element()
+	}
+	dropping := func() bool { return false }
+	if it.Drop != nil {
+		dropping = it.Drop(host)
+	}
+	look := looks(p)
+	row.Style(s.Dynamic(func() s.Attr {
+		switch {
+		case dropping():
+			return look.drop
+		case st.active():
+			return look.active
+		case st.selected():
+			return look.selected
+		}
+		return look.idle
+	}))
+	showDescription := func() bool { return st.showDescription(it) }
+	fit := func() pillFit { return st.fitPills(it, showDescription()) }
 	if it.Tooltip != "" {
-		tip := it.Tooltip
-		if it.Description != "" && !showDescription {
-			tip += "\n" + it.Description
-		}
-		if len(dropped) > 0 {
-			tip += "\n" + droppedNames(dropped)
-		}
-		action.Tooltip(c, row, tip)
+		action.Tooltip(row, func() string { return tooltip(it, showDescription(), fit()) })
 	}
-	if (s.tree || s.flat) && s.Guides && s.Depth > 0 {
-		guides(row, s.Depth, p.List.IndentGuide)
+	if st.indented() && st.Guides && st.Depth > 0 {
+		guides(row, st.Depth, p.List.IndentGuide, st.shown)
 	}
 	row.Children(func() {
-		if s.tree || s.flat {
-			twistie(c, p, s)
+		if st.indented() {
+			twistie(p, st)
 		}
-		leading(c, p, it, active)
-		label(c, p, it, active, showDescription)
-		if len(shown) > 0 {
-			ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Shrink(0).Margin(0, 0, 0, token.GapInline.Px()).Children(func() {
-				for _, t := range shown {
-					badge.Tag(c, t.text, t.opts)
-				}
-			})
+		leading(p, it, st.active)
+		label(p, it, st.active, showDescription)
+		if len(it.Pills) > 0 {
+			ui.DynamicOn(fit, func(f pillFit) { pills(f.shown(it.Pills)) })
 		}
-		aside(c, p, it, active)
+		aside(p, it, st.active)
 		if it.Trailing != nil {
-			ui.Row(c).Gap(token.GapInline.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { it.Trailing(c) })
+			ui.Row().Style(inlineShape).Children(it.Trailing)
 		}
-		if it.Actions != nil && (hovered || active) {
-			ui.Row(c).Gap(token.GapTight.Px()).AlignItems(ui.Center).Shrink(0).Children(func() { it.Actions(c) })
+		if it.Actions != nil {
+			ui.Row().Style(actionsShape, s.When(st.active, actionsShown)).Children(it.Actions)
 		}
 		switch {
 		case it.Count > 0 && it.Tone != token.ToneNeutral:
-			toneCount(c, p, it, active)
+			toneCount(p, it, st.active)
 		case it.Count > 0:
-			badge.Count(c, it.Count, badge.CountOptions{})
+			badge.Count(it.Count, badge.CountOptions{})
 		}
 		if it.Git != token.GitNone {
-			badge.Decoration(c, it.Git).AccessHidden(true)
+			badge.Decoration(it.Git).AccessHidden(true)
 		}
 	})
-	if s.flat {
-		row.Role(ui.RoleTreeItem).Level(s.Depth + 1).Label(AccessName(it)).AccessSelected(s.Selected)
-		if s.Branch {
-			row.Expanded(s.Open)
-		}
-	}
 	if it.Menu != nil {
-		row.ContextMenu(it.Menu)
+		host.ContextMenu(it.Menu)
 	}
-	switch {
-	case it.OnDoubleClick != nil && row.RowDoubleClicked():
-		it.OnDoubleClick()
-	case it.OnClick != nil && row.RowClicked():
-		it.OnClick()
-	}
-	if it.OnAuxClick != nil {
-		auxClick(c, row, it.OnAuxClick)
-	}
+	clicks(host, it)
 	return row
 }
 
-func Outline(el ui.Element, color ui.Color) {
-	if color.A > 0 {
-		el.Border(token.BorderWidth.Px(), color)
+func Outline(color s.Color) s.Attr {
+	if color.A == 0 {
+		return s.Attr{}
 	}
+	return s.Of(s.BorderWidth(token.BorderWidth.Px()), s.BorderColor(color))
 }
 
-func auxClick(c *ui.Context, row ui.Element, run func()) {
-	pressed := ui.Local(row, "aux-press", func() bool { return false })
-	if b, ok := row.PressedButton(); ok && b == middleButton {
-		*pressed = true
+func tooltip(it Item, showDescription bool, fit pillFit) string {
+	tip := it.Tooltip
+	if it.Description != "" && !showDescription {
+		tip += "\n" + it.Description
+	}
+	if dropped := fit.dropped(it.Pills); len(dropped) > 0 {
+		tip += "\n" + droppedNames(dropped)
+	}
+	return tip
+}
+
+func pills(shown []pillTag) {
+	if len(shown) == 0 {
 		return
 	}
-	if *pressed {
-		*pressed = false
-		if row.Hovered() {
-			run()
-			c.Invalidate()
+	ui.Row().Style(pillsShape).Children(func() {
+		for _, t := range shown {
+			badge.Tag(t.text, t.opts)
 		}
-	}
+	})
 }
 
-func twistie(c *ui.Context, p *token.Palette, s State) {
-	ui.Box(c).Width(float32(s.Depth) * token.IndentStep.Px()).Shrink(0)
-	var arrow ui.Element
-	switch {
-	case s.arrow != nil:
-		arrow = s.arrow()
-	case s.flat:
-		arrow = ui.Box(c)
-	default:
+func clicks(el ui.Element, it Item) {
+	if it.OnClick == nil && it.OnDoubleClick == nil && it.OnAuxClick == nil {
 		return
 	}
-	arrow.Size(token.TwistieWidth.Px(), token.RowHeight.Px()).Center().Shrink(0)
-	if !s.Branch {
+	count, aux := 0, false
+	el.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			count = ev.Clicks
+		case ev.Kind == ui.PointerPress && ev.Button == middleButton:
+			aux = true
+		case ev.Kind == ui.PointerRelease && ev.Button == middleButton:
+			b := el.Bounds()
+			if aux && it.OnAuxClick != nil && ev.X >= 0 && ev.Y >= 0 && ev.X < b.W && ev.Y < b.H {
+				it.OnAuxClick()
+			}
+			aux = false
+		case ev.Kind == ui.PointerCancel:
+			aux = false
+		}
+	})
+	if it.OnClick == nil && it.OnDoubleClick == nil {
 		return
 	}
-	target := float32(0)
-	if s.Open {
-		target = token.TwistieOpenAngle
+	el.OnClick(func() {
+		if count > 1 && it.OnDoubleClick != nil {
+			it.OnDoubleClick()
+			return
+		}
+		if it.OnClick != nil {
+			it.OnClick()
+		}
+	})
+}
+
+func twistie(p *token.Palette, st State) {
+	ui.Box().Style(indentShape, s.Width(float32(st.Depth)*token.IndentStep.Px()))
+	arrow := ui.Box()
+	if st.tree != nil {
+		arrow = st.tree.Arrow()
+	}
+	arrow.Style(twistieShape)
+	if !st.Branch {
+		return
 	}
 	arrow.Children(func() {
-		ui.Icon(c, icons.ChevronRight).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(p.Icon).Rotate(target)
+		ui.Icon(icons.ChevronRight).Style(iconBox, s.TextColor(p.Icon), s.Rotate(func() float32 {
+			if st.open() {
+				return token.TwistieOpenAngle
+			}
+			return twistieClosed
+		}))
 	})
 }
 
-func leading(c *ui.Context, p *token.Palette, it Item, active bool) {
+func leading(p *token.Palette, it Item, active func() bool) {
 	switch {
 	case it.Leading != nil:
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Margin(0, token.GapRowIcon.Px(), 0, 0).Children(func() { it.Leading(c) })
+		ui.Row().Style(leadingShape).Children(it.Leading)
 	case it.Icon != nil && p.IsSkeleton():
-		icons.Placeholder(c, token.IconSize.Px()).Margin(0, token.GapRowIcon.Px(), 0, 0)
+		icons.Placeholder(token.IconSize.Px()).Style(iconGap)
 	case it.Icon != nil:
-		color := p.Icon
-		if active {
-			color = p.List.ActiveSelectionText
-		}
-		ui.Icon(c, it.Icon).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(color).Shrink(0).Margin(0, token.GapRowIcon.Px(), 0, 0)
+		ui.Icon(it.Icon).Style(iconShape, s.TextColor(func() s.Color {
+			if active() {
+				return p.List.ActiveSelectionText
+			}
+			return p.Icon
+		}))
 	}
 }
 
-func label(c *ui.Context, p *token.Palette, it Item, active, showDescription bool) {
+func label(p *token.Palette, it Item, active, showDescription func() bool) {
 	if it.Content != nil {
-		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Children(func() { it.Content(c) })
+		ui.Row().Style(contentShape).Children(it.Content)
 		return
 	}
-	color, secondary, match := p.Text.Primary, p.Text.Secondary, p.List.Highlight
+	idle := Style{Text: p.Text.Primary, Secondary: p.Text.Secondary, Highlight: p.List.Highlight}
 	switch {
-	case active:
-		color, secondary, match = p.List.ActiveSelectionText, p.List.ActiveSelectionSecondary, p.List.FocusHighlight
 	case it.Tone != token.ToneNeutral:
-		color = p.Tone(it.Tone)
+		idle.Text = p.Tone(it.Tone)
 	case it.Muted:
-		color = p.Git.Ignored
+		idle.Text = p.Git.Ignored
 	case it.Git != token.GitNone:
-		color = p.GitColor(it.Git)
+		idle.Text = p.GitColor(it.Git)
 	}
-	ui.Row(c).Grow(1).MinWidth(0).Gap(token.GapRowIcon.Px()).AlignItems(ui.Baseline).Children(func() {
-		spans := it.Spans
-		if it.Rich != nil {
-			spans = it.Rich(Style{Text: color, Secondary: secondary, Highlight: match})
+	chosen := Style{Text: p.List.ActiveSelectionText, Secondary: p.List.ActiveSelectionSecondary, Highlight: p.List.FocusHighlight}
+	colors := func() Style {
+		if active() {
+			return chosen
 		}
-		if spans == nil {
-			spans = Spans(it.Label, it.Matches, color, match)
-		}
-		name := token.TextBody.Apply(ui.RichText(c, spans...)).SingleLine().Shrink(1).MinWidth(0)
+		return idle
+	}
+	ui.Row().Style(labelShape).Children(func() {
+		name := ui.Spans(func() []ui.Span {
+			if it.Spans != nil {
+				return it.Spans
+			}
+			c := colors()
+			var spans []ui.Span
+			if it.Rich != nil {
+				spans = it.Rich(c)
+			}
+			if spans == nil {
+				spans = Spans(it.Label, it.Matches, c.Text, c.Highlight)
+			}
+			return spans
+		}).Style(nameShape)
 		if it.Strong {
-			name.FontWeight(token.WeightSemibold)
+			name.Style(strongShape)
 		}
 		if it.Strike {
-			name.Strikethrough()
+			name.Style(s.Strikethrough(true))
 		}
-		if showDescription {
-			token.TextLabel.Apply(ui.Text(c, it.Description)).TextColor(secondary).SingleLine().Shrink(descriptionShrink).MinWidth(0)
+		if it.Description != "" {
+			ui.Text(it.Description).Style(descriptionShape, s.TextColor(func() s.Color { return colors().Secondary })).
+				Hidden(func() bool { return !showDescription() })
 		}
 	})
 }
 
-func aside(c *ui.Context, p *token.Palette, it Item, active bool) {
+func aside(p *token.Palette, it Item, active func() bool) {
 	if it.Aside == "" {
 		return
 	}
-	color := p.Text.Secondary
-	if active {
-		color = p.List.ActiveSelectionSecondary
-	}
-	token.TextLabel.Apply(ui.Text(c, it.Aside)).TextColor(color).SingleLine().Shrink(1).MinWidth(0).MaxWidthPercent(token.AsideMaxPercent).
-		Margin(0, 0, 0, token.GapControl.Px())
+	ui.Text(it.Aside).Style(asideShape, s.TextColor(SecondaryColor(p, active)))
 }
 
-func guides(row ui.Element, depth int, color ui.Color) {
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
+func SecondaryColor(p *token.Palette, active func() bool) func() s.Color {
+	return func() s.Color {
+		if active() {
+			return p.List.ActiveSelectionSecondary
+		}
+		return p.Text.Secondary
+	}
+}
+
+func guides(row ui.Element, depth int, color s.Color, shown func() bool) {
+	on := shown == nil
+	row.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if !on {
+			return
+		}
 		for i := range depth {
 			x := r.X + token.PadRow.Px() + float32(i)*token.IndentStep.Px() + token.TwistieWidth.Px()/2
-			p.Fill(ui.Rect{X: x, Y: r.Y, W: token.IndentGuideWidth.Px(), H: r.H}, color, 0)
+			pt.Fill(ui.Rect{X: x, Y: r.Y, W: token.IndentGuideWidth.Px(), H: r.H}, color, 0)
 		}
+	})
+	if shown == nil {
+		return
+	}
+	ui.Effect(func() {
+		on = shown()
+		row.Repaint()
 	})
 }

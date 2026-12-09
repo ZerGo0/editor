@@ -87,6 +87,7 @@ func (w *Workspace) UpdateSetting(key string, value any) {
 }
 
 func (w *Workspace) Buffer(path string) *editor.Buffer {
+	w.trackLayout()
 	if d := w.doc(path); d != nil {
 		return d.Buffer
 	}

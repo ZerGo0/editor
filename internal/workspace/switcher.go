@@ -79,7 +79,7 @@ func (w *Workspace) showEditors(title string, byRecent bool) {
 	items := make([]palette.Item, len(picks))
 	for i, p := range picks {
 		path := p.tab.Path
-		items[i] = palette.Item{Label: w.tabTitle(path), Value: p, Leading: func(c *ui.Context) { w.tabIcon(c, path) }}
+		items[i] = palette.Item{Label: w.tabTitle(path), Value: p, Leading: func() { w.tabIcon(path) }}
 		switch {
 		case labels[path] != "":
 			items[i].Detail = labels[path]

@@ -210,7 +210,7 @@ func (g *Git) deleteWorktree(path string) {
 			return git.OpResult{}, err
 		},
 		done: func(git.OpResult) {
-			if g.worktrees.open {
+			if g.worktrees.open.Peek() {
 				g.loadWorktrees()
 			}
 			if !dirty {

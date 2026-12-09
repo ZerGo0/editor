@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -30,11 +31,8 @@ const (
 var (
 	codeIndents = []int{0, 1, 1, 2, 2, 1, 0, 0, 1, 2, 3, 2, 1, 0}
 	versionInks = []string{placeholderInk, "o", "z"}
+	editorFill  = s.Of(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
 )
-
-type codeShape struct{ lines int }
-
-type diffShape struct{ adds, dels int }
 
 func SkeletonCode(first, lines, version int) string {
 	ink := versionInks[version%len(versionInks)]
@@ -57,13 +55,13 @@ func SkeletonDiff(adds, dels int) (oldText, newText string) {
 	return lead + SkeletonCode(skeletonDiffAround, dels, SkeletonOld) + tail, lead + SkeletonCode(skeletonDiffAround, adds, SkeletonNew) + tail
 }
 
-func SkeletonEditor(c *ui.Context, st *editor.State) {
-	if p := token.Of(c); p.IsSkeleton() {
+func SkeletonEditor(st *editor.State) {
+	if p := token.Of(); p.IsSkeleton() {
 		st.Font, st.Theme, st.NoActiveLine = skeletonFont(st.Font), p.CodeTheme(), true
 	}
 }
 
-func skeletonFont(f ui.Font) ui.Font {
+func skeletonFont(f editor.Font) editor.Font {
 	f.Family = token.FontSkeleton
 	if f.Size == 0 {
 		f.Size = skeletonFontSize
@@ -71,37 +69,27 @@ func skeletonFont(f ui.Font) ui.Font {
 	return f
 }
 
-func CodeSkeleton(c *ui.Context, label string, lines int, configure func(*editor.State)) ui.Element {
-	return Skeleton(c, label, func() {
-		host := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
-		st := *ui.Local(host, codeShape{lines}, func() *editor.State {
-			text := strings.TrimSuffix(SkeletonCode(0, lines, SkeletonBase), lineEnd)
-			return &editor.State{Buffer: editor.NewBuffer(text), ReadOnly: true}
-		})
-		host.Children(func() {
-			if configure != nil {
-				configure(st)
-			}
-			SkeletonEditor(c, st)
-			editor.View(c, st).Grow(1).FillWidth().MinHeight(0)
-		})
-	}).Grow(1)
+func CodeSkeleton(label string, lines int, configure func(*editor.State)) ui.Element {
+	return Skeleton(label, func() {
+		text := strings.TrimSuffix(SkeletonCode(0, lines, SkeletonBase), lineEnd)
+		st := &editor.State{Buffer: editor.NewBuffer(text), ReadOnly: true}
+		if configure != nil {
+			configure(st)
+		}
+		SkeletonEditor(st)
+		editor.View(st).Style(editorFill)
+	}).Style(s.Grow(1))
 }
 
-func DiffSkeleton(c *ui.Context, label string, adds, dels int, configure func(*editor.DiffState)) ui.Element {
-	return Skeleton(c, label, func() {
-		host := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
-		d := *ui.Local(host, diffShape{adds, dels}, func() *editor.DiffState {
-			oldText, newText := SkeletonDiff(adds, dels)
-			return &editor.DiffState{Old: editor.NewBuffer(oldText), New: editor.NewBuffer(newText)}
-		})
-		host.Children(func() {
-			if configure != nil {
-				configure(d)
-			}
-			d.Font, d.Theme, d.Editable = skeletonFont(d.Font), token.Of(c).CodeTheme(), false
-			d.LineSelection, d.OnGutterButton = false, nil
-			editor.DiffView(c, d).Grow(1).FillWidth().MinHeight(0)
-		})
-	}).Grow(1)
+func DiffSkeleton(label string, adds, dels int, configure func(*editor.DiffState)) ui.Element {
+	return Skeleton(label, func() {
+		oldText, newText := SkeletonDiff(adds, dels)
+		d := &editor.DiffState{Old: editor.NewBuffer(oldText), New: editor.NewBuffer(newText)}
+		if configure != nil {
+			configure(d)
+		}
+		d.Font, d.Theme, d.Editable = skeletonFont(d.Font), token.Of().CodeTheme(), false
+		d.LineSelection, d.OnGutterButton = false, nil
+		editor.DiffView(d).Style(editorFill)
+	}).Style(s.Grow(1))
 }

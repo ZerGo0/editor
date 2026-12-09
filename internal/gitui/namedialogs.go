@@ -38,7 +38,7 @@ func sanitizeRemoteName(name string) string {
 }
 
 func (g *Git) localBranchExists(name string) bool {
-	for _, b := range g.snap.branches {
+	for _, b := range g.branchList() {
 		if !b.Remote && b.Name == name {
 			return true
 		}
@@ -110,12 +110,7 @@ func (g *Git) newTag(rev string) {
 
 func (g *Git) askTagMessage(name, rev string) {
 	g.h.Ask(tagMessagePrompt, promptAction, "", func(message string) error {
-		g.doSimple("Create Tag", func(ctx context.Context, r repo) error { return r.CreateTag(ctx, name, rev, message) },
-			func() {
-				if g.log.started {
-					g.log.reload()
-				}
-			})
+		g.doSimple("Create Tag", func(ctx context.Context, r repo) error { return r.CreateTag(ctx, name, rev, message) }, g.refsChanged)
 		return nil
 	})
 }

@@ -29,6 +29,7 @@ func resizeBed(t *testing.T) (*Workspace, *ui.Tester) {
 
 func TestToggleEditorWidthsExpandsTheActiveGroupThenEvensThem(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt := resizeBed(t)
 	w.SplitEditor(layout.Right)
 	tt.Frame()
@@ -48,6 +49,7 @@ func TestToggleEditorWidthsExpandsTheActiveGroupThenEvensThem(t *testing.T) {
 
 func TestIncreaseViewSizeGrowsTheActiveGroupBySixtyDIPs(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt := resizeBed(t)
 	w.SplitEditor(layout.Right)
 	tt.Frame()
@@ -65,6 +67,7 @@ func TestIncreaseViewSizeGrowsTheActiveGroupBySixtyDIPs(t *testing.T) {
 
 func TestDraggingThePanelBelowHalfItsMinimumClosesIt(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w, tt := resizeBed(t)
 	w.ShowPanel(ProblemsPanel)
 	tt.Frame()
@@ -79,22 +82,23 @@ func TestDraggingThePanelBelowHalfItsMinimumClosesIt(t *testing.T) {
 		t.Fatal("no panel sash")
 	}
 	x, y := sash.X+sash.W/2, sash.Y+sash.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x, resizeViewH)
+	tt.MoveTo(ui.Point{X: x, Y: resizeViewH})
 	tt.Frame()
-	tt.Release(x, resizeViewH)
+	tt.Release(ui.Point{X: x, Y: resizeViewH})
 	tt.Frame()
-	if w.tools.panelOpen {
+	if w.panelOpen() {
 		t.Fatal("the panel stayed open after a drag to the bottom edge")
 	}
 }
 
 func TestClosePanelButtonClosesIt(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, right := range []bool{false, true} {
 		w, tt := resizeBed(t)
-		w.tools.panelRight = right
+		w.tools.panelRight.Set(right)
 		w.ShowPanel(ProblemsPanel)
 		tt.Frame()
 		tt.Frame()
@@ -107,10 +111,10 @@ func TestClosePanelButtonClosesIt(t *testing.T) {
 		if button.W == 0 {
 			t.Fatalf("right %v: no %q button", right, closePanelLabel)
 		}
-		tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+		tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 		tt.Frame()
 		tt.Frame()
-		if w.tools.panelOpen {
+		if w.panelOpen() {
 			t.Fatalf("right %v: the panel stayed open after a click on %q", right, closePanelLabel)
 		}
 	}

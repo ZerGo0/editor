@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/quickinput"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,12 +61,15 @@ func saveShot(t *testing.T, tt *ui.Tester, name string) {
 
 func TestGalleryBuilds(t *testing.T) {
 	useFakeCommands(t)
-	tt := ui.NewTester(func(c *ui.Context) { Gallery(c) }, galleryWidth, galleryHigh)
+	tt := ui.NewTester(func() { Gallery() }, galleryWidth, galleryHigh)
 	tt.Frame()
 	for _, name := range []string{"Commit", "Match Case", "Explorer", "Go Back", "Go Forward"} {
-		if _, ok := tt.Access(name); !ok {
+		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("gallery has no element named %q", name)
 		}
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("gallery reads signals untracked in its views: %v", u)
 	}
 	saveShot(t, tt, "gallery")
 }
@@ -77,11 +81,12 @@ func TestQuickInputShot(t *testing.T) {
 		{Label: "Go Back", Keys: "⌃-", Group: "commands"},
 	}
 	for _, p := range []*token.Palette{token.Dark(), token.Light()} {
-		s := &quickinput.State{Query: "ga"}
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.SetTheme(p.Theme())
-			ui.Column(c).Fill().Background(p.Layer.Editor)
-			quickinput.View(c, "Go to File", s, items, quickinput.Options{Placeholder: "Search files by name"})
+		st := quickinput.NewState()
+		st.Query.Set("ga")
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(p.Theme())
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.Layer.Editor))
+			quickinput.View("Go to File", st, func() []quickinput.Item { return items }, quickinput.Options{Placeholder: "Search files by name"})
 		}, quickWidth, quickHigh)
 		tt.Frame()
 		name := "quickinput-light"

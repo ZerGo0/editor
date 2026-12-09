@@ -15,27 +15,37 @@ const (
 
 func TestPageLayout(t *testing.T) {
 	merged := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		Page(c, func() {
-			Header(c, HeaderOptions{Title: "Fix layout", Number: 12, Toolbar: func(c *ui.Context) {
-				if action.Button(c, "Merge", action.ButtonOptions{}).Clicked() {
-					merged = true
-				}
+	busy := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		Page(func() {
+			Header(HeaderOptions{Title: "Fix layout", Number: 12, Busy: busy.Get, Toolbar: func() {
+				action.Button("Merge", action.ButtonOptions{}).OnClick(func() { merged = true })
 			}})
-			Body(c, "Pull request", token.PageMaxWidth, func() {
-				Card(c, "Checks", CardOptions{Count: 2}, func() { ui.Text(c, "2 of 2 checks passed") })
-				Property(c, "Labels", func(c *ui.Context) { ui.Text(c, "bug") }, nil)
-				Comment(c, CommentOptions{Author: "octo", Verb: "commented", Time: "1h ago"}, func() { ui.Text(c, "Looks good") })
-				Activity(c, "octo", "closed this pull request", "2h ago")
+			Body("Pull request", token.PageMaxWidth, func() {
+				Card("Checks", CardOptions{Count: 2}, func() { ui.Text("2 of 2 checks passed") })
+				Property("Labels", func() { ui.Text("bug") }, nil)
+				Comment(CommentOptions{Author: "octo", Verb: "commented", Time: "1h ago"}, func() { ui.Text("Looks good") })
+				Activity("octo", "closed this pull request", "2h ago")
 			})
 		})
 	}, testWidth, testHeight)
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads: %v", u)
+	}
 	for _, name := range []string{"Checks", "Labels", "octo commented"} {
-		if _, ok := tt.Access(name); !ok {
+		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("no element named %q", name)
 		}
 	}
 	if err := tt.Click("Merge"); err != nil || !merged {
 		t.Fatalf("Merge click: %v, merged %v", err, merged)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Fix layout"); ok {
+		t.Fatal("progress bar shown while not busy")
+	}
+	busy.Set(true)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "Fix layout"); !ok {
+		t.Fatal("no progress bar while busy")
 	}
 }

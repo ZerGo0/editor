@@ -1,22 +1,25 @@
 package finder
 
 import (
+	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/picker"
 	"github.com/ZerGo0/editor/internal/findwidget"
+	"github.com/egoist/mygo/ui"
 )
 
-func (d *Dialog) toggleShortcuts() []picker.Shortcut {
-	if d.tab != TabText {
-		return nil
+func (d *Dialog) shortcuts() []picker.Shortcut {
+	out := []picker.Shortcut{{Mods: ui.Cmd | ui.Shift, Key: ui.Key1, Run: d.replaceSelected}}
+	add := func(when func() bool, toggles ...field.Toggle) {
+		for _, t := range toggles {
+			on := t.On
+			out = append(out, picker.Shortcut{Mods: findwidget.ToggleMods, Key: findwidget.ToggleKey(t.Label), Run: func() {
+				if when() {
+					on.Set(!on.Peek())
+				}
+			}})
+		}
 	}
-	toggles := findwidget.Toggles(&d.st.MatchCase, &d.st.WholeWord, &d.st.Regex)
-	if d.replaceVisible() {
-		toggles = append(toggles, findwidget.PreserveCase(&d.st.PreserveCase))
-	}
-	out := make([]picker.Shortcut, 0, len(toggles))
-	for _, t := range toggles {
-		on := t.On
-		out = append(out, picker.Shortcut{Mods: findwidget.ToggleMods, Key: findwidget.ToggleKey(t.Label), Run: func() { *on = !*on }})
-	}
+	add(d.onTextTab, findwidget.Toggles(d.st.matchCase, d.st.wholeWord, d.st.regex)...)
+	add(d.replaceVisible, findwidget.PreserveCase(d.st.preserveCase))
 	return out
 }

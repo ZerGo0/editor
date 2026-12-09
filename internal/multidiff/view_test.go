@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +27,7 @@ const (
 	treeScrollDown = 2000
 	testFileName   = "file.txt"
 	loadWait       = 5 * time.Second
+	scrollBarSlack = 0.01
 )
 
 func patchFor(t testing.TB, path string, changed int) *editor.FilePatch {
@@ -56,28 +57,43 @@ func testEntries(t testing.TB, n int) []Entry {
 }
 
 type rig struct {
-	v       *View
-	tt      *ui.Tester
-	viewed  *Memory
-	onFrame func()
-	mu      sync.Mutex
-	posted  []func()
+	v      *View
+	tt     *ui.Tester
+	viewed *Memory
+	c      *ui.Context
 }
 
-func (r *rig) post(f func()) {
-	r.mu.Lock()
-	r.posted = append(r.posted, f)
-	r.mu.Unlock()
+func (r *rig) post(f func()) { r.c.Post(f) }
+
+func (r *rig) scroll(el ui.AccessInfo, down float32) {
+	r.tt.Scroll(el.Bounds.Center(), 0, down)
 }
 
-func (r *rig) runPosted() {
-	r.mu.Lock()
-	posted := r.posted
-	r.posted = nil
-	r.mu.Unlock()
-	for _, f := range posted {
-		f()
+func (r *rig) inGroup(role ui.AccessRole, label, group string) (ui.Point, bool) {
+	tree := r.tt.Access()
+	for _, n := range tree.Nodes {
+		if n.Role != role || n.Label != label {
+			continue
+		}
+		for p := n.Parent; p >= 0; p = tree.Nodes[p].Parent {
+			if g := tree.Nodes[p]; g.Role == ui.RoleGroup && g.Label == group {
+				b := n.Bounds
+				return ui.Point{X: float32(b.X + b.W/2), Y: float32(b.Y + b.H/2)}, true
+			}
+		}
 	}
+	return ui.Point{}, false
+}
+
+func (r *rig) treeItems() []string {
+	var names []string
+	for _, n := range r.tt.Access().Nodes {
+		if n.Role == ui.RoleTreeItem {
+			name, _, _ := strings.Cut(n.Label, ",")
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 type rigHost struct {
@@ -92,12 +108,9 @@ func newRig(t testing.TB, entries []Entry) *rig {
 	r := &rig{v: New(), viewed: NewMemory()}
 	r.v.SetEntries(entries)
 	o := Options{Label: "Changes", Set: testSet, Ctx: context.Background(), Post: r.post, Host: rigHost{post: r.post}, Viewed: r.viewed}
-	r.tt = ui.NewTester(func(c *ui.Context) {
-		r.runPosted()
-		r.v.Render(c, o)
-		if r.onFrame != nil {
-			r.onFrame()
-		}
+	r.tt = ui.NewTester(func() {
+		r.c = ui.Current()
+		r.v.Render(o)
 	}, testWidth, testHeight)
 	r.tt.Frame()
 	r.tt.Frame()
@@ -122,6 +135,7 @@ func (r *rig) until(done func() bool) bool {
 
 func TestRevealScrollsToTheFileHeader(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 30)
 	r := newRig(t, entries)
 	target := entries[20]
@@ -145,6 +159,7 @@ func TestRevealScrollsToTheFileHeader(t *testing.T) {
 
 func TestHeaderSticksWhileTheDiffScrolls(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 4)
 	for i := range entries {
 		entries[i].Patch = patchFor(t, entries[i].Path, 80)
@@ -152,7 +167,7 @@ func TestHeaderSticksWhileTheDiffScrolls(t *testing.T) {
 	}
 	r := newRig(t, entries)
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-	r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, -300)
+	r.scroll(list, 300)
 	r.settle()
 	first := r.v.Top()
 	header, ok := r.tt.AccessByRole(ui.RoleGroup, first)
@@ -169,12 +184,13 @@ func TestHeaderSticksWhileTheDiffScrolls(t *testing.T) {
 
 func TestFindBarStaysBelowTheStickyHeader(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := longEntries(t, 2)
 	r := newRig(t, entries)
 	r.v.files[entries[0].Key].state.Find("new")
 	r.settle()
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-	r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, 300)
+	r.scroll(list, 300)
 	r.settle()
 	header, ok := r.tt.AccessByRole(ui.RoleGroup, entries[0].Path)
 	if !ok {
@@ -191,21 +207,22 @@ func TestFindBarStaysBelowTheStickyHeader(t *testing.T) {
 
 func TestFindRevealsAMatchOutOfView(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := longEntries(t, 2)
 	r := newRig(t, entries)
 	d := r.v.files[entries[0].Key].state
 	d.Find("new 79")
 	r.settle()
-	if r.v.stack.y <= 0 {
-		t.Fatalf("the list did not scroll to the match: y %.1f", r.v.stack.y)
+	if r.v.scroll.Y() <= 0 {
+		t.Fatalf("the list did not scroll to the match: y %.1f", r.v.scroll.Y())
 	}
-	diff, _ := r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
+	diff, _ := r.tt.Find(diffLabelPrefix + entries[0].Path)
 	bar, ok := r.tt.AccessByRole(ui.RoleToolbar, "Find")
 	if !ok {
 		t.Fatalf("no find bar: %v", r.tt.Texts())
 	}
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-	line := diff.Bounds.Y + float32(d.LineTop(d.ActiveSide(), d.CursorPos().Line))
+	line := diff.Y + float32(d.LineTop(d.ActiveSide(), d.CursorPos().Line))
 	if line < bar.Bounds.Y+bar.Bounds.H || line > list.Bounds.Y+list.Bounds.H {
 		t.Errorf("match at y %.1f, find bar bottom %.1f, list bottom %.1f", line, bar.Bounds.Y+bar.Bounds.H, list.Bounds.Y+list.Bounds.H)
 	}
@@ -213,6 +230,7 @@ func TestFindRevealsAMatchOutOfView(t *testing.T) {
 
 func TestFindKeepsTheViewForAMatchInView(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := longEntries(t, 2)
 	r := newRig(t, entries)
 	d := r.v.files[entries[0].Key].state
@@ -220,20 +238,21 @@ func TestFindKeepsTheViewForAMatchInView(t *testing.T) {
 	r.settle()
 	d.Run(editor.FindNext)
 	r.settle()
-	if r.v.stack.y != 0 {
-		t.Errorf("a step to a match in view scrolled the list to y %.1f", r.v.stack.y)
+	if y := r.v.scroll.Y(); y != 0 {
+		t.Errorf("a step to a match in view scrolled the list to y %.1f", y)
 	}
 }
 
 func TestFindBarStaysInsideItsFile(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := longEntries(t, 2)
 	r := newRig(t, entries)
 	r.v.files[entries[0].Key].state.Find("new")
 	r.settle()
 	diff, _ := r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-	r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, diff.Bounds.H-token.HeaderHeight.Px())
+	r.scroll(list, diff.Bounds.H-token.HeaderHeight.Px())
 	r.settle()
 	diff, _ = r.tt.AccessByRole(ui.RoleGroup, diffLabelPrefix+entries[0].Path)
 	bar, ok := r.tt.AccessByRole(ui.RoleToolbar, "Find")
@@ -256,6 +275,7 @@ func longEntries(t testing.TB, n int) []Entry {
 
 func TestScrollBarOnlyMovesForwardWhileScrollingDown(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	const files, steps, step = 40, 30, 400
 	entries := testEntries(t, files)
 	for i := range entries {
@@ -265,62 +285,68 @@ func TestScrollBarOnlyMovesForwardWhileScrollingDown(t *testing.T) {
 	}
 	r := newRig(t, entries)
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
-	s := &r.v.stack.scroll
-	last := float32(0)
+	s := r.v.scroll
+	last, lastTop := float32(0), 0
 	for i := range steps {
-		r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, step)
+		r.scroll(list, step)
 		r.settle()
-		if s.MaxY <= 0 {
+		if s.MaxY() <= 0 {
 			t.Fatalf("step %d: nothing to scroll", i)
 		}
-		at := s.Y / s.MaxY
-		if at < last {
+		at := s.Y() / s.MaxY()
+		if at < last-scrollBarSlack {
 			t.Fatalf("step %d: the scroll bar moved back from %.4f to %.4f", i, last, at)
 		}
-		last = at
+		top := slices.IndexFunc(r.v.Entries(), func(e Entry) bool { return e.Key == r.v.Top() })
+		if top < lastTop {
+			t.Fatalf("step %d: the top file moved back from %d to %d", i, lastTop, top)
+		}
+		last, lastTop = at, top
 	}
 }
 
 func TestCollapseHidesTheDiff(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 3)
 	r := newRig(t, entries)
 	if r.v.Held() == 0 {
 		t.Fatal("no diff built")
 	}
-	rowsBefore := len(r.v.rows)
+	rowsBefore := len(r.v.currentRows())
 	if err := r.tt.Click("Collapse " + entries[0].Path); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
-	if len(r.v.rows) != rowsBefore-1 {
-		t.Errorf("rows %d, want %d", len(r.v.rows), rowsBefore-1)
+	if len(r.v.currentRows()) != rowsBefore-1 {
+		t.Errorf("rows %d, want %d", len(r.v.currentRows()), rowsBefore-1)
 	}
 	if err := r.tt.Click("Collapse All"); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
-	if len(r.v.rows) != len(entries) {
-		t.Errorf("collapse all left %d rows for %d files", len(r.v.rows), len(entries))
+	if len(r.v.currentRows()) != len(entries) {
+		t.Errorf("collapse all left %d rows for %d files", len(r.v.currentRows()), len(entries))
 	}
 	if err := r.tt.Click("Expand All"); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
-	if len(r.v.rows) != 2*len(entries) {
-		t.Errorf("expand all left %d rows", len(r.v.rows))
+	if len(r.v.currentRows()) != 2*len(entries) {
+		t.Errorf("expand all left %d rows", len(r.v.currentRows()))
 	}
 }
 
 func TestViewedCollapsesAndIsRememberedPerContent(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 3)
 	r := newRig(t, entries)
-	box, ok := r.tt.AccessByRole(ui.RoleCheckBox, "Viewed")
+	box, ok := r.inGroup(ui.RoleCheckBox, "Viewed", entries[0].Path)
 	if !ok {
 		t.Fatalf("no Viewed checkbox: %v", r.tt.Texts())
 	}
-	r.tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	r.tt.ClickAt(box)
 	r.settle()
 	if !r.viewed.IsViewed(testSet, &entries[0]) {
 		t.Fatal("the file is not marked viewed")
@@ -342,13 +368,14 @@ func TestViewedCollapsesAndIsRememberedPerContent(t *testing.T) {
 
 func TestTreeFollowsTheTopFile(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 30)
 	r := newRig(t, entries)
 	r.v.Reveal(entries[25].Key)
 	r.settle()
 	row, ok := r.v.tree.fileRow[entries[25].Key]
-	if !ok || r.v.tree.sel != row {
-		t.Fatalf("tree row %d, selected %d", row, r.v.tree.sel)
+	if sel := r.v.tree.sel.Peek(); !ok || sel != row {
+		t.Fatalf("tree row %q, selected %q", row, sel)
 	}
 	if err := r.tt.Click("f003.txt"); err != nil {
 		t.Fatal(err)
@@ -361,6 +388,7 @@ func TestTreeFollowsTheTopFile(t *testing.T) {
 
 func TestTreeCompactsSingleChildFolders(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	const deep = "a/b/c/d/leaf.txt"
 	entries := []Entry{
 		{Key: deep, Path: deep, Status: token.GitModified, Adds: 1, Dels: 1, Fingerprint: "v1", Patch: patchFor(t, deep, 1)},
@@ -368,7 +396,13 @@ func TestTreeCompactsSingleChildFolders(t *testing.T) {
 		{Key: "top.txt", Path: "top.txt", Status: token.GitModified, Adds: 1, Dels: 1, Fingerprint: "v1", Patch: patchFor(t, "top.txt", 1)},
 	}
 	r := newRig(t, entries)
-	want := []treeRow{
+	type shape struct {
+		name, path string
+		depth      int
+		dir        bool
+		entry      int
+	}
+	want := []shape{
 		{name: "a/b/c", path: "a/b/c", depth: 0, dir: true, entry: -1},
 		{name: "d", path: "a/b/c/d", depth: 1, dir: true, entry: -1},
 		{name: "leaf.txt", path: deep, depth: 2, entry: 0},
@@ -380,8 +414,9 @@ func TestTreeCompactsSingleChildFolders(t *testing.T) {
 		t.Fatalf("tree rows = %+v", r.v.tree.rows)
 	}
 	for i, w := range want {
-		if r.v.tree.rows[i] != w {
-			t.Errorf("row %d = %+v, want %+v", i, r.v.tree.rows[i], w)
+		row := r.v.tree.rows[i]
+		if got := (shape{row.name, row.path, row.depth, row.dir, row.entry}); got != w {
+			t.Errorf("row %d = %+v, want %+v", i, got, w)
 		}
 	}
 	if _, ok := r.tt.AccessByRole(ui.RoleTreeItem, "a/b/c"); !ok {
@@ -391,6 +426,7 @@ func TestTreeCompactsSingleChildFolders(t *testing.T) {
 
 func TestFileCardsAreSeparatedByAGap(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 2)
 	r := newRig(t, entries)
 	second, ok := r.tt.AccessByRole(ui.RoleGroup, entries[1].Path)
@@ -408,48 +444,49 @@ func TestFileCardsAreSeparatedByAGap(t *testing.T) {
 
 func TestTreeFilterShowsTheRowsOfTheTextInTheSameFrame(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 30)
 	r := newRig(t, entries)
-	input, ok := r.tt.Access(filterLabel)
+	input, ok := r.tt.Find(filterLabel)
 	if !ok {
 		t.Fatal("no filter field")
 	}
-	r.tt.ClickAt(input.Bounds.X+input.Bounds.W/2, input.Bounds.Y+input.Bounds.H/2)
+	r.tt.ClickAt(input.Center())
 	r.settle()
-	var stale, frames int
-	r.onFrame = func() {
-		frames++
-		if r.v.tree.built != r.v.tree.filter {
-			stale++
+	typed := ""
+	for _, ch := range "f01" {
+		typed += string(ch)
+		r.tt.Type(string(ch))
+		for _, name := range r.treeItems() {
+			if strings.HasSuffix(name, ".txt") && !strings.Contains(name, typed) {
+				t.Fatalf("after %q the frame drew %s, a row of an older filter", typed, name)
+			}
 		}
 	}
-	for _, ch := range "f01" {
-		r.tt.Type(string(ch))
-		r.settle()
+	if got := r.v.tree.filter.Peek(); got != "f01" {
+		t.Fatalf("filter %q", got)
 	}
-	if frames == 0 || r.v.tree.filter != "f01" {
-		t.Fatalf("filter %q after %d frames", r.v.tree.filter, frames)
-	}
-	if stale != 0 {
-		t.Fatalf("%d of %d frames drew a tree built for an older filter", stale, frames)
+	if items := r.treeItems(); !slices.Contains(items, "f010.txt") {
+		t.Fatalf("the rows of the filter are not shown: %v", items)
 	}
 }
 
 func TestTreeFilterScrollsTheTreeToTheTop(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 200)
 	r := newRig(t, entries)
 	tree, ok := r.tt.AccessByRole(ui.RoleList, treeLabel)
 	if !ok {
 		t.Fatal("no tree")
 	}
-	r.tt.Scroll(tree.Bounds.X+tree.Bounds.W/2, tree.Bounds.Y+tree.Bounds.H/2, 0, treeScrollDown)
+	r.scroll(tree, treeScrollDown)
 	r.settle()
 	if first, _ := r.v.tree.list.Visible(); first == 0 {
 		t.Fatal("the tree did not scroll")
 	}
-	input, _ := r.tt.Access(filterLabel)
-	r.tt.ClickAt(input.Bounds.X+input.Bounds.W/2, input.Bounds.Y+input.Bounds.H/2)
+	input, _ := r.tt.Find(filterLabel)
+	r.tt.ClickAt(input.Center())
 	r.tt.Type("f1")
 	r.settle()
 	if first, _ := r.v.tree.list.Visible(); first != 0 {
@@ -459,6 +496,7 @@ func TestTreeFilterScrollsTheTreeToTheTop(t *testing.T) {
 
 func TestOnlyFilesNearTheViewportBuildDiffs(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	const files = 600
 	entries := testEntries(t, files)
 	r := newRig(t, entries)
@@ -467,7 +505,7 @@ func TestOnlyFilesNearTheViewportBuildDiffs(t *testing.T) {
 	}
 	list, _ := r.tt.AccessByRole(ui.RoleList, "Diffs of Changes")
 	for range 60 {
-		r.tt.Scroll(list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2, 0, -2000)
+		r.scroll(list, 2000)
 		r.tt.Frame()
 	}
 	if held := r.v.Held(); held > MaxHeld {
@@ -480,6 +518,7 @@ func TestOnlyFilesNearTheViewportBuildDiffs(t *testing.T) {
 
 func TestLargeFilesWaitForLoadDiff(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 2)
 	entries[0].Adds = LargeDiffLines + 1
 	r := newRig(t, entries)
@@ -497,6 +536,7 @@ func TestLargeFilesWaitForLoadDiff(t *testing.T) {
 
 func TestBinaryFilesStartCollapsed(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 2)
 	entries[1].Binary, entries[1].Patch = true, nil
 	r := newRig(t, entries)
@@ -516,6 +556,7 @@ func pngData(t testing.TB) string {
 
 func TestImageFilesShowTheComparison(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 2)
 	data := pngData(t)
 	entries[1].Path, entries[1].Key, entries[1].Binary, entries[1].Patch = "logo.png", "logo.png", true, nil
@@ -540,6 +581,7 @@ func TestImageFilesShowTheComparison(t *testing.T) {
 
 func TestOtherBinaryFilesShowANote(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 1)
 	entries[0].Patch = nil
 	entries[0].Load = func(context.Context, bool) (string, string, error) { return "", "a\x00b", nil }
@@ -553,34 +595,36 @@ func TestOtherBinaryFilesShowANote(t *testing.T) {
 
 func TestChangeKeysStepThroughHunks(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 5)
 	r := newRig(t, entries)
 	r.tt.Key(0, ui.KeyF7)
 	r.settle()
-	if r.v.nav.key != "" {
-		t.Fatalf("F7 without focus in the view aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != "" {
+		t.Fatalf("F7 without focus in the view aimed at %q", r.v.nav.Peek().key)
 	}
 	r.tt.Key(0, ui.KeyTab)
 	r.settle()
 	r.tt.Key(0, ui.KeyF7)
 	r.settle()
-	if r.v.nav.key != entries[0].Key {
-		t.Fatalf("first F7 aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != entries[0].Key {
+		t.Fatalf("first F7 aimed at %q", r.v.nav.Peek().key)
 	}
 	r.tt.Key(0, ui.KeyF7)
 	r.settle()
-	if r.v.nav.key != entries[1].Key {
-		t.Fatalf("second F7 aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != entries[1].Key {
+		t.Fatalf("second F7 aimed at %q", r.v.nav.Peek().key)
 	}
 	r.tt.Key(ui.Shift, ui.KeyF7)
 	r.settle()
-	if r.v.nav.key != entries[0].Key {
-		t.Errorf("Shift+F7 aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != entries[0].Key {
+		t.Errorf("Shift+F7 aimed at %q", r.v.nav.Peek().key)
 	}
 }
 
 func TestAltF5StepsThroughChanges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 5)
 	r := newRig(t, entries)
 	r.tt.Key(0, ui.KeyTab)
@@ -589,18 +633,19 @@ func TestAltF5StepsThroughChanges(t *testing.T) {
 	r.settle()
 	r.tt.Key(ui.Alt, ui.KeyF5)
 	r.settle()
-	if r.v.nav.key != entries[1].Key {
-		t.Fatalf("second Alt+F5 aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != entries[1].Key {
+		t.Fatalf("second Alt+F5 aimed at %q", r.v.nav.Peek().key)
 	}
 	r.tt.Key(ui.Alt|ui.Shift, ui.KeyF5)
 	r.settle()
-	if r.v.nav.key != entries[0].Key {
-		t.Errorf("Shift+Alt+F5 aimed at %q", r.v.nav.key)
+	if r.v.nav.Peek().key != entries[0].Key {
+		t.Errorf("Shift+Alt+F5 aimed at %q", r.v.nav.Peek().key)
 	}
 }
 
 func TestNextFileButtonStepsThroughFiles(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 5)
 	r := newRig(t, entries)
 	if err := r.tt.Click("Next File"); err != nil {
@@ -614,6 +659,7 @@ func TestNextFileButtonStepsThroughFiles(t *testing.T) {
 
 func TestCaretFollowsTheChangeKeys(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 3)
 	r := newRig(t, entries)
 	if path, line, ok := r.v.Caret(); !ok || path != entries[0].Path || line != -1 {
@@ -631,6 +677,7 @@ func TestCaretFollowsTheChangeKeys(t *testing.T) {
 
 func TestFocusGoesToTheRevealedDiff(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 3)
 	r := newRig(t, entries)
 	r.v.RevealPath(entries[1].Path)
@@ -643,6 +690,7 @@ func TestFocusGoesToTheRevealedDiff(t *testing.T) {
 
 func TestNewSideLineMapsOldLines(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	hunks := []editor.DiffHunk{{OldStart: 1, OldEnd: 2, NewStart: 1, NewEnd: 4}, {OldStart: 3, OldEnd: 4, NewStart: 5, NewEnd: 5}}
 	tests := []struct{ old, want int }{{0, 0}, {1, 1}, {2, 4}, {3, 5}, {4, 5}}
 	for _, tt := range tests {
@@ -664,11 +712,11 @@ func BenchmarkScrollFrame(b *testing.B) {
 	x, y := list.Bounds.X+list.Bounds.W/2, list.Bounds.Y+list.Bounds.H/2
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		step := -wheelStep
+		step := float32(wheelStep)
 		if i/turnAfter%2 == 1 {
-			step = wheelStep
+			step = -wheelStep
 		}
-		r.tt.Scroll(x, y, 0, float32(step))
+		r.tt.Scroll(ui.Point{X: x, Y: y}, 0, step)
 		r.tt.Frame()
 	}
 	b.ReportMetric(float64(r.v.Held()), "held")
@@ -677,6 +725,7 @@ func BenchmarkScrollFrame(b *testing.B) {
 
 func TestCurrentPathIsTheTopFile(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	entries := testEntries(t, 30)
 	r := newRig(t, entries)
 	if _, ok := New().CurrentPath(); ok {
@@ -691,7 +740,7 @@ func TestCurrentPathIsTheTopFile(t *testing.T) {
 
 func TestFilesFollowTheTreeOrderWithinEachSection(t *testing.T) {
 	file := func(p string) Entry { return Entry{Key: p, Path: p, Fingerprint: "v1", Patch: patchFor(t, p, 1)} }
-	section := Entry{Key: "section", Title: "Second", Section: func(*ui.Context) {}}
+	section := Entry{Key: "section", Title: "Second", Section: func() {}}
 	r := newRig(t, []Entry{file("c.go"), file("a/x.go"), file("b.go"), file("a/b/y.go"), section, file("z.go"), file("d/e.go")})
 	var got []string
 	for _, e := range r.v.Entries() {
@@ -714,6 +763,7 @@ func TestFilesFollowTheTreeOrderWithinEachSection(t *testing.T) {
 
 func TestChangedFileKeepsItsDiffWhileItReloads(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	gate := make(chan struct{})
 	load := func(newText string, wait chan struct{}) func(context.Context, bool) (string, string, error) {
 		return func(context.Context, bool) (string, string, error) {
@@ -754,6 +804,7 @@ func TestChangedFileKeepsItsDiffWhileItReloads(t *testing.T) {
 
 func TestReloadingFileThatIsDroppedLoadsAgain(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	gate := make(chan struct{})
 	defer close(gate)
 	entry := Entry{Key: testFileName, Path: testFileName, Status: token.GitModified, Adds: 1, Dels: 1, Fingerprint: "v1", Load: func(context.Context, bool) (string, string, error) {

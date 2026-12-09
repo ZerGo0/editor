@@ -21,6 +21,7 @@ const (
 	stressLeakTimeout     = 30 * time.Minute
 	stressTabCount        = 200
 	stressLeakTabs        = 50
+	stressWarmupTabs      = 1
 	stressLeakDiffs       = 5
 	stressTabStride       = 397
 	stressBigSamples      = 2
@@ -172,7 +173,7 @@ func closeTabsOneByOneAction() latencyAction {
 func scrollGraphAction() latencyAction {
 	k := &actionKit{}
 	return latencyAction{
-		Owner: qa.OwnerGit,
+		Owner: qa.OwnerGit, IdleFrames: blinkFramesPerSec,
 		Prepare: func(q *QAApp, d DemoProject) (err error) {
 			menuOrFail(q, viewMenu, "Source Control")
 			k.target, err = q.TryWait(RoleLabel("list", "Graph"), q.waitFor())
@@ -244,7 +245,7 @@ func stressActions() []latencyAction {
 	actions = append(actions, stressWrapActions()...)
 	actions = append(actions, stressGitActions()...)
 	return append([]latencyAction{
-		closeTabsOneByOneAction().withOptions(stressOptions(stressTreeTabs(stressLeakTabs))).onFixture(stressFixtureTree, fmt.Sprintf("leak check: open and close %d tabs", stressLeakTabs), stressQuietShort, stressLeakTabs).leakCheck(),
+		closeTabsOneByOneAction().withOptions(stressOptions(stressTreeTabs(stressLeakTabs+stressWarmupTabs))).onFixture(stressFixtureTree, fmt.Sprintf("leak check: open and close %d tabs", stressLeakTabs), stressQuietShort, stressLeakTabs).leakCheck(),
 		stackedDiffAction(firstChangeRow).onFixture(stressFixtureChanges, fmt.Sprintf("leak check: open the stacked diff %d times", stressLeakDiffs), stressQuietLong, stressLeakDiffs).leakCheck(),
 	}, actions...)
 }

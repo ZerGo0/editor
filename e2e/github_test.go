@@ -25,6 +25,7 @@ const (
 	loadMoreLabel          = "Load more"
 	pullRequestsList       = "Pull requests"
 	pullRequestSearch      = "e"
+	checkAgainLabel        = "Check Again"
 )
 
 var githubPanes = []string{pullRequestsPane, issuesPane, notificationsPane}
@@ -150,6 +151,29 @@ func TestGitHubViews(t *testing.T) {
 	}
 	if _, err := q.TryWait(RoleLabel("tab", detailTabTitle(mockDetailPR)), navTimeout); err != nil {
 		t.Errorf("pull request tab: %v", err)
+	}
+	requireNoUnhandled(t)
+}
+
+func TestGitHubCheckAgainReconnectsIssues(t *testing.T) {
+	t.Parallel()
+	demo := NewDemoProject(t)
+	q := LaunchQA(t, demo.Root, githubOptions(demo, QAOptions{Width: normalWindowW, Height: normalWindowH, SidebarWidth: defaultSidebar, Theme: themeDark}))
+	if err := openGitHubView(q); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := q.TryWait(RoleLabel("button", checkAgainLabel), navTimeout)
+	if err != nil {
+		t.Fatalf("no GitHub remote state: %v", err)
+	}
+	demo.WithGitHubRemote(t, githubDemoRepoPath)
+	q.Act(q.Win, retry.ID, "press", "")
+	q.Settle()
+	if err := q.showGitHubPane(issuesPane); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.TryWait(RoleNamed("listItem", githubIssueRow()), navTimeout); err != nil {
+		t.Errorf("issues after Check Again: %v", err)
 	}
 	requireNoUnhandled(t)
 }

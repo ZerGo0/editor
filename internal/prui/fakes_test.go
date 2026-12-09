@@ -304,19 +304,21 @@ func newHarness(t *testing.T) *harness {
 		ov:       Overview{ID: "PR_12", Viewer: "me", AllowMerge: true, AllowSquash: true, AllowRebase: true, CanUpdate: true, MergeState: mergeStateClean, DefaultMethod: github.MergeMethodMerge},
 	}
 	hs.env = Env{
-		Token:      func(context.Context, string) (string, error) { return "tok", hs.token },
-		NewBackend: func(string, string) Backend { return hs.be },
-		OpenLocal:  ghtest.OpenLocal(&hs.open, func() Local { return hs.local }),
+		Env: ghshared.Env[Backend, Local]{
+			Token:      func(context.Context, string) (string, error) { return "tok", hs.token },
+			NewBackend: func(string, string) Backend { return hs.be },
+			OpenLocal:  ghtest.OpenLocal(&hs.open, func() Local { return hs.local }),
+			OpenURL:    func(u string) error { hs.mu.Lock(); defer hs.mu.Unlock(); hs.urls = append(hs.urls, u); return nil },
+			Copy:       func(s string) { hs.mu.Lock(); defer hs.mu.Unlock(); hs.copied = append(hs.copied, s) },
+			Now:        func() time.Time { return testNow },
+		},
 		Checkout: func(_ context.Context, _ string, n int) error {
 			hs.mu.Lock()
 			defer hs.mu.Unlock()
 			hs.co = append(hs.co, n)
 			return nil
 		},
-		Confirm:  func(*mygo.Window, ConfirmOptions) bool { hs.mu.Lock(); defer hs.mu.Unlock(); return hs.ok },
-		OpenURL:  func(u string) error { hs.mu.Lock(); defer hs.mu.Unlock(); hs.urls = append(hs.urls, u); return nil },
-		CopyText: func(s string) { hs.mu.Lock(); defer hs.mu.Unlock(); hs.copied = append(hs.copied, s) },
-		Now:      func() time.Time { return testNow },
+		Confirm: func(*mygo.Window, ConfirmOptions) bool { hs.mu.Lock(); defer hs.mu.Unlock(); return hs.ok },
 	}
 	return hs
 }
@@ -330,10 +332,10 @@ func (hs *harness) start(t *testing.T) {
 func (hs *harness) ready(t *testing.T) {
 	t.Helper()
 	hs.start(t)
-	if hs.p.Phase != ghshared.PhaseReady {
-		t.Fatalf("phase %d, want ready", hs.p.Phase)
+	if hs.p.Phase() != ghshared.PhaseReady {
+		t.Fatalf("phase %d, want ready", hs.p.Phase())
 	}
-	hs.h.Pump(t, func() bool { return hs.p.current.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.current.Peek().loaded })
 }
 
 func (f *fakeBackend) note(name, arg string) error {
@@ -488,6 +490,12 @@ func (hs *harness) setOK(v bool) {
 	hs.ok = v
 }
 
+func (f *fakeBackend) lastArg() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.arg
+}
+
 func (f *fakeBackend) clearErr(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -499,16 +507,38 @@ func (hs *harness) pumpCalled(t *testing.T, name string, n int, settled func() b
 	hs.h.Pump(t, func() bool { return hs.be.Count(name) == n && settled() })
 }
 
-func (hs *harness) dialogClosed() bool { return !hs.p.dialog.open }
+func (hs *harness) dialogOpen() bool {
+	st := hs.p.dialog.Peek()
+	return st != nil && st.open.Peek()
+}
 
-func (hs *harness) pickerClosed() bool { return !hs.p.picker.open }
+func (hs *harness) dialogClosed() bool { return !hs.dialogOpen() }
+
+func (hs *harness) pickerOpen() bool {
+	pk := hs.p.picker.Peek()
+	return pk != nil && pk.open.Peek()
+}
+
+func (hs *harness) searchLoaded(t *testing.T) {
+	t.Helper()
+	ghtest.PumpLoaded(t, hs.h, func() *section { return hs.side().search.Peek() })
+}
+
+func (hs *harness) pickerLoaded(t *testing.T) {
+	t.Helper()
+	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+}
+
+func (hs *harness) pickerClosed() bool { return !hs.pickerOpen() }
+
+func (hs *harness) side() *sideState { return hs.p.side.Peek() }
 
 func (hs *harness) detailLoaded() bool {
 	d := hs.p.details[prNumber]
 	return d != nil && d.loaded
 }
 
-func (d *prData) idle() bool { return d.busy == "" }
+func (d *prData) idle() bool { return d.busy.Peek() == "" }
 
 func savedQueryCount(t *testing.T, dir string) int {
 	t.Helper()

@@ -9,13 +9,13 @@ import (
 	"github.com/ZerGo0/editor/internal/design/focus"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	none          = -1
-	quickInputKey = "quick-input"
-	defaultEmpty  = "No matching results"
+	none         = -1
+	defaultEmpty = "No matching results"
 )
 
 type Action struct {
@@ -28,155 +28,225 @@ type Item struct {
 	Matches     []int
 	Description string
 	Icon        *ui.SVG
-	Leading     func(c *ui.Context)
+	Leading     func()
 	Keys        string
 	Group       string
 	Action      *Action
 }
 
 type State struct {
-	Query    string
-	Selected int
-	list     ui.ListState
-	scroll   bool
+	Query    *ui.Signal[string]
+	Selected *ui.Signal[int]
+	list     *ui.ListElement[entry, int]
 }
 
 type Options struct {
 	Placeholder string
-	Busy        bool
-	Empty       string
+	Busy        func() bool
+	Empty       func() string
 	WindowKeys  focus.Keys
+
+	OnAccept func(i int, alt bool)
+	OnAction func(i int)
+	OnClose  func()
 }
 
-type Result struct {
-	Accepted int
-	Pressed  int
-	Alt      bool
-	Closed   bool
+type entry struct {
+	index      int
+	item       Item
+	groupStart bool
 }
 
-func View(c *ui.Context, label string, s *State, items []Item, o Options) Result {
-	res := Result{Accepted: none, Pressed: none}
-	s.Selected = clamp(s.Selected, len(items))
-	p := token.Of(c)
-	focus.Return(c, quickInputKey)
-	ui.Overlay(c, func() {
-		back := ui.Column(c.Key("quick-input:" + label)).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Modal()
+type placement struct {
+	frame
+	below bool
+}
+
+var (
+	backdropShape = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Align(s.Center))
+	panelShape    = s.Of(s.Padding(token.PadPopover.Px()), s.Gap(token.PadPopover.Px()), s.Radius(token.RadiusPopover.Px()),
+		s.BorderWidth(token.BorderWidth.Px()), s.ZIndex(token.LayerQuickInput.Z()))
+	centeredShape = s.Of(s.Margin(token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px(), 0, 0, 0), s.Width(token.QuickInputWidth.Px()))
+	resultsShape  = s.Of(s.Width(s.Fill), s.MaxHeight(token.RowHeight.Px()*token.QuickInputRows), s.Shrink(1), s.Background(s.Transparent))
+	rowShape      = s.Of(s.Height(token.RowHeight.Px()), s.Width(s.Fill), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapRowIcon.Px()),
+		s.Align(s.Center), s.Radius(token.RadiusControl.Px()))
+	groupStartShape  = s.Of(s.BorderWidth(token.BorderWidth.Px(), 0, 0, 0))
+	iconShape        = s.Of(s.Width(token.IconSize.Px()), s.Height(token.IconSize.Px()), s.NoShrink(true))
+	fitLabelShape    = s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	cappedLabelShape = s.Of(s.SingleLine(true), s.NoShrink(true), s.MaxWidth(token.QuickInputWidth.Px()/2))
+	descriptionShape = s.Of(s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+	groupShape       = s.Of(s.SingleLine(true), s.NoShrink(true))
+	emptyShape       = s.Of(s.Padding(token.PadInputY.Px(), token.PadRow.Px()))
+	hiddenAction     = s.Of(s.Invisible(true), s.Collapse(true))
+	shownAction      = s.Of(s.Invisible(false), s.Collapse(false))
+)
+
+func NewState() *State {
+	return &State{Query: ui.NewSignal(""), Selected: ui.NewSignal(0)}
+}
+
+func View(label string, st *State, items func() []Item, o Options) {
+	p := token.Of()
+	closeView := func() {
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	}
+	accept := func(i int, alt bool) {
+		if o.OnAccept != nil {
+			o.OnAccept(i, alt)
+		}
+	}
+	rows := ui.NewMemoFunc(func() []entry { return entries(items()) }, nil)
+	ui.Watch(func() int { return clamp(st.Selected.Get(), len(rows.Get())) }, func(i, _ int) { st.Selected.Set(i) })
+	ui.Overlay(func() {
+		back := ui.Column().Style(backdropShape).Modal()
 		o.WindowKeys.Watch(back)
-		bar, below := anchored(chrome.CommandCenterBounds(c), back.Bounds())
+		at := ui.NewSignal(placement{})
+		win := back.Size()
+		ui.Watch(win.Get, func(size ui.Size, _ ui.Size) {
+			f, below := anchored(chrome.CommandCenterBounds(), ui.Rect{W: size.Width, H: size.Height})
+			at.Set(placement{frame: f, below: below})
+		})
 		back.Children(func() {
-			o.WindowKeys.Run(c)
-			panel := ui.Column(c).Padding(token.PadPopover.Px()).Gap(token.PadPopover.Px()).
-				Background(p.Layer.QuickInput).Radius(token.RadiusPopover.Px()).Border(token.BorderWidth.Px(), p.Border.Widget).
-				ZIndex(token.LayerQuickInput.Z()).Role(ui.RoleDialog).Label(label)
-			if below {
-				panel.Absolute().Left(bar.x).Top(bar.y).Width(bar.w)
-			} else {
-				panel.Margin(token.TitleBarHeight.Px()+token.OffsetQuickOpen.Px(), 0, 0, 0).Width(token.QuickInputWidth.Px())
-			}
+			o.WindowKeys.Run()
+			panel := ui.Column().Style(panelShape, s.Background(p.Layer.QuickInput), s.BorderColor(p.Border.Widget), s.Dynamic(func() s.Attr {
+				pl := at.Get()
+				if !pl.below {
+					return centeredShape
+				}
+				return s.Of(s.Position(s.Absolute), s.Left(pl.x), s.Top(pl.y), s.Width(pl.w))
+			})).Role(ui.RoleDialog).Label(label)
 			token.ElevationDialog.Apply(panel, p)
+			panel.OnPressOutside(closeView)
 			panel.Children(func() {
-				in := field.TextInput(c, label, &s.Query, field.InputOptions{Placeholder: o.Placeholder, AutoFocus: true})
-				down, up := in.Shortcut(0, ui.KeyDown), in.Shortcut(0, ui.KeyUp)
-				switch {
-				case down:
-					s.move(1, len(items))
-				case up:
-					s.move(-1, len(items))
-				case s.Selected == none:
-				case in.Shortcut(ui.Super, ui.KeyEnter):
-					res.Accepted, res.Alt = s.Selected, true
-				case in.Submitted():
-					res.Accepted = s.Selected
+				in := field.TextInput(label, st.Query, field.InputOptions{Placeholder: o.Placeholder, AutoFocus: true})
+				in.OnTextKey(func(k ui.TextKey) bool {
+					n := len(rows.Peek())
+					switch {
+					case k.Mods == 0 && k.Key == ui.KeyDown:
+						st.Move(1, n)
+					case k.Mods == 0 && k.Key == ui.KeyUp:
+						st.Move(-1, n)
+					case k.Key != ui.KeyEnter || st.Selected.Peek() == none:
+						return false
+					case k.Mods == ui.Super:
+						accept(st.Selected.Peek(), true)
+					case k.Mods == 0:
+						accept(st.Selected.Peek(), false)
+					default:
+						return false
+					}
+					return true
+				})
+				in.OnChange(func() { st.Selected.Set(0) })
+				if o.Busy != nil {
+					ui.Show(o.Busy, func() { feedback.ProgressBar(label) })
 				}
-				if in.Changed() {
-					s.Selected = clamp(0, len(items))
-				}
-				if o.Busy {
-					feedback.ProgressBar(c, label)
-				}
-				rows(c, p, s, items, o, &res)
+				results(p, st, rows, o, accept)
 			})
-			if panel.PressedOutside() || !c.WindowActive() || back.OverlayShortcut(0, ui.KeyEscape) {
-				res.Closed = true
-			}
 		})
+		back.OverlayShortcut(0, ui.KeyEscape, closeView)
 	})
-	return res
+	ui.Watch(ui.Current().WindowActive().Get, func(active, _ bool) {
+		if !active {
+			closeView()
+		}
+	})
 }
 
-func rows(c *ui.Context, p *token.Palette, s *State, items []Item, o Options, res *Result) {
-	maxHeight := token.RowHeight.Px() * token.QuickInputRows
-	l := ui.List(c, &s.list, len(items), func(i int) {
-		it := items[i]
-		selected := i == s.Selected
-		row := ui.Row(c).Height(token.RowHeight.Px()).FillWidth().Padding(0, token.PadRow.Px()).Gap(token.GapRowIcon.Px()).
-			AlignItems(ui.Center).Radius(token.RadiusControl.Px()).Label(it.Label)
-		text, secondary, match := p.Text.Primary, p.Text.Secondary, p.List.Highlight
+func results(p *token.Palette, st *State, rows *ui.Memo[[]entry], o Options, accept func(i int, alt bool)) {
+	l := ui.List(rows, func(e entry) int { return e.index }, func(e entry, r ui.ListRow) {
+		resultRow(p, e, r, o, accept)
+	}).Select(st.Selected).RowLabel(func(e entry) string { return e.item.Label }).
+		RowHeight(token.RowHeight.Px()).SelectionColor(s.Transparent).KeepFocus()
+	l.Style(resultsShape)
+	l.Children(func() {
+		token.TextBody.Apply(ui.Text(func() string {
+			if o.Empty != nil {
+				if empty := o.Empty(); empty != "" {
+					return empty
+				}
+			}
+			return defaultEmpty
+		})).Style(emptyShape, s.TextColor(p.Text.Secondary))
+	})
+	st.list = l
+	ui.OnCleanup(func() {
+		if st.list == l {
+			st.list = nil
+		}
+	})
+}
+
+func resultRow(p *token.Palette, e entry, r ui.ListRow, o Options, accept func(i int, alt bool)) {
+	it, i := e.item, e.index
+	pick := func(idle, selected s.Color) func() s.Color {
+		return func() s.Color {
+			if r.Selected() {
+				return selected
+			}
+			return idle
+		}
+	}
+	text, secondary := pick(p.Text.Primary, p.List.PickSelectionText), pick(p.Text.Secondary, p.List.PickSelectionText)
+	idleLook, selectedLook := s.Of(s.Hover(s.Background(p.List.Hover))), s.Of(s.Background(p.List.PickSelection))
+	row := ui.Row().Style(rowShape, s.Dynamic(func() s.Attr {
+		if r.Selected() {
+			return selectedLook
+		}
+		return idleLook
+	})).Group()
+	if e.groupStart && i > 0 {
+		row.Style(groupStartShape, s.BorderColor(p.Border.Default))
+	}
+	row.Children(func() {
 		switch {
-		case selected:
-			row.Background(p.List.PickSelection)
-			text, secondary, match = p.List.PickSelectionText, p.List.PickSelectionText, p.List.PickHighlight
-		case row.Hovered():
-			row.Background(p.List.Hover)
+		case it.Leading != nil:
+			it.Leading()
+		case it.Icon != nil:
+			ui.Icon(it.Icon).Style(iconShape, s.TextColor(text)).AccessHidden(true)
 		}
-		if it.Group != "" && (i == 0 || items[i-1].Group != it.Group) && i > 0 {
-			row.BorderWidth(token.BorderWidth.Px(), 0, 0, 0).BorderColor(p.Border.Default)
+		label := token.TextBody.Apply(ui.Spans(func() []ui.Span {
+			if r.Selected() {
+				return list.Spans(it.Label, it.Matches, p.List.PickSelectionText, p.List.PickHighlight)
+			}
+			return list.Spans(it.Label, it.Matches, p.Text.Primary, p.List.Highlight)
+		}))
+		if it.Description == "" {
+			label.Style(fitLabelShape)
+		} else {
+			label.Style(cappedLabelShape)
 		}
-		row.Children(func() {
-			switch {
-			case it.Leading != nil:
-				it.Leading(c)
-			case it.Icon != nil:
-				ui.Icon(c, it.Icon).Size(token.IconSize.Px(), token.IconSize.Px()).TextColor(text).Shrink(0).AccessHidden(true)
-			}
-			label := token.TextBody.Apply(ui.RichText(c, list.Spans(it.Label, it.Matches, text, match)...)).SingleLine()
-			if it.Description == "" {
-				label.Shrink(1).MinWidth(0)
-			} else {
-				label.Shrink(0).MaxWidth(token.QuickInputWidth.Px() / 2)
-			}
-			token.TextLabel.Apply(ui.Text(c, it.Description)).TextColor(secondary).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-			if it.Group != "" && (i == 0 || items[i-1].Group != it.Group) {
-				token.TextLabel.Apply(ui.Text(c, it.Group)).TextColor(secondary).SingleLine().Shrink(0)
-			}
-			if it.Keys != "" {
-				badge.Keys(c, it.Keys)
-			}
-			if it.Action != nil && (selected || row.Hovered() || row.FocusWithin()) &&
-				action.IconButton(c, it.Action.Icon, it.Action.Label, action.IconOptions{ID: it.Action.Label + ":" + it.Label}).Clicked() {
-				res.Pressed = i
-			}
-		})
+		token.TextLabel.Apply(ui.Text(it.Description)).Style(descriptionShape, s.TextColor(secondary))
+		if e.groupStart {
+			token.TextLabel.Apply(ui.Text(it.Group)).Style(groupShape, s.TextColor(secondary))
+		}
 		if it.Keys != "" {
-			row.Description(it.Keys)
+			badge.Keys(it.Keys)
 		}
-		if row.Clicked() {
-			res.Accepted = i
+		if it.Action != nil {
+			ui.Row().Style(hiddenAction, s.GroupHover(shownAction), s.GroupFocusWithin(shownAction), s.When(r.Selected, shownAction)).Children(func() {
+				action.IconButton(it.Action.Icon, it.Action.Label, action.IconOptions{ID: it.Action.Label + ":" + it.Label}).OnClick(func() {
+					if o.OnAction != nil {
+						o.OnAction(i)
+					}
+				})
+			})
 		}
-	}).FillWidth().MaxHeight(maxHeight).Shrink(1).Background(ui.Transparent).KeepFocus()
-	if s.scroll && s.Selected != none {
-		s.list.ScrollIntoView(s.Selected)
-		s.scroll = false
-	}
-	if len(items) == 0 {
-		empty := o.Empty
-		if empty == "" {
-			empty = defaultEmpty
-		}
-		l.Children(func() {
-			token.TextBody.Apply(ui.Text(c, empty)).TextColor(p.Text.Secondary).Padding(token.PadInputY.Px(), token.PadRow.Px())
-		})
+	})
+	el := r.Element().OnClick(func() { accept(i, false) })
+	if it.Keys != "" {
+		el.Description(it.Keys)
 	}
 }
 
-func (s *State) move(delta, n int) {
-	if n == 0 {
-		s.Selected = none
-		return
+func entries(items []Item) []entry {
+	out := make([]entry, len(items))
+	for i, it := range items {
+		out[i] = entry{index: i, item: it, groupStart: it.Group != "" && (i == 0 || items[i-1].Group != it.Group)}
 	}
-	s.Selected = (s.Selected + delta + n) % n
-	s.scroll = true
+	return out
 }
 
 func clamp(i, n int) int {

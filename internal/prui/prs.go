@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -29,30 +30,32 @@ type PRs struct {
 	be           Backend
 	repo         github.Remote
 	remotes      map[string]github.Remote
-	branch       branchInfo
 	branchGen    int
 	locals       []string
 	queries      []savedQuery
 	queriesSeq   int
 	queriesMu    sync.Mutex
 	queriesDone  int
-	notifs       notifState
-	current      currentPR
-	checks       map[int]checkState
-	refreshed    time.Time
-	tickAt       time.Time
-	side         *sideState
 	saved        sideMemo
 	sideRestored bool
 	details      map[int]*prData
 	diffs        map[string]*reviewTab
 	logs         map[string]*logTab
-	createForm   *createForm
-	dialog       dialog
-	picker       picker
 	viewer       string
+	listRef      *ui.ListElement[sideRow, string]
 
-	checkoutBusy string
+	branch       *ui.Signal[branchInfo]
+	notifs       *ui.Signal[notifState]
+	current      *ui.Signal[currentPR]
+	checks       *ui.Signal[map[int]checkState]
+	refreshed    *ui.Signal[time.Time]
+	side         *ui.Signal[*sideState]
+	detailSet    *ui.Signal[int]
+	createForm   *ui.Signal[*createForm]
+	dialog       *ui.Signal[*dialogState]
+	picker       *ui.Signal[*pickerState]
+	checkoutBusy *ui.Signal[string]
+	notifSel     *ui.Signal[string]
 }
 
 type currentPR struct {
@@ -69,11 +72,22 @@ func New(h host.Host) *PRs {
 
 func NewWith(h host.Host, env Env) *PRs {
 	p := &PRs{
-		env:     env,
-		checks:  map[int]checkState{},
-		details: map[int]*prData{},
-		diffs:   map[string]*reviewTab{},
-		logs:    map[string]*logTab{},
+		env:          env,
+		details:      map[int]*prData{},
+		diffs:        map[string]*reviewTab{},
+		logs:         map[string]*logTab{},
+		branch:       ui.NewSignal(branchInfo{}),
+		notifs:       ui.NewSignalFunc(notifState{}, nil),
+		current:      ui.NewSignalFunc(currentPR{}, nil),
+		checks:       ui.NewSignalFunc(map[int]checkState{}, nil),
+		refreshed:    ui.NewSignal(time.Time{}),
+		side:         ui.NewSignal(newSideState()),
+		detailSet:    ui.NewSignal(0),
+		createForm:   ui.NewSignal[*createForm](nil),
+		dialog:       ui.NewSignal[*dialogState](nil),
+		picker:       ui.NewSignal[*pickerState](nil),
+		checkoutBusy: ui.NewSignal(""),
+		notifSel:     ui.NewSignal(""),
 	}
 	p.Session = ghshared.NewSession(h, stateWording, p.resolveConnection, p.apply)
 	ghshared.TrackState(&p.Session, sideStateKey, &p.saved, p.sideMemo)
@@ -114,50 +128,54 @@ func (p *PRs) resolveConnection(ctx context.Context, root, dataDir string) conne
 
 func (p *PRs) apply(conn connection) {
 	p.sideMemo()
-	p.Phase, p.PhaseErr = conn.phase, conn.err
-	p.local, p.be, p.repo, p.remotes, p.branch = conn.local, conn.be, conn.repo, conn.remotes, conn.branch
+	p.local, p.be, p.repo, p.remotes = conn.local, conn.be, conn.repo, conn.remotes
 	p.locals, p.queries = conn.locals, conn.queries
+	p.branch.Set(conn.branch)
 	p.viewer = ""
-	p.notifs = notifState{}
-	p.side = newSideState()
+	p.notifs.Set(notifState{})
+	p.side.Set(newSideState())
 	p.sideRestored = false
-	p.checks = map[int]checkState{}
+	p.checks.Set(map[int]checkState{})
 	p.details = map[int]*prData{}
+	p.detailSet.Set(p.detailSet.Peek() + 1)
 	p.diffs = map[string]*reviewTab{}
 	p.logs = map[string]*logTab{}
-	p.current = currentPR{}
-	p.refreshed = p.env.Now()
+	p.current.Set(currentPR{})
+	p.refreshed.Set(p.env.Now())
 	if conn.phase == ghshared.PhaseReady {
 		p.rebuildCustom()
-		p.side.restore(p.saved)
+		p.side.Peek().restore(p.saved)
 		p.sideRestored = true
 		p.refreshCurrent()
 		p.loadViewer()
 		p.loadNotifications()
 	}
+	p.SetPhase(conn.phase, conn.err)
 }
 
 func (p *PRs) refresh() {
-	if p.Phase != ghshared.PhaseReady {
+	if !p.ready() {
 		p.Connect()
 		return
 	}
-	p.refreshed = p.env.Now()
-	for _, s := range p.side.sections() {
-		s.stale = true
+	p.ReconnectIfRemoteChanged(p.local, p.repo)
+	p.refreshed.Set(p.env.Now())
+	for _, s := range p.side.Peek().sections() {
+		s.Update(func(d *sectionData) { d.Stale = true })
 	}
 	for _, d := range p.details {
 		d.stale = true
+		d.touch()
 	}
-	p.notifs.fetchedAt = time.Time{}
+	p.updateNotifs((*notifState).expire)
 	p.readBranch(p.refreshCurrent)
 }
 
 func (p *PRs) BranchChanged() {
-	if p.Closed {
+	if p.Closed() {
 		return
 	}
-	switch p.Phase {
+	switch p.Phase() {
 	case ghshared.PhaseNoRepo, ghshared.PhaseNoRemote, ghshared.PhaseError:
 		p.Connect()
 	case ghshared.PhaseReady:
@@ -185,22 +203,32 @@ func (p *PRs) readBranch(done func()) {
 				return
 			}
 			if err == nil {
-				p.branch, p.locals = info, names
+				p.branch.Set(info)
+				p.locals = names
 			}
 			done()
 		})
 	})
 }
 
+func (p *PRs) updateCurrent(fn func(c *currentPR)) {
+	c := p.current.Peek()
+	fn(&c)
+	p.current.Set(c)
+}
+
 func (p *PRs) refreshCurrent() {
-	p.current.gen++
-	gen := p.current.gen
-	if p.branch.Name == "" {
-		p.current = currentPR{gen: gen, loaded: true}
+	cur := p.current.Peek()
+	cur.gen++
+	gen := cur.gen
+	branch := p.branch.Peek()
+	if branch.Name == "" {
+		p.current.Set(currentPR{gen: gen, loaded: true})
 		return
 	}
-	p.current.loading = true
-	be, repo, branch := p.be, p.repo, p.branch
+	cur.loading = true
+	p.current.Set(cur)
+	be, repo := p.be, p.repo
 	applog.Go(func() {
 		pr, err := be.CurrentBranchPR(p.Ctx, repo, branch.HeadRef, branch.HeadOwner)
 		var state checkState
@@ -210,28 +238,43 @@ func (p *PRs) refreshCurrent() {
 			}
 		}
 		p.Post(func() {
-			if gen != p.current.gen {
+			if gen != p.current.Peek().gen {
 				return
 			}
-			p.current.loading, p.current.loaded, p.current.err = false, true, err
+			p.updateCurrent(func(c *currentPR) {
+				c.loading, c.loaded, c.err = false, true, err
+				if err == nil {
+					c.pr = pr
+				}
+			})
 			if err != nil {
 				p.AuthFailure(err)
 				return
 			}
-			p.current.pr = pr
 			if pr != nil {
-				p.checks[pr.Number] = state
+				p.setCheck(pr.Number, state)
 			}
 		})
 	})
 }
 
+func (p *PRs) setCheck(number int, state checkState) {
+	next := maps.Clone(p.checks.Peek())
+	next[number] = state
+	p.checks.Set(next)
+}
+
+func (p *PRs) checkOf(number int) checkState {
+	return p.checks.Get()[number]
+}
+
 func (p *PRs) openCurrent() bool {
-	if p.current.pr == nil {
+	pr := p.current.Peek().pr
+	if pr == nil {
 		p.Host.Notify("The current branch has no pull request.")
 		return false
 	}
-	p.openPR(p.current.pr.Number, p.current.pr)
+	p.openPR(pr.Number, pr)
 	return true
 }
 
@@ -239,12 +282,13 @@ func (p *PRs) openPR(number int, preload *github.PullRequest) {
 	d := p.dataFor(number)
 	if preload != nil && !d.loaded {
 		d.pr = *preload
+		d.touch()
 	}
 	if !d.loaded && !d.loading {
 		p.loadDetail(d)
 	}
 	d.openedTitle = d.pr.Title
-	p.Host.OpenView(detailID(p.repo, number), detailTitle(number, d.pr.Title), func(c *ui.Context) { p.detailView(c, d) })
+	p.Host.OpenView(detailID(p.repo, number), detailTitle(number, d.pr.Title), func() { p.detailView(d) })
 }
 
 func (p *PRs) dataFor(number int) *prData {
@@ -252,11 +296,12 @@ func (p *PRs) dataFor(number int) *prData {
 	if d == nil {
 		d = newPRData(number)
 		p.details[number] = d
+		p.detailSet.Set(p.detailSet.Peek() + 1)
 	}
 	return d
 }
 
-func (p *PRs) checkoutPR(number int, busy *string) {
+func (p *PRs) checkoutPR(number int, busy *ui.Signal[string]) {
 	dir := p.Host.RootDir()
 	checkout := p.env.Checkout
 	p.Act(busy, fmt.Sprintf("Checking out #%d", number), fmt.Sprintf("Cannot check out #%d", number), func(ctx context.Context) (func(), error) {

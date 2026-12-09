@@ -3,7 +3,6 @@ package workspace
 import (
 	"testing"
 
-	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
@@ -27,19 +26,31 @@ func panicTitles(w *Workspace) int {
 	return n
 }
 
+func openBrokenView(w *Workspace, broken *bool) {
+	w.OpenView("broken", "Broken", func() {
+		if *broken {
+			panic("boom")
+		}
+	})
+}
+
 func TestAPanicInTheViewShowsAnErrorAndTheWindowRecovers(t *testing.T) {
 	w, tt := newGuardBed(t)
 	tt.Frame()
-	saved := w.layout
-	w.layout = &layout.Node{}
+	broken := true
+	openBrokenView(w, &broken)
 	tt.Frame()
 	if w.failedBuilds == 0 {
-		t.Fatal("the broken layout did not panic the view")
+		t.Fatal("the broken view did not panic")
 	}
 	if n := panicTitles(w); n != 1 {
 		t.Fatalf("%d error notifications, want 1", n)
 	}
-	w.layout = saved
+	broken = false
+	if err := tt.Click(tryAgainLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	tt.Frame()
 	if w.failedBuilds != 0 {
 		t.Fatalf("failed builds = %d after a clean frame, want 0", w.failedBuilds)
@@ -51,8 +62,13 @@ func TestAViewThatKeepsPanickingAsksForAReloadOnce(t *testing.T) {
 	tt.Frame()
 	reloads := 0
 	w.OnPanicLoop = func() { reloads++ }
-	w.layout = &layout.Node{}
+	broken := true
+	openBrokenView(w, &broken)
+	tt.Frame()
 	for range panicLoopBuilds * 2 {
+		if err := tt.Click(tryAgainLabel); err != nil {
+			t.Fatal(err)
+		}
 		tt.Frame()
 	}
 	if reloads != 1 {

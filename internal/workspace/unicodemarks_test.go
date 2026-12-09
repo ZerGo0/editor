@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -63,13 +64,12 @@ func TestUnicodeMarksFollowEditsAndSkipProse(t *testing.T) {
 	w := newTestWorkspace(t, root, env, session.Project{})
 	code, _ := openTab(t, w, filepath.Join(root, "a.go"))
 	prose, _ := openTab(t, w, filepath.Join(root, "notes.md"))
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			editor.View(c.Key("code"), code.Editor).Grow(1)
-			editor.View(c.Key("prose"), prose.Editor).Grow(1)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			editor.View(code.Editor).Style(s.Grow(1)).Key("code")
+			editor.View(prose.Editor).Style(s.Grow(1)).Key("prose")
 		})
-		w.decorateCode(c, code)
-		w.decorateCode(c, prose)
+		decorateEachFrame(w, code, prose)
 	}, testViewW, testViewH)
 	tt.Frame()
 	if marks, _ := unicodeMarks(code.Editor.Replacements()); marks != 0 {

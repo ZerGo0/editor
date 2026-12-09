@@ -164,7 +164,7 @@ func (a *analysis) padding(p int, kids []int) {
 	var inner Rect
 	found := false
 	for _, k := range kids {
-		if textRoles[a.boxes[k].Role] || a.boxes[k].Role == headingRole || a.boxes[k].Role == fieldRole {
+		if textRoles[a.boxes[k].Role] || a.boxes[k].Role == fieldRole || a.boxes[k].Role == headingRole && a.boxes[k].Rect.W < outer.W-eps {
 			continue
 		}
 		if !found {
@@ -244,7 +244,7 @@ func (a *analysis) alignPair(i, j int) {
 	case ox > 0 && oy <= 0 && -oy <= alignReach:
 		edges, fix = columnEdges, "give both the same inset or indent token (token.PadRow, token.PadView, token.IndentStep)"
 	case oy > 0 && ox <= 0 && -ox <= alignReach:
-		edges, fix = rowEdges, "centre both on the row (AlignItems center) or give them the same height token"
+		edges, fix = rowEdges, "centre both on the row (s.Align(s.Center)) or give them the same height token"
 	default:
 		return
 	}

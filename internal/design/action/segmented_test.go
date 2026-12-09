@@ -7,18 +7,18 @@ import (
 )
 
 func TestSegmentedChoosesWithClick(t *testing.T) {
-	layout := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		Segmented(c, "Diff layout", &layout, []string{"Split", "Unified"}, SegmentedOptions{})
-		MenuButton(c, "More", ButtonOptions{}, func(m *ui.Menu) { Item(m, "Copy Link", ItemOptions{}) })
+	layout := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		Segmented("Diff layout", layout, []string{"Split", "Unified"}, SegmentedOptions{})
+		MenuButton("More", ButtonOptions{}, func(m *ui.Menu) { Item(m, "Copy Link", ItemOptions{}) })
 	}, 400, 120)
-	if err := tt.Click("Unified"); err != nil || layout != 1 {
-		t.Fatalf("Unified click: %v, layout %d", err, layout)
+	if err := tt.Click("Unified"); err != nil || layout.Peek() != 1 {
+		t.Fatalf("Unified click: %v, layout %d", err, layout.Peek())
 	}
 	if err := tt.Click("More"); err != nil {
 		t.Fatal(err)
 	}
-	if got := tt.Menu(); len(got) != 1 {
-		t.Fatalf("menu = %v", got)
+	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "Copy Link"); !ok {
+		t.Fatal("the menu did not open")
 	}
 }

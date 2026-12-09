@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var namedRoles = map[ui.Role]string{
+var namedRoles = map[ui.AccessRole]string{
 	ui.RoleButton:       "button",
 	ui.RoleMenuButton:   "menu button",
 	ui.RoleCheckBox:     "check box",
@@ -50,10 +50,10 @@ func TestEveryControlHasAnAccessibleName(t *testing.T) {
 	hs.be.localPRs = []github.PullRequest{testPR(61, "Local")}
 	d, detail := hs.openDetail(t)
 	hs.p.viewer = "me"
-	hs.p.side.local.open = true
+	hs.side().local.Open.Set(true)
 
 	side := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.p.side.review.loaded && hs.p.side.local.loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded && hs.side().local.Data.Peek().Loaded })
 	side.Frame()
 	requireNamedControls(t, "side view", side)
 
@@ -65,26 +65,26 @@ func TestEveryControlHasAnAccessibleName(t *testing.T) {
 	requireNamedControls(t, "diff view", diffTester)
 
 	hs.p.openLogs(d, checkRow{Check: github.Check{Name: "build"}, JobID: 5})
-	hs.h.Pump(t, func() bool { return hs.p.logs["pr/acme/widgets/12/log/5"].state != nil })
+	hs.h.Pump(t, func() bool { return hs.p.logs["pr/acme/widgets/12/log/5"].state.Peek() != nil })
 	logs := viewTester(hs, "pr/acme/widgets/12/log/5")
 	if logs == nil {
 		t.Fatal("no log view")
 	}
 
 	notifs := notificationsTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.p.notifs.loaded })
+	hs.h.Pump(t, func() bool { return hs.p.notifs.Peek().loaded })
 	notifs.Frame()
 	requireNamedControls(t, "notifications", notifs)
 
 	hs.p.openCreate()
-	hs.h.Pump(t, func() bool { return !hs.p.createForm.loading })
+	hs.h.Pump(t, func() bool { return !hs.p.createForm.Peek().loading.Peek() })
 	requireNamedControls(t, "create view", viewTester(hs, createViewID))
 
 	hs.p.openReviewDialog(d, 1)
 	requireNamedControls(t, "review dialog", viewTester(hs, detailID(hs.p.repo, prNumber)))
-	hs.p.dialog.open = false
+	hs.p.dialog.Peek().open.Set(false)
 	hs.p.openLabelPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.loading })
+	hs.pickerLoaded(t)
 	requireNamedControls(t, "picker", viewTester(hs, detailID(hs.p.repo, prNumber)))
 }
 

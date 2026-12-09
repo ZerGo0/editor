@@ -1,12 +1,14 @@
 package workspace
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +20,8 @@ const (
 )
 
 func (w *Workspace) visibleViews() []toolView {
-	return slices.DeleteFunc(slices.Clone(w.tools.sideViews), func(v toolView) bool { return w.tools.hiddenViews[v.id] })
+	hidden := w.tools.hiddenViews.Get()
+	return slices.DeleteFunc(slices.Clone(w.tools.sideViews), func(v toolView) bool { return hidden[v.id] })
 }
 
 type activityEntry struct {
@@ -27,8 +30,10 @@ type activityEntry struct {
 }
 
 func (w *Workspace) activityEntries() (entries []activityEntry, selected int) {
+	w.activity.Get()
 	views := w.visibleViews()
 	searching := w.searchTextShown()
+	side := w.tools.side.Get()
 	for _, v := range views {
 		item := chrome.Activity{Icon: v.icon, Label: v.title, Keys: w.keyLabel(v.command)}
 		if v.badge != nil {
@@ -37,7 +42,7 @@ func (w *Workspace) activityEntries() (entries []activityEntry, selected int) {
 				item.BadgeTip = v.badgeTip(item.Badge)
 			}
 		}
-		if v.id == w.tools.side && !searching {
+		if v.id == side && !searching {
 			selected = len(entries)
 		}
 		entries = append(entries, activityEntry{item: item, view: v.id})
@@ -59,33 +64,49 @@ func (w *Workspace) searchEntry() activityEntry {
 	return activityEntry{item: chrome.Activity{Icon: icons.Search, Label: searchActivityLabel, Keys: w.keyLabel(searchActivityCommand)}}
 }
 
-func (w *Workspace) activityBar(c *ui.Context, v *toolView, showActions bool) {
-	entries, selected := w.activityEntries()
-	items := make([]chrome.Activity, len(entries))
-	for i, e := range entries {
-		items[i] = e.item
-	}
-	row := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Padding(0, token.PadRow.Px(), 0, 0).
-		BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(token.Of(c).Border.Section)
+func (w *Workspace) activityBar(showActions func() bool) {
+	p := token.Of()
+	selected := ui.NewSignal(0)
+	ui.Watch(func() int {
+		_, i := w.activityEntries()
+		return i
+	}, func(i, _ int) { selected.Set(i) })
+	row := ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, token.PadRow.Px(), 0, 0), s.BorderColor(p.Border.Section), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
 	row.Children(func() {
-		bar := chrome.ActivityBar(c, activityLabel, &selected, items).Shrink(1).MinWidth(0)
-		w.takeFocus(partSide, bar)
-		if bar.Changed() && selected >= 0 && selected < len(entries) {
-			if entries[selected].view == "" {
+		bar := chrome.ActivityBar(activityLabel, selected, func() []chrome.Activity {
+			entries, _ := w.activityEntries()
+			items := make([]chrome.Activity, len(entries))
+			for i, e := range entries {
+				items[i] = e.item
+			}
+			return items
+		}, func(i int) {
+			entries, _ := w.activityEntries()
+			if i < 0 || i >= len(entries) {
+				return
+			}
+			if entries[i].view == "" {
 				w.ShowSearch()
 			} else {
-				w.ShowSideView(entries[selected].view)
+				w.ShowSideView(entries[i].view)
 			}
-		}
-		ui.Box(c).Grow(1)
-		if v != nil && v.actions != nil {
-			actions := action.Toolbar(c, v.title)
-			if !showActions {
-				actions.Opacity(token.OpacityHidden.Value())
+		}).Style(s.Shrink(1), s.MinWidth(0))
+		w.takeFocus(partSide, bar)
+		ui.Box().Style(s.Grow(1))
+		ui.DynamicOn(w.tools.side.Get, func(id string) {
+			v := findView(w.tools.sideViews, id)
+			if v == nil || v.actions == nil {
+				return
 			}
-			actions.Children(func() { v.actions(c) })
-		}
-		action.MenuIconButton(c, icons.Settings, manageLabel, action.IconOptions{}, w.manageMenu)
+			dim := s.Opacity(token.OpacityHidden.Value())
+			action.Toolbar(v.title).Style(s.Dynamic(func() s.Attr {
+				if showActions() {
+					return s.Of()
+				}
+				return dim
+			})).Children(v.actions)
+		})
+		action.MenuIconButton(icons.Settings, manageLabel, action.IconOptions{}, w.manageMenu)
 	})
 	row.ContextMenu(w.activityMenu)
 }
@@ -98,21 +119,27 @@ func (w *Workspace) manageMenu(m *ui.Menu) {
 }
 
 func (w *Workspace) activityMenu(m *ui.Menu) {
+	hidden := w.tools.hiddenViews.Peek()
 	visible := len(w.visibleViews())
 	for _, v := range w.tools.sideViews {
-		shown := !w.tools.hiddenViews[v.id]
-		if m.Item(v.title).Checked(shown).Disabled(shown && visible == 1).Chosen() {
+		shown := !hidden[v.id]
+		m.Item(v.title).Checked(shown).Disabled(shown && visible == 1).OnClick(func() {
 			w.setViewHidden(v.id, shown)
-		}
+		})
 	}
 }
 
 func (w *Workspace) setViewHidden(id string, hidden bool) {
-	w.tools.hiddenViews[id] = hidden
-	if !hidden || w.tools.side != id {
+	next := maps.Clone(w.tools.hiddenViews.Peek())
+	if next == nil {
+		next = map[string]bool{}
+	}
+	next[id] = hidden
+	w.tools.hiddenViews.Set(next)
+	if !hidden || w.tools.side.Peek() != id {
 		return
 	}
 	if views := w.visibleViews(); len(views) > 0 {
-		w.tools.side = views[0].id
+		w.tools.side.Set(views[0].id)
 	}
 }

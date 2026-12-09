@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/testutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -31,13 +32,13 @@ func (h *harness) replaceQuery(text string) {
 }
 
 func TestOptionsAreSharedAcrossEditors(t *testing.T) {
-	sh := &Shared{}
+	sh := NewShared()
 	a, b := &editor.State{Buffer: editor.NewBuffer(splitText)}, &editor.State{Buffer: editor.NewBuffer(splitText)}
 	a.RenderFindBar, b.RenderFindBar = ForEditor(a, sh), ForEditor(b, sh)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			editor.View(c, a).Grow(1).Basis(0)
-			editor.View(c, b).Grow(1).Basis(0)
+	tt := ui.NewTester(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			editor.View(a).Style(s.Grow(1), s.Basis(0))
+			editor.View(b).Style(s.Grow(1), s.Basis(0))
 		})
 	}, testW, testH)
 	tt.Frame()
@@ -48,7 +49,7 @@ func TestOptionsAreSharedAcrossEditors(t *testing.T) {
 	tt.Key(ToggleMods, ui.KeyC)
 	tt.Frame()
 	tt.Frame()
-	if !sh.MatchCase {
+	if !sh.MatchCase.Peek() {
 		t.Fatal("Match Case in one editor did not reach the shared options")
 	}
 	if n, _ := a.FindMatches(); n != 2 {
@@ -60,7 +61,7 @@ func TestOptionsAreSharedAcrossEditors(t *testing.T) {
 	if n, _ := b.FindMatches(); n != 2 {
 		t.Fatalf("%d matches in the second editor, want 2: Match Case is not shared", n)
 	}
-	sh.MatchCase = false
+	sh.MatchCase.Set(false)
 	tt.Frame()
 	if n, _ := b.FindMatches(); n != 3 {
 		t.Fatalf("%d matches after turning Match Case off, want 3", n)
@@ -68,7 +69,7 @@ func TestOptionsAreSharedAcrossEditors(t *testing.T) {
 }
 
 func TestQueryHistoryBrowsesWithUpAndDown(t *testing.T) {
-	sh := &Shared{}
+	sh := NewShared()
 	h := sharedHarness(t, sh)
 	h.open(editor.Find)
 	for _, q := range []string{"one", "two"} {
@@ -92,7 +93,7 @@ func TestQueryHistoryBrowsesWithUpAndDown(t *testing.T) {
 }
 
 func TestReplaceHistoryIsSharedAndBrowsesWithUpAndDown(t *testing.T) {
-	sh := &Shared{}
+	sh := NewShared()
 	h := sharedHarness(t, sh)
 	h.open(editor.FindReplace)
 	h.tt.Type("cat")
@@ -118,7 +119,7 @@ func TestReplaceHistoryIsSharedAndBrowsesWithUpAndDown(t *testing.T) {
 }
 
 func TestEscapeRemembersTheQuery(t *testing.T) {
-	sh := &Shared{}
+	sh := NewShared()
 	h := sharedHarness(t, sh)
 	h.open(editor.Find)
 	h.tt.Type("cat")
@@ -133,7 +134,7 @@ func TestEscapeRemembersTheQuery(t *testing.T) {
 }
 
 func TestLeftEdgeResizesTheWidget(t *testing.T) {
-	sh := &Shared{}
+	sh := NewShared()
 	h := sharedHarness(t, sh)
 	h.open(editor.Find)
 	before := h.field(findLabel).Bounds.W
@@ -141,28 +142,30 @@ func TestLeftEdgeResizesTheWidget(t *testing.T) {
 	if !ok {
 		t.Fatal("the find widget has no resize handle")
 	}
-	x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
-	h.tt.Press(x, y)
+	at := ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2}
+	to := ui.Point{X: at.X - widthDrag, Y: at.Y}
+	h.tt.Press(at, 0)
 	h.tt.Frame()
-	h.tt.Move(x-widthDrag, y)
+	h.tt.MoveTo(to)
 	h.tt.Frame()
-	h.tt.Release(x-widthDrag, y)
+	h.tt.Release(to)
 	h.tt.Frame()
 	h.tt.Frame()
-	if want := int(token.FindInputWidth.Px()) + widthDrag; sh.Width != want {
-		t.Fatalf("width %d after dragging the left edge, want %d", sh.Width, want)
+	if want := int(token.FindInputWidth.Px()) + widthDrag; sh.Width.Peek() != want {
+		t.Fatalf("width %d after dragging the left edge, want %d", sh.Width.Peek(), want)
 	}
 	if got := h.field(findLabel).Bounds.W; got != before+widthDrag {
 		t.Fatalf("query field %v wide, want %v", got, before+widthDrag)
 	}
 	h.key(0, ui.KeyEnter)
-	if sh.Width != 0 {
-		t.Fatalf("width %d after reset, want the default", sh.Width)
+	if sh.Width.Peek() != 0 {
+		t.Fatalf("width %d after reset, want the default", sh.Width.Peek())
 	}
 }
 
 func TestStepKeysFollowTheSharedKeys(t *testing.T) {
-	sh := &Shared{Steps: testutil.F3FindSteps}
+	sh := NewShared()
+	sh.Steps = testutil.F3FindSteps
 	h := sharedHarness(t, sh)
 	h.open(editor.Find)
 	h.tt.Type("cat")
@@ -204,15 +207,18 @@ func TestHistoryIsBoundedAndDeduplicated(t *testing.T) {
 	if len(got) != historyLimit || got[len(got)-1] != "q10" || slices.Index(got, "q10") != len(got)-1 || got[0] != "q5" {
 		t.Fatalf("history %q, want %d entries, oldest first, q10 moved to the end", got, historyLimit)
 	}
-	data, err := json.Marshal(Shared{MatchCase: true, History: h})
+	saved := NewShared()
+	saved.MatchCase.Set(true)
+	saved.History = h
+	data, err := json.Marshal(saved)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var back Shared
-	if err := json.Unmarshal(data, &back); err != nil || !back.MatchCase || !slices.Equal(back.History.Entries(), got) {
+	if err := json.Unmarshal(data, &back); err != nil || !back.MatchCase.Peek() || !slices.Equal(back.History.Entries(), got) {
 		t.Fatalf("round trip %+v (%v)", back, err)
 	}
-	if data, _ := json.Marshal(Shared{}); string(data) != "{}" {
+	if data, _ := json.Marshal(NewShared()); string(data) != "{}" {
 		t.Fatalf("empty state saved as %s", data)
 	}
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/multidiff"
-	"github.com/egoist/mygo/ui"
 )
 
 func writeWorkFile(t *testing.T, dir, rel string) string {
@@ -24,10 +23,10 @@ func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}, branches: []git.Branch{{Name: "main", Current: true}, {Name: "feature"}}}
 	g, h := newFakeGit(t, r)
 	h.answer = "topic name"
-	if !g.Run("git.branchFrom") || !g.branches.open || g.branches.spec.pick == nil {
+	if !g.Run("git.branchFrom") || !g.branches.open.Peek() || g.branches.spec.Peek().pick == nil {
 		t.Fatal("git.branchFrom did not open the ref picker")
 	}
-	tt := newTester(g, func(*ui.Context) {})
+	tt := newTester(g, func() {})
 	h.drain(t, func() bool { tt.Frame(); return tt.HasText("feature") })
 	if !tt.HasText("HEAD") {
 		t.Errorf("the picker has no HEAD row: %v", tt.Texts())
@@ -36,7 +35,7 @@ func TestBranchFromPicksARefThenNamesAndChecksOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if g.branches.open {
+	if g.branches.open.Peek() {
 		t.Error("the picker stayed open after a ref was chosen")
 	}
 	h.drain(t, func() bool { return r.called("branch topic-name from feature checkout true") })
@@ -124,9 +123,9 @@ func TestOpenFileFromTheStackedDiff(t *testing.T) {
 
 func selectFileRow(t *testing.T, g *Git, rel string) {
 	t.Helper()
-	for i, e := range g.changes.current(g.snap.status) {
+	for _, e := range g.changes.entries() {
 		if e.kind == entryFile && e.rows[0].file.Path == rel {
-			g.changes.cursor = i
+			g.changes.cursor.Set(e.key)
 			return
 		}
 	}
@@ -155,7 +154,7 @@ func TestOpenFileSkipsMissingFilesAndGroups(t *testing.T) {
 	h.scmOn = true
 	selectFileRow(t, g, "staged.go")
 	g.Run("git.openFile2")
-	g.changes.cursor = 0
+	g.changes.cursor.Set("")
 	g.Run("git.openFile2")
 	if len(h.opened) != 0 || len(h.notes) != 2 || h.notes[1] != noFileToOpen {
 		t.Fatalf("opened %v, notes %v, want two notes", h.opened, h.notes)

@@ -20,63 +20,84 @@ type sashStates struct {
 	panelBottom pane.SplitState
 	panelRight  pane.SplitState
 	groups      map[*layout.Node]*pane.SplitState
+	percent     map[*layout.Node]*ui.Signal[float32]
 }
 
-func (w *Workspace) sidebarSplit(c *ui.Context) ui.Element {
-	return pane.Split(c, &w.sashes.sidebar, &w.sidebarWidth, pane.SplitOptions{
+func (st *sashStates) reset() {
+	st.groups = map[*layout.Node]*pane.SplitState{}
+	st.percent = map[*layout.Node]*ui.Signal[float32]{}
+}
+
+func (w *Workspace) sidebarSplit() ui.Element {
+	return pane.Split(&w.sashes.sidebar, w.sidebarWidth, pane.SplitOptions{
 		Label: resizeSidebarLabel, FirstMin: token.SidebarMinWidth, SecondMin: token.EditorMinWidth,
-		Reset: defaultSidebarWidth, Snap: pane.SnapFirst, Hidden: &w.sidebarHidden,
-	}, func() { w.sidebar(c) }, func() { w.main(c) })
+		Reset: defaultSidebarWidth, Snap: pane.SnapFirst, Hidden: w.sidebarHidden,
+	}, func() { w.sidebar() }, func() { w.main() })
 }
 
-func (w *Workspace) panelSplit(c *ui.Context, editors func()) ui.Element {
-	open := w.tools.panelOpen
-	hidden := !open
-	o := pane.SplitOptions{Label: resizePanelLabel, Percent: true, Snap: pane.SnapSecond, Hidden: &hidden}
-	state, size := &w.sashes.panelBottom, &w.tools.panelPercent
-	if w.tools.panelRight {
-		state, size = &w.sashes.panelRight, &w.tools.sidePercent
+func (w *Workspace) panelSplit(right bool, editors func()) ui.Element {
+	o := pane.SplitOptions{Label: resizePanelLabel, Percent: true, Snap: pane.SnapSecond, Hidden: w.tools.panelHidden}
+	state, size := &w.sashes.panelBottom, w.tools.panelPercent
+	if right {
+		state, size = &w.sashes.panelRight, w.tools.sidePercent
 		o.FirstMin, o.SecondMin, o.Reset = token.EditorMinWidth, token.PanelMinWidth, defaultSidePanel
 	} else {
 		o.Vertical, o.FirstMin, o.SecondMin, o.Reset = true, token.EditorMinHeight, token.PanelMinHeight, defaultPanelPercent
 	}
-	split := pane.Split(c, state, size, o, editors, func() { w.panelView(c) })
-	if hidden == open {
-		w.setPanelOpen(!hidden)
-	}
-	return split
-}
-
-func (w *Workspace) setPanelOpen(open bool) {
-	if open != w.tools.panelOpen {
-		w.TogglePanel()
-	}
+	return pane.Split(state, size, o, editors, func() { w.panelView(right) })
 }
 
 func (w *Workspace) groupSash(n *layout.Node) *pane.SplitState {
 	if w.sashes.groups == nil {
-		w.sashes.groups = map[*layout.Node]*pane.SplitState{}
+		w.sashes.reset()
 	}
-	s, ok := w.sashes.groups[n]
+	st, ok := w.sashes.groups[n]
 	if !ok {
-		s = &pane.SplitState{}
-		w.sashes.groups[n] = s
+		st = &pane.SplitState{}
+		w.sashes.groups[n] = st
 	}
-	return s
+	return st
 }
 
-func (w *Workspace) nodeSplit(c *ui.Context, n *layout.Node, first, second func()) ui.Element {
+func (w *Workspace) nodePercent(n *layout.Node) float32 {
+	if sig, ok := w.sashes.percent[n]; ok {
+		return sig.Peek()
+	}
+	return n.Percent
+}
+
+func (w *Workspace) setNodePercent(n *layout.Node, v float32) {
+	n.Percent = v
+	if sig, ok := w.sashes.percent[n]; ok {
+		sig.Set(v)
+	}
+}
+
+func (w *Workspace) syncSashes() {
+	for n, sig := range w.sashes.percent {
+		sig.Set(n.Percent)
+	}
+}
+
+func (w *Workspace) nodeSplit(n *layout.Node, first, second func()) ui.Element {
 	o := pane.SplitOptions{Label: resizeGroupsLabel, Vertical: n.Vertical, Percent: true, Divider: true, Reset: halfPercent,
 		FirstMin: token.EditorMinWidth, SecondMin: token.EditorMinWidth}
 	if n.Vertical {
 		o.FirstMin, o.SecondMin = token.EditorMinHeight, token.EditorMinHeight
 	}
-	return pane.Split(c, w.groupSash(n), &n.Percent, o, first, second)
+	size := ui.NewSignal(n.Percent)
+	if w.sashes.percent == nil {
+		w.sashes.reset()
+	}
+	w.sashes.percent[n] = size
+	ui.Watch(size.Get, func(v, _ float32) { n.Percent = v })
+	return pane.Split(w.groupSash(n), size, o, first, second)
 }
 
 func (w *Workspace) EvenEditorWidths() {
 	w.layout.Even()
 	w.groupsExpanded = false
+	w.syncSashes()
 }
 
 func (w *Workspace) ToggleEditorWidths() {
@@ -86,13 +107,14 @@ func (w *Workspace) ToggleEditorWidths() {
 	}
 	w.layout.Expand(w.active)
 	w.groupsExpanded = true
+	w.syncSashes()
 }
 
 func (w *Workspace) ResizeView(delta float32, width, height bool) {
 	switch {
-	case w.focus.side && !w.sidebarHidden && width:
+	case w.focus.side && !w.sidebarHidden.Peek() && width:
 		w.resizeSidebar(delta)
-	case w.focus.panel && w.tools.panelOpen:
+	case w.focus.panel && w.panelOpen():
 		w.resizePanel(delta, width, height)
 	default:
 		w.resizeGroup(delta, width, height)
@@ -100,19 +122,20 @@ func (w *Workspace) ResizeView(delta float32, width, height bool) {
 }
 
 func (w *Workspace) resizeSidebar(delta float32) {
-	hi := w.sidebarWidth + delta
+	hi := w.sidebarWidth.Peek() + delta
 	if total := w.sashes.sidebar.Total(); total > 0 {
 		hi = min(hi, total-token.EditorMinWidth.Px())
 	}
-	w.sidebarWidth = max(hi, token.SidebarMinWidth.Px())
+	w.sidebarWidth.Set(max(hi, token.SidebarMinWidth.Px()))
 }
 
 func (w *Workspace) resizePanel(delta float32, width, height bool) {
+	t := &w.tools
 	switch {
-	case w.tools.panelRight && width:
-		w.tools.sidePercent = shiftPercent(w.tools.sidePercent, -delta, w.sashes.panelRight.Total())
-	case !w.tools.panelRight && height:
-		w.tools.panelPercent = shiftPercent(w.tools.panelPercent, -delta, w.sashes.panelBottom.Total())
+	case t.panelRight.Peek() && width:
+		t.sidePercent.Set(shiftPercent(t.sidePercent.Peek(), -delta, w.sashes.panelRight.Total()))
+	case !t.panelRight.Peek() && height:
+		t.panelPercent.Set(shiftPercent(t.panelPercent.Peek(), -delta, w.sashes.panelBottom.Total()))
 	}
 }
 
@@ -127,7 +150,7 @@ func (w *Workspace) resizeGroup(delta float32, width, height bool) {
 		if !s.First {
 			d = -delta
 		}
-		s.Node.Percent = shiftPercent(s.Node.Percent, d, w.groupSash(s.Node).Total())
+		w.setNodePercent(s.Node, shiftPercent(w.nodePercent(s.Node), d, w.groupSash(s.Node).Total()))
 		w.groupsExpanded = false
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/egoist/mygo"
 )
@@ -81,8 +82,8 @@ func (g *Git) blocked(o op) string {
 	switch {
 	case !o.banner:
 		return ""
-	case g.busy != "":
-		return g.busy + " is still running."
+	case g.busy.Get() != "":
+		return g.busy.Get() + " is still running."
 	}
 	if t := g.remoteTask(); t != nil && o.cancelable() {
 		return t.title + " is still running."
@@ -193,7 +194,7 @@ func askNative(win *mygo.Window, q question) int {
 	if q.destructive {
 		opts.DestructiveButtons = []int{0}
 	}
-	res, err := mygo.Dialog.Message(opts)
+	res, err := desktop.Message(opts)
 	if err != nil || res.Button < 0 || res.Button >= len(buttons) {
 		return noChoice
 	}

@@ -3,6 +3,7 @@ package fileicons
 import (
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,17 +29,14 @@ func (i *Icon) Name() string {
 	return i.name
 }
 
-func (i *Icon) View(c *ui.Context) ui.Element {
-	return i.ViewSize(c, DefaultSize)
+func (i *Icon) View() ui.Element {
+	return i.ViewSize(DefaultSize)
 }
 
-func (i *Icon) ViewSize(c *ui.Context, size float64) ui.Element {
+func (i *Icon) ViewSize(size float64) ui.Element {
+	c := ui.Current()
 	side := float32(size)
-	svg := i.svg(c.Theme().Dark)
-	if svg == nil {
-		return ui.Box(c).Size(side, side).Shrink(0)
-	}
-	return ui.Image(c, svg).Size(side, side).Shrink(0)
+	return ui.Image(func() ui.ImageSource { return i.svg(c.Theme().Dark) }).Style(s.Width(side), s.Height(side), s.NoShrink(true))
 }
 
 func (i *Icon) variant(dark bool) (*lazySVG, string) {

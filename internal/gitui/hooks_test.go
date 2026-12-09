@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -29,6 +30,7 @@ func TestHasChangeAt(t *testing.T) {
 
 func TestStatusHookReceivesFiles(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	files := []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}}
 	g, h := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "head1", Files: files}})
 	var got []git.FileStatus
@@ -45,19 +47,19 @@ func TestCommitTemplateFillsEmptyMessageOnce(t *testing.T) {
 	tmpl := "Fixes #12"
 	g.SetCommitTemplate(func() string { return tmpl })
 	g.applyTemplate()
-	if g.commit.message != tmpl {
-		t.Fatalf("message = %q", g.commit.message)
+	if g.commit.message.Get() != tmpl {
+		t.Fatalf("message = %q", g.commit.message.Get())
 	}
-	g.commit.message = ""
+	g.commit.message.Set("")
 	g.applyTemplate()
-	if g.commit.message != "" {
-		t.Fatalf("template applied twice: %q", g.commit.message)
+	if g.commit.message.Get() != "" {
+		t.Fatalf("template applied twice: %q", g.commit.message.Get())
 	}
 	tmpl = "Fixes #13"
-	g.commit.message = "Own text"
+	g.commit.message.Set("Own text")
 	g.applyTemplate()
-	if g.commit.message != "Own text" {
-		t.Fatalf("template replaced a typed message: %q", g.commit.message)
+	if g.commit.message.Get() != "Own text" {
+		t.Fatalf("template replaced a typed message: %q", g.commit.message.Get())
 	}
 }
 

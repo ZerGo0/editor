@@ -1,8 +1,10 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +61,7 @@ func (b *peekBed) open(t *testing.T, name string, pos editor.Pos) *editor.State 
 	t.Helper()
 	tab, _ := openTab(t, b.w, filepath.Join(b.root, name))
 	tab.Editor.GoTo(pos)
-	b.w.focusTab = tab
+	b.w.focusTab.Set(tab)
 	b.tt.Frame()
 	b.tt.Frame()
 	return tab.Editor
@@ -102,15 +104,20 @@ func (b *peekBed) previewText() string {
 }
 
 func (b *peekBed) rows() []string {
-	var out []string
+	var items []ui.AccessInfo
 	listed := false
 	for _, a := range b.tt.AccessAll() {
 		switch {
 		case a.Role == ui.RoleList && a.Name == peekResults:
 			listed = true
 		case listed && a.Role == ui.RoleTreeItem:
-			out = append(out, a.Name)
+			items = append(items, a)
 		}
+	}
+	slices.SortStableFunc(items, func(a, b ui.AccessInfo) int { return cmp.Compare(a.Bounds.Y, b.Bounds.Y) })
+	out := make([]string, len(items))
+	for i, a := range items {
+		out[i] = a.Name
 	}
 	return out
 }
@@ -219,7 +226,7 @@ func TestEscapeClosesThePeekAndFocusesTheEditor(t *testing.T) {
 
 func TestEscapeInTheEditorClosesThePeek(t *testing.T) {
 	b, st := newPeekedBed(t)
-	b.w.focusTab = b.w.active.ActiveTab()
+	b.w.focusTab.Set(b.w.active.ActiveTab())
 	b.tt.Frame()
 	b.tt.Frame()
 	if !st.Focused() {
@@ -235,7 +242,7 @@ func TestPeekClosesWhenThePointerGoesDownOutsideIt(t *testing.T) {
 	b := newPeekBed(t, map[string]string{"defs.go": defsSource, "other.go": otherSource, "use.go": useSource})
 	b.open(t, "use.go", editor.Pos{Line: 2, Col: useCol})
 	b.peekOn(t, ui.Alt, ui.KeyF12, "documented here")
-	b.tt.ClickAt(mouseGutterX, mouseRowInset)
+	b.tt.ClickAt(ui.Point{X: mouseGutterX, Y: mouseRowInset})
 	b.tt.Frame()
 	if b.visible() {
 		t.Fatal("a click outside left the peek open")
@@ -318,8 +325,8 @@ func TestFindAllReferencesFillsTheFindPanel(t *testing.T) {
 	if b.visible() {
 		t.Fatal("Find All References opened the peek")
 	}
-	if b.w.tools.panel != FindPanel {
-		t.Fatalf("the shown panel is %q", b.w.tools.panel)
+	if b.w.tools.panel.Peek() != FindPanel {
+		t.Fatalf("the shown panel is %q", b.w.tools.panel.Peek())
 	}
 }
 
@@ -327,7 +334,7 @@ func TestContextMenuOffersDefinitionReferencesAndPeek(t *testing.T) {
 	b := newPeekBed(t, map[string]string{"defs.go": otherSource, "use.go": "foo()\n", "notes.txt": "foo\n"})
 	b.open(t, "use.go", editor.Pos{})
 	area := editorBounds(b.tt)
-	b.tt.RightClickAt(area.X+mouseTextX, area.Y+mouseRowInset)
+	b.tt.RightClickAt(ui.Point{X: area.X + mouseTextX, Y: area.Y + mouseRowInset})
 	b.tt.Frame()
 	menu := strings.Join(b.tt.Menu(), "|")
 	for _, want := range []string{"Go to Definition", "Go to References", "Peek"} {
@@ -341,7 +348,7 @@ func TestContextMenuOffersDefinitionReferencesAndPeek(t *testing.T) {
 	b.until(t, "the peek from the menu", func() bool { return b.visible() && strings.Contains(b.previewText(), "func foo") })
 	b.key(0, ui.KeyEscape)
 	b.open(t, "notes.txt", editor.Pos{})
-	b.tt.RightClickAt(area.X+mouseTextX, area.Y+mouseRowInset)
+	b.tt.RightClickAt(ui.Point{X: area.X + mouseTextX, Y: area.Y + mouseRowInset})
 	b.tt.Frame()
 	if menu := strings.Join(b.tt.Menu(), "|"); strings.Contains(menu, "Go to References") || strings.Contains(menu, "Go to Definition") {
 		t.Fatalf("a plain text file offers symbol navigation: %q", menu)

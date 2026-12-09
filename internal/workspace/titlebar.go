@@ -8,6 +8,7 @@ import (
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,29 +32,32 @@ func TrafficLightPosition() *mygo.Point {
 	return &mygo.Point{X: inset, Y: inset}
 }
 
-func (w *Workspace) titleBar(c *ui.Context) {
-	p := token.Of(c)
+func (w *Workspace) titleBar() {
+	c := ui.Current()
+	p := token.Of()
 	bar := c.TitleBar()
-	left, right := bar.Left+token.PadRow.Px(), bar.Right+token.PadRow.Px()
-	row := ui.Row(c).Height(token.TitleBarHeight.Px()).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(token.BorderWidth.Px(), right, 0, left).
-		Background(p.Layer.TitleBar).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).DragWindow()
+	left := func() float32 { return bar.Get().Left + token.PadRow.Px() }
+	right := func() float32 { return bar.Get().Right + token.PadRow.Px() }
+	row := ui.Row().Style(s.Height(token.TitleBarHeight.Px()), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Background(p.Layer.TitleBar), s.BorderColor(p.Border.Default),
+		s.BorderWidth(0, 0, token.BorderWidth.Px(), 0), s.Dynamic(func() s.Attr { return s.Padding(token.BorderWidth.Px(), right(), 0, left()) })).DragWindow()
 	row.Children(func() {
-		ui.Box(c).Grow(1).Basis(0)
-		center := ui.Row(c).Width(token.CommandCenterWidth.Px()).MaxWidthPercent(halfPercent).Shrink(1).MinWidth(0).AlignItems(ui.Center).
-			Gap(token.GapInline.Px())
-		room := center.Bounds().W
+		ui.Box().Style(s.Grow(1), s.Basis(0))
+		center := ui.Row().Style(s.Width(token.CommandCenterWidth.Px()), s.MaxWidth(s.Percent(halfPercent)), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(token.GapInline.Px()))
+		room := center.Size()
 		center.Children(func() {
-			chrome.NavButton(c, icons.ArrowLeft, navigateBackID, func(m *ui.Menu) { w.historyMenu(m, true) })
-			chrome.NavButton(c, icons.ArrowRight, navigateFwdID, func(m *ui.Menu) { w.historyMenu(m, false) })
-			if room == 0 || room >= commandCenterRoom() {
-				chrome.CommandCenter(c, w.Name, searchID, w.titlePathMenu)
-			}
+			chrome.NavButton(icons.ArrowLeft, navigateBackID, func(m *ui.Menu) { w.historyMenu(m, true) })
+			chrome.NavButton(icons.ArrowRight, navigateFwdID, func(m *ui.Menu) { w.historyMenu(m, false) })
+			ui.Show(func() bool {
+				width := room.Get().Width
+				return width == 0 || width >= commandCenterRoom()
+			}, func() { chrome.CommandCenter(w.Name, searchID, w.titlePathMenu) })
 		})
-		ui.Row(c).Grow(1).Basis(max(left-right, 0)).Justify(ui.End).AlignItems(ui.Center).Gap(token.GapTight.Px()).
+		ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center), s.Gap(token.GapTight.Px()),
+			s.Dynamic(func() s.Attr { return s.Basis(max(left()-right(), 0)) })).
 			Role(ui.RoleToolbar).Label("Layout Controls").Children(func() {
-			w.iconButton(c, icons.Sidebar, sidebarLabel, toggleSidebarID, !w.sidebarHidden, w.ToggleSidebar)
-			w.iconButton(c, icons.Panel, panelToggleLabel, togglePanelID, w.tools.panelOpen, w.TogglePanel)
-			w.iconButton(c, icons.Split, splitRightLabel, splitRightID, false, func() { w.SplitEditor(layout.Right) })
+			w.iconButton(icons.Sidebar, sidebarLabel, toggleSidebarID, func() bool { return !w.sidebarHidden.Get() }, w.ToggleSidebar)
+			w.iconButton(icons.Panel, panelToggleLabel, togglePanelID, w.panelOpen, w.TogglePanel)
+			w.iconButton(icons.Split, splitRightLabel, splitRightID, nil, func() { w.SplitEditor(layout.Right) })
 		})
 	})
 }
@@ -95,9 +99,10 @@ func (w *Workspace) titlePathMenu(m *ui.Menu) {
 	shown := p
 	for dir := p; ; dir = filepath.Dir(dir) {
 		name := filepath.Base(dir)
-		if m.Item(name).ID(dir).Chosen() {
-			w.revealInFinder(shown)
-		}
+		target := shown
+		m.Item(name).ID(dir).OnClick(func() {
+			w.revealInFinder(target)
+		})
 		shown = dir
 		if filepath.Dir(dir) == dir {
 			return

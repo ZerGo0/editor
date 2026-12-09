@@ -6,7 +6,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
-	"github.com/ZerGo0/editor/internal/testutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,10 +30,9 @@ func manyPills() []Pill {
 }
 
 func fitTester(width int, it Item) *ui.Tester {
-	selected := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, &ui.ListState{Selected: &selected}, 1, ViewOptions{Label: "Rows", RowLabel: fixedName}, func(int) Item { return it })
-	}, width, testHeight)
+	tt := ui.NewTester(func() {
+		View([]int{0}, index, ViewOptions[int, int]{Label: "Rows", RowLabel: fixedName, Select: ui.NewSignal(-1)}, func(int) Item { return it })
+	}, float32(width), testHeight)
 	tt.Frame()
 	tt.Frame()
 	return tt
@@ -58,8 +57,8 @@ func TestTitleKeepsItsShareOfTheRow(t *testing.T) {
 			Pills:         manyPills(),
 			Tooltip:       longTitle,
 			TrailingWidth: token.AvatarSize.Px(),
-			Trailing: func(c *ui.Context) {
-				ui.Box(c).Size(token.AvatarSize.Px(), token.AvatarSize.Px()).Shrink(0)
+			Trailing: func() {
+				ui.Box().Style(s.Width(token.AvatarSize.Px()), s.Height(token.AvatarSize.Px()), s.NoShrink(true))
 			},
 		})
 		_, title, ok := drawn(tt, titlePrefix)
@@ -69,7 +68,7 @@ func TestTitleKeepsItsShareOfTheRow(t *testing.T) {
 		if share := title.W / float32(width); share < TitleShare-shareSlack {
 			t.Errorf("%d px: the title takes %.0f%% of the row, want at least %.0f%%", width, share*100, TitleShare*100)
 		}
-		if natural := testutil.NaturalTextWidth(sideWidth, testHeight, longTitle); title.W >= natural {
+		if natural := token.TextBody.Width(longTitle); title.W >= natural {
 			t.Errorf("%d px: the title is %.0f px wide, want it cut below its natural %.0f px", width, title.W, natural)
 		}
 		if tt.HasText("#128 · 3 days ago") {
@@ -94,8 +93,8 @@ func TestPillsShrinkToIconsBeforeTheyAreDropped(t *testing.T) {
 	if limit := token.PillNameMaxWidth.Px(); pill.W > limit {
 		t.Errorf("the ref name is %.0f px wide, want at most %.0f", pill.W, limit)
 	}
-	tt = fitTester(sideWidth, Item{Label: longTitle, Pills: manyPills()[:2], LeadingWidth: token.GraphLaneWidth.Px(), Leading: func(c *ui.Context) {
-		ui.Box(c).Size(token.GraphLaneWidth.Px(), token.RowHeight.Px()).Shrink(0)
+	tt = fitTester(sideWidth, Item{Label: longTitle, Pills: manyPills()[:2], LeadingWidth: token.GraphLaneWidth.Px(), Leading: func() {
+		ui.Box().Style(s.Width(token.GraphLaneWidth.Px()), s.Height(token.RowHeight.Px()), s.NoShrink(true))
 	}})
 	if _, pill, ok := drawn(tt, longRefName); !ok || pill.W > iconPillWidth {
 		t.Errorf("%d px: the ref pill is %.0f px wide, want an icon only (%.0f px)", sideWidth, pill.W, iconPillWidth)

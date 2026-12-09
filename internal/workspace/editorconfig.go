@@ -93,6 +93,7 @@ func (w *Workspace) applyEditorConfigResults(seq uint64, results []editorConfigR
 			w.setNotice("EditorConfig sets charset " + cs + " for " + filepath.Base(r.path) + ". Only UTF-8 is supported.")
 		}
 	}
+	w.configChanged()
 }
 
 func (w *Workspace) editorConfigChanged(dirs []string) {

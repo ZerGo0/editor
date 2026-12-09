@@ -14,6 +14,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -26,6 +27,7 @@ const (
 	accentedText   = "héllo wörld"
 	oldBuiltInName = "Go to line"
 	typedMarker    = "Q"
+	statusBarEntry = "status bar item"
 )
 
 type commandStub struct{ run func(id string) }
@@ -60,7 +62,7 @@ func newGoToLineBed(t *testing.T) *goToLineBed {
 	bed.tt.Frame()
 	bed.tt.Frame()
 	bed.tab, _ = openTab(t, bed.w, filepath.Join(root, goToLineFile))
-	bed.w.focusTab = bed.tab
+	bed.w.focusTab.Set(bed.tab)
 	bed.settle()
 	return bed
 }
@@ -129,12 +131,10 @@ func TestGoToLineOpensTheQuickInputFromEveryEntryPoint(t *testing.T) {
 			b.press(ui.Ctrl, ui.KeyG)
 		},
 		"menu command": func(b *goToLineBed) { b.runCommand(gotoLineID) },
-		"status bar item": func(b *goToLineBed) {
-			action.SetCommands(commandStub{run: func(id string) { b.w.env.Commands.Run(id, nil) }})
-			t.Cleanup(func() { action.SetCommands(nil) })
+		statusBarEntry: func(b *goToLineBed) {
 			for _, a := range b.tt.AccessAll() {
 				if a.Description == "Go to Line/Column" {
-					b.tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+					b.tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 					b.w.runPendingUpdates()
 					b.settle()
 					return
@@ -151,7 +151,12 @@ func TestGoToLineOpensTheQuickInputFromEveryEntryPoint(t *testing.T) {
 	}
 	for name, open := range entries {
 		t.Run(name, func(t *testing.T) {
-			b := newGoToLineBed(t)
+			var b *goToLineBed
+			if name == statusBarEntry {
+				action.SetCommands(commandStub{run: func(id string) { b.w.env.Commands.Run(id, nil) }})
+				t.Cleanup(func() { action.SetCommands(nil) })
+			}
+			b = newGoToLineBed(t)
 			open(b)
 			if _, ok := b.quickInput(); !ok {
 				t.Fatal("the quick input is not open")
@@ -263,9 +268,10 @@ func TestGoToLineParsesLineAndColumn(t *testing.T) {
 		{"10:4", editor.Pos{Line: 9, Col: 3}},
 		{"10,4", editor.Pos{Line: 9, Col: 3}},
 		{"3:3", editor.Pos{Line: 2, Col: 3}},
-		{"10:99", editor.Pos{Line: 9, Col: 0}},
+		{"10:99", editor.Pos{Line: 9, Col: len("line 10")}},
 		{"-2", editor.Pos{Line: goToLineLines - 1}},
 		{"-1:2", editor.Pos{Line: goToLineLines, Col: 0}},
+		{"3:99", editor.Pos{Line: 2, Col: len(accentedText)}},
 		{"+5", editor.Pos{Line: 4}},
 	} {
 		b := newGoToLineBed(t)
@@ -331,7 +337,7 @@ func TestGoToLineTargetsTheActiveSplitEditor(t *testing.T) {
 	}
 	b.tab.Editor.GoTo(editor.Pos{Line: 1})
 	second.Editor.GoTo(editor.Pos{Line: 2})
-	b.w.focusTab = second
+	b.w.focusTab.Set(second)
 	b.settle()
 	b.press(ui.Ctrl, ui.KeyG)
 	b.type_("50")
@@ -351,7 +357,7 @@ func TestGoToLineKeyInADiffEditorDoesNotOpenTheBuiltInBar(t *testing.T) {
 	b := newGoToLineBed(t)
 	d := &editor.DiffState{Old: editor.NewBuffer("a\nb\nc\n"), New: editor.NewBuffer("a\nB\nc\nd\n")}
 	b.w.ConfigureDiff(d, "x.txt")
-	tt := ui.NewTester(func(c *ui.Context) { editor.DiffView(c, d).Fill() }, testWideW, testViewH)
+	tt := ui.NewTester(func() { editor.DiffView(d).Style(s.Width(s.Fill), s.Height(s.Fill)) }, testWideW, testViewH)
 	tt.Frame()
 	d.Focus()
 	tt.Frame()

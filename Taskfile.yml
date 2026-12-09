@@ -89,9 +89,17 @@ tasks:
       - go test -tags e2e -count=1 -run TestReadmePreview ./e2e/
 
   test:e2e:
-    desc: Run the end-to-end tests against a built app
+    desc: Run the end-to-end tests against a built app, then the stress and latency tests
     cmds:
       - go test -tags e2e -count=1 ./e2e/...
+      - task: test:perf
+
+  test:perf:
+    desc: Run the stress scenarios and latency budgets against a built app (needs an idle machine and visible windows)
+    env:
+      EDITOR_E2E_PERF: "1"
+    cmds:
+      - go test -tags e2e -count=1 -timeout 30m -run TestInputLatencyBudget ./e2e/
 
   aislop:
     desc: Run agent quality gates on current changes

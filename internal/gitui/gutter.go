@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -27,13 +28,17 @@ type untrackedCache struct {
 	status     *git.Status
 	set        map[string]bool
 	conflicted map[string]bool
+	staged     map[string]bool
 	index      string
 }
 
 func (g *Git) statusFacts() *untrackedCache {
-	st := g.snap.status
+	st := g.status()
 	if g.untracked.status != st {
-		set, conflicted := map[string]bool{}, map[string]bool{}
+		set, conflicted, staged := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		for _, f := range st.Staged() {
+			staged[f.Path] = true
+		}
 		for _, f := range st.Files {
 			switch {
 			case f.Conflict:
@@ -42,7 +47,7 @@ func (g *Git) statusFacts() *untrackedCache {
 				set[f.Path] = true
 			}
 		}
-		g.untracked = untrackedCache{status: st, set: set, conflicted: conflicted, index: indexStamp(g.repo.MetaDir())}
+		g.untracked = untrackedCache{status: st, set: set, conflicted: conflicted, staged: staged, index: indexStamp(g.repo.MetaDir())}
 	}
 	return &g.untracked
 }
@@ -55,15 +60,36 @@ func indexStamp(gitDir string) string {
 	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
 }
 
+func evictOne[V any](m map[string]V, limit int) {
+	if len(m) < limit {
+		return
+	}
+	for k := range m {
+		delete(m, k)
+		return
+	}
+}
+
 func (g *Git) isUntracked(rel string) bool {
-	if g.snap.status == nil {
+	if g.status() == nil {
 		return false
 	}
 	return g.statusFacts().set[rel]
 }
 
 func (g *Git) Base(path string) *editor.Buffer {
-	if !g.ready() || g.snap.status == nil {
+	g.baseRev.Get()
+	g.phase.Get()
+	g.snap.Get()
+	return g.PeekBase(path)
+}
+
+func (g *Git) PeekBase(path string) *editor.Buffer {
+	return ui.Untrack(func() *editor.Buffer { return g.loadBase(path) })
+}
+
+func (g *Git) loadBase(path string) *editor.Buffer {
+	if !g.ready() || g.status() == nil {
 		return nil
 	}
 	rel, ok := g.paths.rel(path)
@@ -74,16 +100,13 @@ func (g *Git) Base(path string) *editor.Buffer {
 	if facts.set[rel] || facts.conflicted[rel] {
 		return nil
 	}
-	key := g.snap.status.OID + ":" + facts.index
+	key := g.status().OID + ":" + facts.index
 	prev, ok := g.bases[rel]
 	if ok && prev.key == key {
 		return prev.buf
 	}
-	if !ok && len(g.bases) >= maxBases {
-		for k := range g.bases {
-			delete(g.bases, k)
-			break
-		}
+	if !ok {
+		evictOne(g.bases, maxBases)
 	}
 	e := &baseEntry{key: key, loading: true}
 	if ok {
@@ -100,6 +123,7 @@ func (g *Git) Base(path string) *editor.Buffer {
 			if g.bases[rel] != e {
 				return
 			}
+			defer g.baseRev.Set(g.baseRev.Peek() + 1)
 			e.loading = false
 			if err != nil {
 				e.buf = nil

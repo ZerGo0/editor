@@ -91,11 +91,12 @@ func expandQuery(query string, repo github.Remote) string {
 }
 
 func (p *PRs) rebuildCustom() {
+	side := p.side.Peek()
 	custom := make([]*section, 0, len(p.queries))
 	for i, q := range p.queries {
 		var prev *section
-		for _, old := range p.side.custom {
-			if old.title == q.Label && old.query == q.Query {
+		for _, old := range side.custom.Peek() {
+			if old.Meta.title == q.Label && old.Meta.query == q.Query {
 				prev = old
 			}
 		}
@@ -103,9 +104,11 @@ func (p *PRs) rebuildCustom() {
 			custom = append(custom, prev)
 			continue
 		}
-		custom = append(custom, &section{id: fmt.Sprintf("query-%d", i), title: q.Label, query: q.Query, opts: github.ListOptions{Query: expandQuery(q.Query, p.repo)}})
+		sec := newSection(fmt.Sprintf("query-%d", i), q.Label, false)
+		sec.Meta.query, sec.Meta.opts = q.Query, github.ListOptions{Query: expandQuery(q.Query, p.repo)}
+		custom = append(custom, sec)
 	}
-	p.side.custom = custom
+	side.custom.Set(custom)
 }
 
 func (p *PRs) persistQueries() {
@@ -151,7 +154,7 @@ func (p *PRs) editQuery(sec *section, query string) error {
 		return errors.New("enter a query")
 	}
 	for i := range p.queries {
-		if p.queries[i].Label == sec.title && p.queries[i].Query == sec.query {
+		if p.queries[i].Label == sec.Meta.title && p.queries[i].Query == sec.Meta.query {
 			p.queries[i].Query = query
 		}
 	}
@@ -162,7 +165,7 @@ func (p *PRs) editQuery(sec *section, query string) error {
 
 func (p *PRs) removeQuery(sec *section) {
 	for i := range p.queries {
-		if p.queries[i].Label == sec.title && p.queries[i].Query == sec.query {
+		if p.queries[i].Label == sec.Meta.title && p.queries[i].Query == sec.Meta.query {
 			p.queries = append(p.queries[:i], p.queries[i+1:]...)
 			break
 		}

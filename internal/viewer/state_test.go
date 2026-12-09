@@ -101,9 +101,9 @@ func TestCommandFailureIsReported(t *testing.T) {
 
 func TestHeaderStaysAccessibleInNarrowViews(t *testing.T) {
 	_, _, _, tt := openHex(t, binaryData(10), Options{})
-	tt.SetSize(240, 300)
+	tt.Resize(240, 300)
 	tt.Frame()
-	if a, ok := tt.Access(toolbarLabel); !ok || a.Role != ui.RoleToolbar {
+	if a, ok := tt.AccessNamed(toolbarLabel); !ok || a.Role != ui.RoleToolbar {
 		t.Errorf("toolbar: %+v %v", a, ok)
 	}
 }

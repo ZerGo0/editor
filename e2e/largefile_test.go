@@ -16,6 +16,24 @@ const (
 	largeLines   = 60_000
 )
 
+func TestLargeFileGoToLineAndPosition(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	for i := range largeLines {
+		b.WriteString("line " + strconv.Itoa(i) + " of the large file\n")
+	}
+	app, win, _ := openProjectEnv(t, map[string]string{"big.log": b.String()}, []string{editLimitEnv + "=" + strconv.Itoa(largeLimit)})
+	app.Click(win, app.WaitNode(win, "big.log row", RoleLabel("treeItem", "big.log")), 2)
+	app.WaitNode(win, "large file mode", Label("Large file mode"))
+	app.WaitNode(win, "position at the start", RolePrefix("button", "Ln 1, Col 1"))
+	app.Key(win, "Ctrl+G")
+	app.WaitNode(win, "go to line", RoleLabel("dialog", goToLineTitle))
+	app.Type(win, "30000:6")
+	app.Key(win, "Enter")
+	app.WaitNode(win, "caret on line 30000", RolePrefix("button", "Ln 30000, Col 6"))
+	waitQuickInputClosed(app, win, goToLineTitle)
+}
+
 func TestLargeFileOpensEditsAndSaves(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder

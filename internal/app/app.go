@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/command"
 	"github.com/ZerGo0/editor/internal/design/action"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/keymap"
 	"github.com/ZerGo0/editor/internal/session"
@@ -67,7 +68,7 @@ type App struct {
 	focusSeq       uint64
 	ready          bool
 	launchFiles    []string
-	drawing        *workspace.Workspace
+	views          map[*ui.Context]*workspace.Workspace
 	panicReloads   map[string]int
 	menu           menuState
 	saveTimer      *time.Timer
@@ -75,7 +76,7 @@ type App struct {
 }
 
 func New(options Options) *App {
-	return &App{options: options, projects: map[string]*projectWindow{}, panicReloads: map[string]int{}}
+	return &App{options: options, projects: map[string]*projectWindow{}, panicReloads: map[string]int{}, views: map[*ui.Context]*workspace.Workspace{}, home: newWelcomeState()}
 }
 
 func (a *App) Run(args []string) error {
@@ -153,12 +154,12 @@ func (a *App) reportDamagedSession() {
 	const title = "Cannot read the list of recent projects"
 	detail := "The file was damaged, so the list starts empty. The damaged file is kept as " + fsutil.DisplayPath(kept) + "."
 	if pw := a.lastActiveWindow(); pw != nil {
-		pw.ws.Warn(title, detail, notices.Action{Label: revealInFinderLabel, Run: func() { mygo.Shell.ShowItemInFolder(kept) }})
+		pw.ws.Warn(title, detail, notices.Action{Label: revealInFinderLabel, Run: func() { desktop.ShowItemInFolder(kept) }})
 		return
 	}
 	parent := a.welcome
 	applog.Go(func() {
-		if _, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Message: title, Detail: detail}); err != nil {
+		if _, err := desktop.Message(mygo.MessageOptions{Parent: parent, Type: mygo.MessageWarning, Message: title, Detail: detail}); err != nil {
 			log.Printf("damaged session notice: %v", err)
 		}
 	})
@@ -225,6 +226,12 @@ func (a *App) newWindow(o mygo.WindowOptions) *mygo.Window {
 	return win
 }
 
+func (a *App) presentMenus(c *ui.Context) {
+	if desktop.IsHeadless() {
+		c.SetMenuPresentation(ui.PopoverMenus)
+	}
+}
+
 func (a *App) raiseProject(pw *projectWindow) {
 	a.raise(pw.win)
 	a.touchWindow(pw)
@@ -244,18 +251,21 @@ func (a *App) openProject(root string) *projectWindow {
 		return pw
 	}
 	ws := workspace.New(root, a.store.State.Projects[root], a.env)
-	win := a.newWindow(mygo.WindowOptions{
+	o := mygo.WindowOptions{
 		Title:                ws.Name,
 		Width:                projectWidth,
 		Height:               projectHeight,
 		MinWidth:             projectMinWidth,
 		MinHeight:            projectMinHeight,
-		StateKey:             "project:" + root,
+		StateKey:             projectStateKey(root),
 		TitleBarStyle:        mygo.TitleBarHiddenInset,
 		TitleBarHeight:       workspace.TitleBarHeight,
 		TrafficLightPosition: workspace.TrafficLightPosition(),
 		Content:              ui.View(a.projectView(ws)),
-	})
+	}
+	a.placeProjectWindow(&o)
+	ws.AttachServices()
+	win := a.newWindow(o)
 	ws.Attach(win)
 	a.watchFullScreen(win)
 	pw := &projectWindow{win: win, ws: ws}
@@ -277,7 +287,7 @@ func (a *App) openProject(root string) *projectWindow {
 	win.OnClosed(func() { a.projectClosed(root, pw) })
 	a.store.AddRecent(root)
 	a.store.State.Open = a.openRoots()
-	if err := mygo.App.AddRecentDocument(root); err != nil {
+	if err := desktop.AddRecentDocument(root); err != nil {
 		log.Printf("add recent document: %v", err)
 	}
 	a.saveSession()

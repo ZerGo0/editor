@@ -14,29 +14,32 @@ func TestPageKeysMoveTheSelection(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("MyGo moves the selection with Page Up and Page Down itself outside macOS")
 	}
-	selected := -1
-	state := &ui.ListState{Selected: &selected}
-	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, state, pageTestRows, ViewOptions{Label: "Rows"}, func(i int) Item { return Item{Label: "row " + strconv.Itoa(i)} })
+	rows := make([]int, pageTestRows)
+	for i := range rows {
+		rows[i] = i
+	}
+	sel := ui.NewSignal(-1)
+	tt := ui.NewTester(func() {
+		View(rows, index, ViewOptions[int, int]{Label: "Rows", Select: sel}, func(i int) Item { return Item{Label: "row " + strconv.Itoa(i)} })
 	}, testWidth, testHeight)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyPageDown)
 	tt.Frame()
-	first := selected
+	first := sel.Peek()
 	if first <= 1 {
 		t.Fatalf("Page Down chose row %d; want the last row in view", first)
 	}
 	tt.Key(0, ui.KeyPageDown)
 	tt.Frame()
-	if selected <= first {
-		t.Fatalf("a second Page Down chose row %d; want a row past %d", selected, first)
+	if sel.Peek() <= first {
+		t.Fatalf("a second Page Down chose row %d; want a row past %d", sel.Peek(), first)
 	}
-	second := selected
+	second := sel.Peek()
 	tt.Key(0, ui.KeyPageUp)
 	tt.Frame()
-	if selected >= second {
-		t.Fatalf("Page Up chose row %d; want a row above %d", selected, second)
+	if sel.Peek() >= second {
+		t.Fatalf("Page Up chose row %d; want a row above %d", sel.Peek(), second)
 	}
 }
 

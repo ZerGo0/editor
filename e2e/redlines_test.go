@@ -23,16 +23,22 @@ const (
 	stateHover       = "hover"
 	stateDisabled    = "disabled"
 	stateOffscreen   = "offscreen"
+	stateFocusable   = "focusable"
+	groupRole        = "group"
 	pointerMoveEvent = "pointerMove"
 	tooltipRole      = "tooltip"
 	tooltipShowWait  = 5 * time.Second
 	captureTries     = 5
 )
 
+func isFocusHolder(n qa.Node) bool {
+	return n.Parent == "" && n.Role == groupRole && n.Name() == "" && n.Has(stateFocusable)
+}
+
 func treeBoxes(tree *qa.Tree) []redline.Box {
 	boxes := make([]redline.Box, 0, len(tree.Nodes))
 	for _, n := range tree.Nodes {
-		if n.Has(stateOffscreen) {
+		if n.Has(stateOffscreen) || isFocusHolder(n) {
 			continue
 		}
 		boxes = append(boxes, redline.Box{ID: n.ID, Parent: n.Parent, Role: n.Role, Label: n.Name(), Disabled: n.Has(stateDisabled),

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -17,11 +18,15 @@ const (
 	ellipsis      = "..."
 )
 
+type taskProgress struct {
+	phase string
+	line  string
+	value float64
+}
+
 type task struct {
 	title      string
-	phase      string
-	line       string
-	value      float64
+	progress   *ui.Signal[taskProgress]
 	cancel     context.CancelFunc
 	cancelable bool
 	blocking   bool
@@ -29,10 +34,10 @@ type task struct {
 }
 
 func (g *Git) addTask(title string, cancel context.CancelFunc, cancelable, blocking bool) *task {
-	t := &task{title: title, value: feedback.Indeterminate, cancel: cancel, cancelable: cancelable, blocking: blocking}
-	g.tasks = append(g.tasks, t)
+	t := &task{title: title, progress: ui.NewSignal(taskProgress{value: feedback.Indeterminate}), cancel: cancel, cancelable: cancelable, blocking: blocking}
+	g.tasks.Set(append(slices.Clone(g.tasks.Peek()), t))
 	if blocking {
-		g.busy = title
+		g.busy.Set(title)
 	}
 	return t
 }
@@ -41,21 +46,26 @@ func (g *Git) removeTask(t *task) {
 	if t == nil {
 		return
 	}
-	g.tasks = slices.DeleteFunc(g.tasks, func(o *task) bool { return o == t })
+	g.tasks.Set(slices.DeleteFunc(slices.Clone(g.tasks.Peek()), func(o *task) bool { return o == t }))
 	if t.blocking {
-		g.busy = ""
+		g.busy.Set("")
 	}
 }
 
 func (g *Git) currentTask() *task {
-	if len(g.tasks) == 0 {
+	tasks := g.tasks.Get()
+	if len(tasks) == 0 {
 		return nil
 	}
-	return g.tasks[len(g.tasks)-1]
+	return tasks[len(tasks)-1]
+}
+
+func (g *Git) isBusy() bool {
+	return g.busy.Get() != ""
 }
 
 func (g *Git) remoteTask() *task {
-	for _, t := range g.tasks {
+	for _, t := range g.tasks.Get() {
 		if t.cancelable && !t.detached {
 			return t
 		}
@@ -64,7 +74,7 @@ func (g *Git) remoteTask() *task {
 }
 
 func (g *Git) taskNamed(title string) *task {
-	for _, t := range g.tasks {
+	for _, t := range g.tasks.Get() {
 		if t.title == title {
 			return t
 		}
@@ -73,8 +83,9 @@ func (g *Git) taskNamed(title string) *task {
 }
 
 func (g *Git) cancelTask() {
-	for i := len(g.tasks) - 1; i >= 0; i-- {
-		if t := g.tasks[i]; t.cancelable {
+	tasks := g.tasks.Peek()
+	for i := len(tasks) - 1; i >= 0; i-- {
+		if t := tasks[i]; t.cancelable {
 			t.cancel()
 			return
 		}
@@ -86,27 +97,35 @@ func (t *task) report(line string) {
 	if t == nil {
 		return
 	}
-	t.line = line
+	p := t.progress.Peek()
+	p.line = line
 	if phase, done, ok := git.ParseProgress(line); ok {
-		t.phase, t.value = phase, done
+		p.phase, p.value = phase, done
 	}
+	t.progress.Set(p)
+}
+
+func (t *task) fraction() float64 {
+	return t.progress.Get().value
 }
 
 func (t *task) label() string {
+	p := t.progress.Get()
 	switch {
-	case t.phase != "":
-		return t.title + ": " + t.phase
-	case t.line != "":
-		return t.title + ": " + t.line
+	case p.phase != "":
+		return t.title + ": " + p.phase
+	case p.line != "":
+		return t.title + ": " + p.line
 	}
 	return t.title + ellipsis
 }
 
 func (t *task) statusText() string {
-	if t.value < 0 {
+	value := t.fraction()
+	if value < 0 {
 		return t.title + ellipsis
 	}
-	return t.title + " " + strconv.Itoa(int(math.Round(t.value*percentScale))) + "%"
+	return t.title + " " + strconv.Itoa(int(math.Round(value*percentScale))) + "%"
 }
 
 func (t *task) cancelLabel() string {

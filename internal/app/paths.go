@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/review"
 	"github.com/egoist/mygo"
 )
@@ -76,9 +77,13 @@ func (a *App) touchWindow(pw *projectWindow) {
 }
 
 func (a *App) lastActiveWindow() *projectWindow {
+	return a.lastActiveWhere(func(*projectWindow) bool { return true })
+}
+
+func (a *App) lastActiveWhere(match func(*projectWindow) bool) *projectWindow {
 	var last *projectWindow
 	for _, pw := range a.projects {
-		if last == nil || pw.focused > last.focused {
+		if match(pw) && (last == nil || pw.focused > last.focused) {
 			last = pw
 		}
 	}
@@ -167,7 +172,7 @@ func (a *App) newFileDialog(parent *mygo.Window) {
 		}
 		if err != nil {
 			log.Printf("new file: %v", err)
-			mygo.Dialog.Error("Cannot create "+filepath.Base(path), err.Error())
+			desktop.Error("Cannot create "+filepath.Base(path), err.Error())
 			return
 		}
 		if path != "" {
@@ -180,7 +185,7 @@ func (a *App) pickSavePath(parent *mygo.Window) (string, error) {
 	if len(a.options.PickedPaths) > 0 {
 		return a.options.PickedPaths[0], nil
 	}
-	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: newFileTitle, ButtonLabel: newFileButton, CreateDirectories: true})
+	return desktop.Save(mygo.SaveDialogOptions{Parent: parent, Title: newFileTitle, ButtonLabel: newFileButton, CreateDirectories: true})
 }
 
 func createFile(path string) error {
@@ -195,7 +200,7 @@ func (a *App) pickPaths(parent *mygo.Window, title string, directory bool) ([]st
 	if len(a.options.PickedPaths) > 0 {
 		return a.options.PickedPaths, nil
 	}
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{
+	return desktop.Open(mygo.OpenDialogOptions{
 		Parent:            parent,
 		Title:             title,
 		Directory:         directory,

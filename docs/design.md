@@ -4,23 +4,25 @@ The editor UI follows VS Code's workbench (Dark Modern and Light Modern) with ma
 
 ## Build a view in 5 lines
 
+A view runs once. State that changes lives in signals, and components take signals or funcs for what changes after they show.
+
 A sidebar view with a title, a toolbar, a list and an empty state:
 
 ```go
-pane.ViewTitle(c, "Source Control", pane.TitleOptions{Actions: func(c *ui.Context) {
-	action.CommandIconButton(c, icons.Refresh, "git.refresh")
+pane.ViewTitle("Source Control", pane.TitleOptions{Actions: func() {
+	action.CommandIconButton(icons.Refresh, "git.refresh")
 }})
-list.View(c, &v.list, len(v.files), list.ViewOptions{Label: "Changes", Empty: func(c *ui.Context) {
-	feedback.Empty(c, feedback.EmptyOptions{Icon: icons.GitBranch, Title: "No changes"})
-}}, func(i int) list.Item { return list.Item{Label: v.files[i].Name, Icon: icons.File, Git: v.files[i].Status} })
+list.View(v.files, func(f file) string { return f.Path }, list.ViewOptions[file, string]{Label: "Changes", Select: v.chosen, Empty: func() {
+	feedback.Empty(feedback.EmptyOptions{Icon: icons.GitBranch, Title: "No changes"})
+}}, func(f file) list.Item { return list.Item{Label: f.Name, Icon: icons.File, Git: f.Status} })
 ```
 
 A settings page:
 
 ```go
-design.Page(c, "Editor", func() {
-	design.Setting(c, "Word Wrap", "Controls how lines should wrap.", func() {
-		action.Switch(c, "Word Wrap", &s.wrap, action.ChoiceOptions{})
+design.Page("Editor", func() {
+	design.Setting("Word Wrap", "Controls how lines should wrap.", func() {
+		action.Switch("Word Wrap", s.wrap, action.ChoiceOptions{})
 	})
 })
 ```
@@ -28,8 +30,8 @@ design.Page(c, "Editor", func() {
 Stacked, collapsible, resizable sections:
 
 ```go
-pane.Stack(c, &v.panes, []pane.Pane{
-	{ID: "changes", Title: "Changes", Count: len(v.files), Body: v.changes},
+pane.Stack(&v.panes, []pane.Pane{
+	{ID: "changes", Title: "Changes", Count: v.changeCount, Body: v.changes},
 	{ID: "stashes", Title: "Stashes", Body: v.stashes},
 })
 ```
@@ -37,33 +39,32 @@ pane.Stack(c, &v.panes, []pane.Pane{
 A quick pick:
 
 ```go
-if r := quickinput.View(c, "Go to File", &v.pick, items, quickinput.Options{Placeholder: "Search files by name"}); r.Accepted >= 0 {
-	v.open(items[r.Accepted])
-} else if r.Closed {
-	v.picking = false
-}
+ui.Show(v.picking, func() {
+	quickinput.View("Go to File", v.pick, v.items, quickinput.Options{Placeholder: "Search files by name",
+		OnAccept: func(i int, alt bool) { v.open(i) }, OnClose: func() { v.picking.Set(false) }})
+})
 ```
 
 Theme and commands, once at the window root:
 
 ```go
-design.Apply(c, design.Settings{Appearance: design.AppearanceSystem, SystemAccent: true})
 action.SetCommands(commandSource)
+design.Root(v.settings, v.content)
 ```
 
 ## Rules
 
 ### MUST
 
-1. Take every visual value from `internal/design/token`: color roles from `token.Of(c)`, and spacing, sizes, radii, strokes, opacity, type, motion, elevation and layers from the named tokens. If a value is missing, add a token there. Do not write a literal.
+1. Take every visual value from `internal/design/token`: color roles from `token.Of()`, and spacing, sizes, radii, strokes, opacity, type, motion, elevation and layers from the named tokens. If a value is missing, add a token there. Do not write a literal.
 2. Build buttons, inputs, rows, lists, trees, section headers, view titles, toolbars, tabs, status items, badges, empty, loading and error states, notices, menus and quick picks with the design components. Do not draw them with `ui.ButtonBase`, `ui.TextInput`, `ui.Row` and colors.
 3. Give every interactive element a label. Icon-only controls get a tooltip; when a shortcut exists, the tooltip shows it (`Label (⌘K)`). Prefer command IDs (`action.CommandIconButton`, `action.CommandItem`): they get the title, keys and enabled state from the command registry.
-4. Show hover, pressed, focus-visible and disabled states. The components do this; custom elements must match them.
+4. Show hover, pressed, focus-visible and disabled states. The components do this. Custom elements must match them with style states (`s.Hover`, `s.Pressed`, `s.FocusVisible`, `s.Disabled`, `s.Checked`, and `s.GroupHover` on a `.Group()` row), not with code that reads the state.
 5. Support dark, light, high contrast and the system accent. Never branch on the appearance in feature code.
 6. Show a loading, empty and error state for every view that loads data (`feedback.Loading`, `feedback.Empty`, `feedback.Error`). Never block the UI thread.
 7. Keep text at WCAG AA: 4.5:1 for text, 3:1 for icons, focus rings and large text. The palette tests enforce it for every role.
-8. Do not animate. Every change shows on the next frame: no fades, slides, eases or element transitions. `design.Apply` turns off MyGo's built-in motion in every frame, and `TestNoMotion` fails on `Animate`, `AnimateTo`, `AnimateColor`, `Keyframes`, `Spring` and `Transition`. Only progress indicators and the caret blink move.
-9. Keep `go test ./internal/design` green. `TestDesignRules` fails on raw colors, raw numbers in visual setters, raw MyGo widgets and direct theme reads in feature packages.
+8. Do not animate. Every change shows on the next frame: no fades, slides, eases or element transitions. `design.Root` ends MyGo's theme cross-fades when it sets the theme. `TestNoMotion` fails on `ui.Animate`, `ui.Transition`, `ui.ContentTransition`, `ui.Animation`, `ui.SpringOptions`, `ui.Smooth`/`Snappy`/`Bouncy`, `ui.NewAnimated`, `ui.NewAnimatedColor`, `ui.Spring`, `ui.Keyframes`, `ui.NewTimeline`, `s.Enter`, `s.Exit`, `.ContentTransition` and `.ChildExit`. Only progress indicators and the caret blink move.
+9. Keep `go test ./internal/design` green. `TestDesignRules` fails on raw colors (`s.RGB`, `s.RGBA`, `s.Hex`, `s.Oklch`, `s.P3`, `s.Color{}`), raw numbers in visual style attributes (`s.Padding(4)`, `s.Gap(8)`) and element setters, raw MyGo widgets and direct theme reads (`c.Theme()`, `s.Palette`) in feature packages.
 
 ### SHOULD
 
@@ -83,7 +84,7 @@ When a literal is truly needed (for example, a value that a file format dictates
 
 - **Meaning in, look out.** Callers pass a variant, a tone (`token.ToneError`), a git status or a command ID. Components choose colors, sizes and states.
 - **Correct by construction.** Tokens are typed (`token.Space`, `token.Size`, `token.Radius`, `token.Stroke`, `token.Opacity`, `token.TextStyle`, `token.Layer`, `token.Elevation`). They have no exported constructors, so a raw number does not compile where a token is expected. Components that need a label take it as a parameter.
-- **Theme from context.** `token.Of(c)` returns the palette of the theme in use, so no component takes a theme argument.
+- **Theme from the window.** `token.Of()` returns the palette of the theme in use, so no component takes a theme argument. Read it once at the start of a component. `design.Root` makes the window content again when the palette changes, so colors need no bindings.
 - **VS Code first, macOS polish.** Metrics and colors follow VS Code. Native touches: system accent, high contrast, popover menus, inset title bar. No motion.
 
 ## Tokens
@@ -178,7 +179,7 @@ The primitive scale (`token.Space2`...`token.Space32`, `token.Radius2`...`token.
 
 Line heights are whole px (`FixedLineHeight`), so text boxes stack on whole pixels at scale 1.
 
-Use `design.Text(c, s, token.TextCaption)` in feature code. It applies the size, weight, case, family and the right text color.
+Use `design.Text(s, token.TextCaption)` in feature code. It applies the size, weight, case, family and the right text color. Give a `func() string` for text that changes. In design code, `token.TextBody.Attr()` is the text style as a style attribute.
 
 ### Delays, depth and layers
 
@@ -188,7 +189,7 @@ Use `design.Text(c, s, token.TextCaption)` in feature code. It applies the size,
 | ElevationPopover / ElevationDrag / ElevationDialog | y 2 blur 8 / y 2 blur 8 / y 4 blur 16, palette shadow color |
 | LayerBase / Sticky / DropTarget / Popover / QuickInput / Toast / Tooltip | 0 / 10 / 20 / 100 / 200 / 300 / 400 |
 
-### Colors (`token.Of(c)`)
+### Colors (`token.Of()`)
 
 | Group | Roles | Dark Modern | Light Modern |
 | --- | --- | --- | --- |
@@ -207,87 +208,94 @@ The exact values live in `token/dark.go` and `token/light.go`. `token.For` deriv
 
 ## Components
 
-All components take `c *ui.Context` first, then the label, then any bound value, then data, then an options struct whose zero value is the right default. Each returns `ui.Element` (chain layout such as `.Grow(1)` on it; do not restyle it).
+Components take the label first, then any bound value, then data, then an options struct whose zero value is the right default. A bound value is a signal (`*ui.Signal[bool]`, `*ui.Signal[string]`). An option that changes after the component shows is a func (`Disabled: func() bool`); nil means off. Call a component once in a view. Most return `ui.Element`: add layout with `.Style(s.Grow(1))`, but do not restyle it. Attach handlers to the result, as `.OnClick(fn)`. A component that needs window services calls `ui.Current()` itself.
 
 ### action
 
-- `Button(c, label, ButtonOptions{Variant, Icon, Keys, Tooltip, Disabled, Small, ID})`: Secondary (default), Primary, Ghost.
-- `IconButton(c, icon, label, IconOptions{Keys, Tooltip, Active, Disabled, KeepFocus, Tone, ID})`, `MenuIconButton(..., menu)`, `ToggleIconButton(c, icon, label, &on, IconOptions{})`. `KeepFocus` leaves the focus in the field the button acts on.
-- `ExpandButton(c, label, expanded, IconOptions{})`: a chevron as high as its row that shows or hides a part, such as Toggle Replace in the find widget.
-- `SplitButton(c, label, SplitOptions{..., Menu})`: the main button plus a chevron menu.
-- `Checkbox(c, label, &checked, ChoiceOptions{Description, Disabled, ID})`, `Switch(c, label, &on, ChoiceOptions{})`.
-- `Select(c, label, &value, []Option[T]{{Value, Label}}, SelectOptions{Disabled, ID, Width})`.
-- `Item(m, label, ItemOptions{Icon, Mods, Key, Detail, Checked, Disabled, Danger, ID})`: a menu item.
-- Commands: `SetCommands(src)`, `Lookup(id)`, `Run(id)`, `CommandIconButton(c, icon, id)`, `CommandButton(c, id, variant)`, `CommandItem(m, id)`. An unknown ID shows its ID and is disabled.
+- `Button(label, ButtonOptions{Variant, Icon, Keys, Tooltip, Disabled, Small, ID})`: Secondary (default), Primary, Ghost. `Disabled` is a `func() bool`. A disabled button gets no click.
+- `IconButton(icon, label, IconOptions{Keys, Tooltip, Active, Disabled, KeepFocus, Tone, ID})`, `MenuIconButton(..., menu)`, `ToggleIconButton(icon, label, on, IconOptions{})` with `on` a `*ui.Signal[bool]`. `Active` and `Disabled` are funcs. `KeepFocus` leaves the focus in the field the button acts on.
+- `ExpandButton(label, expanded func() bool, IconOptions{})`: a chevron as high as its row that shows or hides a part, such as Toggle Replace in the find widget. Toggle the state in `.OnClick`.
+- `SplitButton(label, SplitOptions{..., Menu})`: the main button plus a chevron menu. `MenuButton(label, ButtonOptions{}, menu)`, `PopoverMenu(anchor, menu, ui.PopoverMenuButtonOptions{Placement, Open})`.
+- `Checkbox(label, checked, ChoiceOptions{Description, Disabled, ID})`, `Switch(label, on, ChoiceOptions{})`: `checked` and `on` are `*ui.Signal[bool]`.
+- `Select(label, selected, options, SelectOptions{Disabled, ID, Width})`: `selected` is a `*ui.Signal[T]`; `options` is a `[]Option[T]{{Value, Label}}`, or a func when the options change. `SelectButton(label, value, SelectOptions{})`, `Segmented(label, selected, labels, SegmentedOptions{})`, `Chip(label, ChipOptions{Active, Count})`.
+- `Tooltip(anchor, text)`: the design tooltip; a func text that returns "" shows none.
+- `Item(m, label, ItemOptions{Icon, Mods, Key, Detail, Checked, Disabled, Danger, ID})`: a menu item. Menus are made each time they open, so their options are plain values.
+- Commands: `SetCommands(src)`, `Lookup(id)`, `Run(id)`, `CommandIconButton(icon, id)`, `CommandItem(m, id)`. An unknown ID shows its ID and is disabled. The title, keys and enabled state follow the source only when its `Lookup` reads signals.
 
 ```go
-if action.Button(c, "Commit", action.ButtonOptions{Variant: action.Primary, Keys: "⌘↩"}).Clicked() { v.commit() }
+action.Button("Commit", action.ButtonOptions{Variant: action.Primary, Keys: "⌘↩", Disabled: v.cannotCommit}).OnClick(v.commit)
 ```
 
 ### field
 
-- `TextInput(c, label, &value, InputOptions{Placeholder, Error, Icon, Toggles, Actions, Disabled, ReadOnly, AutoFocus, ID})`.
-- `TextArea(c, label, &value, AreaOptions{..., MinLines, MaxLines})`: grows with its text.
-- `SearchInput(c, label, &query, SearchOptions{..., Toggles, NoIcon})`: clear button, Escape clears.
-- `Toggle{Icon, Label, Keys, On}`: inline toggles such as Match Case. `Action{Icon, Label, Keys, Disabled, Run}`: a trailing icon button after the toggles. In a multi-line box, toggles and actions centre on the first line. The error shows below the box and is announced.
+- `TextInput(label, value, InputOptions{Placeholder, Error, Icon, Toggles, Actions, Disabled, ReadOnly, AutoFocus, ID}) *ui.TextInputElement`: `value` is a `*ui.Signal[string]`. `Error` is a `func() string` ("" for none) and `Disabled` a `func() bool`.
+- `TextArea(label, value, AreaOptions{..., MinLines, MaxLines}) *ui.TextAreaElement`: grows with its text. Cmd+Enter submits.
+- `SearchInput(label, query, SearchOptions{..., Toggles, NoIcon}) *ui.TextInputElement`: clear button, Escape clears.
+- Handlers go on the result: `.OnChange(fn)` for user edits, `.OnSubmit(fn)`, `.OnKey(fn)`. Keep the element with `.Ref(&el)` and call `el.Focus()` from a handler.
+- `Toggle{Icon, Label, Keys, On}` with `On` a `*ui.Signal[bool]`: inline toggles such as Match Case. `Action{Icon, Label, Keys, Disabled, Run}`: a trailing icon button after the toggles. In a multi-line box, toggles and actions centre on the first line. The error shows below the box and is announced.
 
 ### list
 
-- `View(c, &state, n, ViewOptions{Label, Empty}, func(i) Item)` and `Tree(c, &outline, roots, children, ViewOptions{}, func(k) Item)`.
-- `Item{Label, Matches, Description, Aside, Icon, Leading, Git, Count, Strike, Muted, Tooltip, Actions, Menu, OnClick, OnDoubleClick, Drop}`.
-- `ViewOptions{Label, RowLabel, Empty, Tree, Height}`: `View` and `Tree` grow to fill the column; set `Height` for a fixed height (MyGo grows an element with `Grow` past a `Height` set on it). `View` sets the state's `Label` in each frame, for VoiceOver and type-to-select: `RowLabel` when set, else the label, Git status, description, aside and count of the item. Set `RowLabel`, not `ListState.Label`, for a `View`.
+- `View(items, key, ViewOptions[T, K]{Label, Empty, Select}, func(T) Item) *ui.ListElement[T, K]`: a keyed, virtual list. `items` is a `[]T`, a `func() []T`, or a signal or memo of one.
+- `Tree(roots, key, children, ViewOptions[T, K]{Label, Select, Expanded}, func(T) Item) *ui.TreeElement[T, K]`: `children` returns nil for a leaf and a slice (maybe empty) for a branch. `Expanded` is a `*ui.Set[K]` of the open keys.
+- The row function runs once, when the row shows. MyGo makes a row again only when its `T` changes under its key. So put all that a row shows into `T`; a plain field that the row function reads never updates the row.
+- `Item{Label, Matches, Description, Aside, Icon, Leading, Git, Count, Strike, Muted, Tooltip, Actions, Menu, OnClick, OnDoubleClick, OnAuxClick, Drop}`. `Leading`, `Trailing`, `Content` and `Actions` are `func()`. `Drop` gets the row element once and returns a reader of "a drag is over".
+- `ViewOptions[T, K]{Label, RowLabel, Empty, Tree, Guides, Height, Select, SelectMany, Expanded}`: give the selection here (`Select *ui.Signal[K]`, `SelectMany *ui.Set[K]`), not with `.Select` on the result. Chain other things on the result: `.OnActivate(fn)` (Enter and double click), `.ScrollTo(i, s.Start)`. `View` and `Tree` grow to fill the column; set `Height` for a fixed height. `RowLabel` names a row for VoiceOver and type-to-select; by default it is the label, Git status, description, aside and count of the item.
+- `Row(State{Row, Focused, Width}, item)` draws one row inside a custom `ui.List` (set `.SelectionColor(s.Transparent)` on that list), or alone with `State{}`.
 - `Aside` is a muted text at the right end of the row, at most `AsideMaxPercent` (40 %) of the row width, so the label keeps about 60 %.
 - Selection, focus outline, hover, indent guides (on hover and focus), twistie, highlight ranges, git decoration, count and drop target come for free. Actions show on hover and on the focused row.
 - `Spans(label, matches, color, highlight)` for match highlighting elsewhere.
 
 ### pane
 
-- `ViewTitle(c, title, TitleOptions{Actions, ShowActions, Busy})`, `Header(c, title, &open, SectionOptions{Count, Actions, ShowActions, Busy, Border})`, `Section(c, title, &open, SectionOptions{}, body)`.
-- `Stack(c, &StackState{}, []Pane{...})`: stacked sections with sashes; open sections share the height. A sash takes the focus; the arrows move it, and a double click or Enter shares the height evenly again. Save `StackState.Collapsed` and `Weights` to keep the layout.
-- `Split(c, &SplitState{}, &size, SplitOptions{Label, Vertical, Percent, FirstMin, SecondMin, Reset, Snap, Hidden, Divider}, first, second)`: two panes and a sash, as VS Code's split view. `size` is the first pane's size in DIPs, or its share of the room with `Percent`. Each pane keeps its minimum (`SplitMinPane` when zero). With `Snap`, dragging that pane below half its minimum hides it (`*Hidden`); while the drag goes on, the sash stays at the edge, so dragging back shows it. `Reset` is the size a double click or Enter restores. `Divider` draws a 1 px line between the panes (editor groups). `SplitState.Total()` is the room the last frame had, for commands that resize by DIPs.
-- `Sash(c, SashOptions{Label, Rows})`: the handle alone, for an edge that resizes a view (peek height, find widget width, table columns). The caller places it (`Absolute` and offsets). It returns the move (`Delta`, from a drag or the arrows by `SashKeyStep`), whether a drag holds it, and `Reset` for a double click or Enter.
-- `Toolbar(c, label, children)`, `Separator(c, vertical)`.
+- `ViewTitle(title, TitleOptions{Actions, ShowActions, Busy})`, `Header(title, open, SectionOptions{Count, Actions, ShowActions, Busy, Border})`, `Section(title, open, SectionOptions{}, body)`: `open` is a `*ui.Signal[bool]`; `Count` is a `func() int` and `Busy` a `func() bool`.
+- `Stack(&st, []Pane{...})` with `st := NewStackState()`: stacked sections with sashes; open sections share the height. A sash takes the focus; the arrows move it, and a double click or Enter shares the height evenly again. `StackState.Collapsed` and `Weights` are signals of maps: save them to keep the layout, and set a new map to change them (never change a map in place). `Pane.Count` and `Pane.Busy` are funcs.
+- `Split(&SplitState{}, size, SplitOptions{Label, Vertical, Percent, FirstMin, SecondMin, Reset, Snap, Hidden, Divider}, first, second)`: two panes and a sash, as VS Code's split view. `size` is a `*ui.Signal[float32]`: the first pane's size in DIPs, or its share of the room with `Percent`. Split writes it as the user drags. Each pane keeps its minimum (`SplitMinPane` when zero). With `Snap`, dragging that pane below half its minimum hides it (`Hidden`, a `*ui.Signal[bool]`); while the drag goes on, the sash stays at the edge, so dragging back shows it. `Reset` is the size a double click or Enter restores. `Divider` draws a 1 px line between the panes (editor groups). `SplitState.Total()` is the room the split has now, for commands that resize by DIPs; call it from a handler.
+- `Sash(SashOptions{Label, Rows, OnResize})`: the handle alone, for an edge that resizes a view (peek height, find widget width, table columns). The caller places it with `.Style(s.Position(s.Absolute), ...)`. `OnResize` gets each move (`Delta`, from a drag or the arrows by `SashKeyStep`), whether a drag holds it, and `Reset` for a double click or Enter.
+- `Toolbar(label, children)`, `Separator(vertical)`.
 
 ### chrome
 
-- `NavButton(c, icon, commandID, history)`: back and forward. Disabled when the command is; right-click or long-press opens the history menu.
-- `CommandCenter(c, text, commandID)`, `ActivityBar(c, label, &selected, []Activity{...})`.
-- `TabStrip(c, &selected, []Tab{...}, TabStripOptions{Label, OnClose, Menu, Actions})`: dirty dot, close on hover and on the active tab, preview italics, pinned, git color.
-- `Breadcrumbs(c, label, []Crumb{{Label, Icon, Menu}})`, `StatusItem(c, text, StatusOptions{Icon, Busy, Tooltip, Tone, Command, Menu})`. `Busy` shows a spinner in place of the icon while work runs.
+- `NavButton(icon, commandID, history)`: back and forward. Disabled when the command is; right-click or long-press opens the history menu.
+- `CommandCenter(text, commandID, pathMenu)`. `CommandCenterBounds()` gives its place in the window; call it from a handler, binding or effect.
+- `ActivityBar(label, selected, items, onSelect)` and `ViewTabs(label, selected, tabs, onSelect)`: `selected` is a `*ui.Signal[int]`, `items` a func that reads the signals the items come from, and `onSelect` runs on a user choice.
+- `TabStrip(selected, tabs, TabStripOptions{Label, OnSelect, OnClose, Menu, Actions, Drop})`: dirty dot, close on hover and on the active tab, preview italics, pinned, git color. `tabs` is a `func() []Tab`. `Drop` gets each tab once and returns a reader of the drop mark.
+- `Breadcrumbs(label, []Crumb{{Label, Icon, Menu, Focus, Open}})`, `StatusItem(text, StatusOptions{Icon, Busy, Tooltip, Tone, Command, Menu})`. `Busy` shows a spinner in place of the icon while work runs. Their values are read once: make them again with `ui.DynamicOn` when they change.
 
 ### badge
 
-- `Count(c, n, CountOptions{Accent, Small, Label})` (caps at 999+), `Decoration(c, gitStatus)`, `Tag(c, text, TagOptions{Tone, Icon, Tooltip})` (cut with an ellipsis at `TagMaxWidth`; a cut tag shows its full text as a tooltip), `Avatar(c, name, token.AvatarSize)`, `Keys(c, "⌘K ⌘S")`.
+- `Count(n, CountOptions{Accent, Small, Label})` (caps at 999+), `Decoration(gitStatus)`, `Tag(text, TagOptions{Tone, Icon, Tooltip})` (cut with an ellipsis at `TagMaxWidth`; a cut tag shows its full text as a tooltip), `Avatar(name, token.AvatarSize)`, `Keys("⌘K ⌘S")`. Badges take plain values: when a value changes, wrap the badge in `ui.DynamicOn`.
 
 ### feedback
 
-- `ProgressBar(c, label)` (2 px, indeterminate), `Progress(c, label, value)` (`value` from 0 to 1, or `Indeterminate`), `Spinner(c, label)`, `Loading(c, text)`.
-- `Task(c, label, TaskOptions{Value, Cancel, Keys, OnCancel})`: long work that the user can stop. A row with the label and a Cancel button over a 2 px bar.
-- Skeletons: `Skeleton(c, label, body)` renders `body` in the skeleton theme after `token.SpinnerDelay`: text becomes bars, icons become squares, colors turn gray. Pass the view's own layout with mock data of the same shape (the real counts when known), not a hand-built copy. `CodeSkeleton(c, label, lines, configure)` and `DiffSkeleton(c, label, adds, dels, configure)` render the real editor and diff viewer with mock text; `SkeletonCode` and `SkeletonDiff` make that text. A view that renders an editor itself calls `SkeletonEditor(c, st)` after it configures the state. Inside a skeleton, `token.Of(c).IsSkeleton()` is the loading flag: skip focus and other side effects.
-- `Empty(c, EmptyOptions{Icon, Title, Message, Action, OnAction, Link, OnLink})`, `Error(c, title, err, retry)`.
-- `Notice(c, NoticeOptions{Tone, Text, Action, OnAction, OnDismiss})`, `Toast(c, ToastOptions{Tone, Title, Message, Action, OnAction})`.
+- `ProgressBar(label)` (2 px, indeterminate), `Progress(label, value)` (`value` from 0 to 1, or `Indeterminate`; give a func or a signal for a value that changes), `Spinner(label)`, `LoadingPane(text)`.
+- `Task(label, TaskOptions{Value, Cancel, Keys, OnCancel})`: long work that the user can stop. A row with the label and a Cancel button over a 2 px bar. `Value` is a `func() float64`; nil is indeterminate.
+- Skeletons: `Skeleton(label, body)` renders `body` in the skeleton theme after `token.SpinnerDelay`: text becomes bars, icons become squares, colors turn gray. Pass the view's own layout with mock data of the same shape (the real counts when known), not a hand-built copy. `CodeSkeleton(label, lines, configure)` and `DiffSkeleton(label, adds, dels, configure)` render the real editor and diff viewer with mock text; `SkeletonCode` and `SkeletonDiff` make that text. A view that renders an editor itself calls `SkeletonEditor(st)` after it configures the state. Inside a skeleton, `token.Of().IsSkeleton()` is the loading flag: skip focus and other side effects.
+- `Empty(EmptyOptions{Icon, Title, Message, Code, Action, OnAction, Link, OnLink})`, `Error(title, err, retry)`.
+- `Notice(NoticeOptions{Tone, Text, Action, OnAction, OnDismiss})`, `Toast(ToastOptions{Tone, Title, Message, Action, OnAction})` (from a view, handler or effect), and `ToastHost(ToastHostOptions{})` once in the window.
+- `HoverCard(anchor, text, body)`: a card beside the anchor, with tooltip timing. `text` is the anchor's description and must not be empty.
 
 ### filediff
 
-- `Header(c, HeaderOptions{Path, OldPath, Status, Adds, Dels, Open, OnToggle, Viewed, OnViewed, Actions})`: the sticky header of one file in a stacked diff: chevron, status letter, dimmed folder and strong name, `+/-` counts, a Viewed checkbox and a toolbar of actions. `Counts` draws the two counts alone; `Height` is the header's total height.
+- `Header(HeaderOptions{Path, OldPath, Status, Adds, Dels, Open, OnToggle, Viewed, OnViewed, Actions})`: `Open` and `Viewed` are `func() bool`. the sticky header of one file in a stacked diff: chevron, status letter, dimmed folder and strong name, `+/-` counts, a Viewed checkbox and a toolbar of actions. `Counts` draws the two counts alone; `Height` is the header's total height.
 
 ### quickinput
 
-- `View(c, label, &State{}, []Item{...}, Options{Placeholder, Busy, Empty}) Result{Accepted, Closed}`: as wide as the command center bar (at least `QuickInputMinWidth`, centered on the bar) and directly below it, aligned to the bar's left and right edges; 600 px under the title bar when the bar is not shown. Up, Down, Enter, Escape and click outside.
+- `View(label, st, items, Options{Placeholder, Busy, Empty, OnAccept, OnAction, OnClose})` with `st := NewState()` and `items` a `func() []Item`: it shows while the view that calls it is mounted, so wrap it in `ui.Show`. It is as wide as the command center bar (at least `QuickInputMinWidth`, centered on the bar) and directly below it, aligned to the bar's left and right edges; 600 px under the title bar when the bar is not shown. Up, Down, Enter, Escape and click outside.
 
 ### picker
 
-- `Dialog(c, DialogOptions{Label, ID, Layout, Shortcuts}, body) closed`: a modal popup centered in the window, 800 px wide (it shrinks with the window and keeps inside it); Escape and a click outside report `closed`. With a `*Layout{Width, Height, Preview}` it is resizable like JetBrains: drag an edge or corner (the dialog stays centered, so the dragged edge follows the pointer), from `SearchPopupMinWidth` x `SearchPopupMinHeight` up to the window minus `GapControl` on each side, on whole pixels. `Layout.X` and `Layout.Y` move it from the center, kept inside the window: pass the `Header` to `Layout.Grip` to drag the dialog by its empty header area, and a double click there centers it again. The caller saves the `Layout`; zero fields mean the defaults. `Header(c, left, right)` lays out tabs on the left and header actions on the right.
-- `Tabs(c, label, &selected, titles)`: popup tabs. `Query(c, label, &query, QueryOptions{Placeholder, Toggles, Actions, Error, Busy, Handle}) Keys`: the input; it reports Up, Down, Page Up, Page Down, Tab, Shift+Tab, Cmd+Enter, Enter and changes, so the focus stays in the input.
-- `Results(c, &ResultsState{}, []Row{...}, ResultsOptions{Label, Rows, Fill, Empty}) clicked`: rows of kind `RowItem` (a `list.Item` and key caps), `RowHeader` (a sticky section title) and `RowMore` (a muted "Show 12 more files" row). `ResultsState.Move` skips headers.
+- `Dialog(label, DialogOptions{Layout, Shortcuts, WindowKeys, OnClose}, body)`: a modal popup centered in the window, 800 px wide (it shrinks with the window and keeps inside it). It shows while the view that calls it is mounted. Escape, a click outside and the window going inactive call `OnClose`. With a `*ui.Signal[Layout]` (`Layout{Width, Height, Preview}`) it is resizable like JetBrains: drag an edge or corner (the dialog stays centered, so the dragged edge follows the pointer), from `SearchPopupMinWidth` x `SearchPopupMinHeight` up to the window minus `GapControl` on each side, on whole pixels. `Layout.X` and `Layout.Y` move it from the center, kept inside the window: pass the `Header` to `Grip(layout, header)` to drag the dialog by its empty header area, and a double click there centers it again. The caller saves the `Layout`; zero fields mean the defaults. `Header(left, right)` lays out tabs on the left and header actions on the right.
+- `Tabs(label, selected, tabs)`: popup tabs; `selected` is a `*ui.Signal[int]`. `Query(label, query, QueryOptions{Placeholder, Toggles, Actions, Error, Busy, OnKeys}) ui.Element`: the input; `OnKeys` gets Up, Down, Page Up, Page Down, Tab, Shift+Tab, Cmd+Enter, Enter and changes, so the focus stays in the input.
+- `Results(st, ResultsOptions{Label, Rows, Fill, Empty, OnSelect, OnAccept})` with `st := NewResultsState()` and `st.Clamp(rows)` where the rows change: rows of kind `RowItem` (a `list.Item` and key caps), `RowHeader` (a sticky section title) and `RowMore` (a muted "Show 12 more files" row). `ResultsState.Move` skips headers.
   `Fill` makes the list take the height that is left.
-- `Preview(c, *editor.State, PreviewOptions{Label, Title, Message, Busy, Layout, Results})`: a read-only code pane under the results with an optional path header (`Title`); it shrinks first when the window is short. With `Layout` and `Results` a splitter above it resizes it (`Layout.Preview`, whole pixels, at least `PaneMinHeight` for each side).
+- `Preview(st func() *editor.State, PreviewOptions{Label, Title, Message, Busy, Layout, Results})`: a read-only code pane under the results with an optional path header (`Title`); it shrinks first when the window is short. With `Layout` and `Results` a splitter above it resizes it (`Layout.Preview`, whole pixels, at least `PaneMinHeight` for each side).
 
 ### design (root)
 
-- `Apply(c, Settings{Appearance, SystemAccent}) *token.Palette`: sets the theme each frame.
-- `Text(c, s, style)`, `Stack(c, gap, body)`, `Inline(c, gap, body)`, `Spacer(c)`, `ViewBody(c, body)`, `Page(c, title, body)`, `Form(c, label, body)`, `Setting(c, title, description, control)`.
-- `Gallery(c)`: every component in dark and light. `DESIGN_SHOTS=<dir> go test ./internal/design -run 'Gallery|QuickInput'` writes PNGs.
+- `Root(settings func() Settings, view func())`: wrap each window's content in it once. It picks the palette from `Settings{Appearance, HighContrast, FollowHighContrast, SystemAccent}` and the system's appearance, accent and contrast. It sets the window theme and makes `view` again when the palette changes. `settings` must read signals.
+- `Text(s, style)` (`s` is a string or a `func() string`), `Stack(gap, body)`, `Inline(gap, body)`, `Spacer()`, `ViewBody(body)`, `Page(title, body)`, `Setting(title, description, control)`, `SettingRow(title, description, SettingOptions{Category, Modified, Note, Menu}, control)` (`Modified` is a `func() bool`).
+- `Gallery()`: every component in dark and light. `DESIGN_SHOTS=<dir> go test ./internal/design -run 'Gallery|QuickInput'` writes PNGs.
 
 ## Redlines and optical alignment
 
@@ -316,9 +324,9 @@ Each finding in the report names the element (role, label, bounds), the area of 
 ### Optical centering rules
 
 - Text: never move text by a fraction of a pixel. The owner's displays are scale 1, where a half-pixel offset blurs every glyph. Correct optical centring with whole px only: `token.TextStyle.ApplyLine` lifts single-line `TextLabel` text by `token.TextRise` (1 px) inside the same box height, or change the box size so the difference to the line height is even.
-- Text inside a fill (badges, keycaps, chips): build the fill as a `ui.Row` with `AlignItems(ui.Center)` and `Justify(ui.Center)`, with the text as a child. Never set `Height` on a `ui.Text` to centre it. MyGo draws the text at the top of the box.
+- Text inside a fill (badges, keycaps, chips): build the fill as a `ui.Row` with `s.Align(s.Center)` and `s.Justify(s.Center)`, with the text as a child. Never set `s.Height` on a `ui.Text` to centre it. MyGo draws the text at the top of the box.
 - Fills next to text (chips, keycaps): `token.TextStyle.WholeText` gives the text a whole-px width so that the next fill starts on a whole pixel.
-- Bars: children of a bar with a top border use `FillHeight`, not the bar height token, so that they do not sit on a half pixel.
+- Bars: children of a bar with a top border use `s.Height(s.Fill)`, not the bar height token, so that they do not sit on a half pixel.
 
 ### Gates
 
@@ -342,51 +350,14 @@ Do not read screenshots to find problems. The text report has the numbers. Read 
 
 | Do | Do not |
 | --- | --- |
-| `action.IconButton(c, icons.Refresh, "Refresh", action.IconOptions{Keys: "⌘R"})` | `ui.ButtonBase(c).Size(22, 22).Background(t.SurfaceHover)` |
-| `ui.Row(c).Gap(token.GapInline.Px())` in design code, `design.Inline(c, token.GapInline, ...)` in features | `ui.Row(c).Gap(4)` |
-| `list.Item{Git: token.GitModified}` | `TextColor(ui.Hex("#E2C08D"))` |
+| `action.IconButton(icons.Refresh, "Refresh", action.IconOptions{Keys: "⌘R"})` | `ui.ButtonBase().Style(s.Width(22), s.Height(22), s.Background(t.SurfaceHover))` |
+| `ui.Row().Style(s.Gap(token.GapInline.Px()))` in design code, `design.Inline(token.GapInline, ...)` in features | `ui.Row().Style(s.Gap(4))` |
+| `s.Hover(s.Background(p.List.Hover))` in the style | Code that reads the hover state |
+| `list.Item{Git: token.GitModified}` | `s.TextColor(s.Hex("#E2C08D"))` |
 | `feedback.Empty(...)` with an action | A gray "Nothing here" text |
-| `badge.Tag(c, "bug", badge.TagOptions{Tone: token.ToneError})` | Custom pills with alpha math |
-| `design.Text(c, "Changes", token.TextTitle)` | `strings.ToUpper` and `FontSize(11)` |
+| `badge.Tag("bug", badge.TagOptions{Tone: token.ToneError})` | Custom pills with alpha math |
+| `design.Text("Changes", token.TextTitle)` | `strings.ToUpper` and `s.FontSize(11)` |
 | `c.SetMenuPresentation(ui.PopoverMenus)` for menus drawn in the theme | Mixed native and drawn menus in one view |
-
-## Migration checklist
-
-Replace each hand-coded pattern with the component, then shrink `internal/design/testdata/rules_allowlist.txt` with `DESIGN_RULES_UPDATE=1 go test ./internal/design -run TestDesignRules`. The allowlist only shrinks.
-
-| Pattern | Replace with |
-| --- | --- |
-| `iconButton`, `pressable` (workspace/chrome.go, gitui/widgets.go, prui/issueui widgets) | `action.IconButton`, `action.MenuIconButton`, `action.CommandIconButton` |
-| `textButton`, `ui.Button` | `action.Button`, `action.SplitButton` |
-| `ui.TextInput`, `ui.TextArea`, search boxes with toggles | `field.TextInput`, `field.TextArea`, `field.SearchInput` with `field.Toggle` |
-| `ui.Checkbox`, `ui.Switch`, `ui.Select` | `action.Checkbox`, `action.Switch`, `action.Select` |
-| `sectionTitle`, sidebar section headers | `pane.Header`, `pane.Section`, `pane.Stack` |
-| View title rows | `pane.ViewTitle` |
-| `emptyState`, `loadingState`, `errorState` | `feedback.Empty`, `feedback.Loading`, `feedback.Error` |
-| `badge`, count pills | `badge.Count`, `badge.Tag` |
-| Palette rows and `palette.Highlight` | `quickinput.View`, `list.Spans` |
-| File tree guides, twisties and selection override | `list.Tree` |
-| Status bar items | `chrome.StatusItem` |
-| Tab bar | `chrome.TabStrip` |
-| Activity bar | `chrome.ActivityBar` |
-| Title bar, command center, back and forward | `chrome.CommandCenter`, `chrome.NavButton`; `TitleBarHeight` goes from 52 to `token.TitleBarHeight` (35) |
-| Breadcrumbs | `chrome.Breadcrumbs` |
-| `c.Theme()` colors, `ui.RGB`/`ui.Hex` | `token.Of(c)` roles |
-| Named numeric constants (`rowHeight = 30`, `panelRadius = 10`) | Semantic tokens; delete the constants |
-
-Files with violations today (count in parentheses):
-
-- internal/app: welcome.go (17)
-- internal/workspace: activitybar.go (23), filetree/view.go (21), tabbar.go (20), status.go (18), toolwindows.go (17), watermark.go (15), titlebar.go (14), sidebar.go (13), breadcrumbs.go (12), github.go (9), chrome.go (7), editorgroup.go (7), prompt.go (6), insights.go (3), viewers.go (3), brackets.go (1), view.go (1)
-- internal/gitui: commitview.go (42), widgets.go (38), branches.go (31), logview.go (29), push.go (19), worktrees.go (19), merge.go (17), conflicts.go (16), patchtab.go (16), statusbar.go (16), logdetails.go (15), stash.go (14), diffview.go (12), rebase.go (12), changes.go (11), remotes.go (11), submodules.go (11), linechange.go (10), shelf.go (10), namedialogs.go (9)
-- internal/prui: detailview.go (95), diff.go (43), create.go (36), widgets.go (34), sideview.go (33), dialog.go (23), stateview.go (14), notifications.go (12), status.go (7), logs.go (5)
-- internal/issueui: detailview.go (57), widgets.go (36), side.go (20), create.go (19), stateview.go (14), working.go (7), format.go (3)
-- internal/viewer: chrome.go (29), hex.go (16), media.go (16), image.go (10), pdf.go (5), markdown.go (1)
-- internal/history: page.go (33)
-- internal/insights: list.go (28)
-- internal/palette: palette.go (23)
-- internal/prefs: keys.go (34), settings.go (30), common.go (7)
-- internal/largefile: findbar.go (9), view.go (6)
 
 ## Known gaps
 

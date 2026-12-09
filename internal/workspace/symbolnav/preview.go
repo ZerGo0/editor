@@ -9,37 +9,45 @@ import (
 
 const msgNoPreview = "no preview available"
 
-type preview struct {
-	env     Env
+type previewState struct {
 	st      *editor.State
-	path    string
 	loading bool
 	message string
-	gen     int
-	escape  func()
-	handle  ui.Handle
+}
+
+type preview struct {
+	env    Env
+	state  *ui.Signal[previewState]
+	path   string
+	gen    int
+	escape func()
+}
+
+func newPreview(env Env) *preview {
+	return &preview{env: env, state: ui.NewSignal(previewState{})}
 }
 
 func (pv *preview) reset() {
 	pv.gen++
-	pv.st, pv.path, pv.loading, pv.message = nil, "", false, ""
+	pv.path = ""
+	pv.state.Set(previewState{})
 }
 
 func (pv *preview) show(res Result, f *finder.FileNode, current int, escape func()) {
 	pv.gen++
 	pv.escape = escape
-	if pv.st != nil && pv.path == f.Path {
-		pv.loading = false
-		pv.reveal(res, f, current)
+	if st := pv.state.Peek().st; st != nil && pv.path == f.Path {
+		pv.reveal(st, res, f, current)
+		pv.state.Set(previewState{st: st})
 		return
 	}
 	gen := pv.gen
-	pv.st, pv.path = nil, f.Path
+	pv.path = f.Path
 	if buf := pv.env.Host.Buffer(f.Path); buf != nil {
 		pv.build(gen, res, f, current, buf.String(), "")
 		return
 	}
-	pv.loading = true
+	pv.state.Set(previewState{loading: true})
 	applog.Go(func() {
 		text, message := finder.ReadPreview(f.Path)
 		pv.env.Host.Update(func() { pv.build(gen, res, f, current, text, message) })
@@ -50,9 +58,8 @@ func (pv *preview) build(gen int, res Result, f *finder.FileNode, current int, t
 	if gen != pv.gen {
 		return
 	}
-	pv.loading = false
 	if message != "" {
-		pv.st, pv.message = nil, msgNoPreview
+		pv.state.Set(previewState{message: msgNoPreview})
 		return
 	}
 	buf := editor.NewBuffer(text)
@@ -60,19 +67,18 @@ func (pv *preview) build(gen int, res Result, f *finder.FileNode, current int, t
 	st := &editor.State{Buffer: buf, ReadOnly: true}
 	pv.env.Host.ConfigureEditor(st, f.Path)
 	st.NoFolding, st.NoActiveLine = true, true
-	st.OnInput = func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEscape {
+	st.OnInput = func(ev editor.InputEvent) bool {
+		if ev.Kind != editor.InputKeyDown || ev.Key != ui.KeyEscape {
 			return false
 		}
 		pv.escape()
 		return true
 	}
-	pv.st = st
-	pv.reveal(res, f, current)
+	pv.reveal(st, res, f, current)
+	pv.state.Set(previewState{st: st})
 }
 
-func (pv *preview) reveal(res Result, f *finder.FileNode, current int) {
-	st := pv.st
+func (pv *preview) reveal(st *editor.State, res Result, f *finder.FileNode, current int) {
 	buf := st.Buffer
 	var marks []editor.TextBackground
 	for i := range f.Matches {
@@ -85,6 +91,7 @@ func (pv *preview) reveal(res Result, f *finder.FileNode, current int) {
 		}
 	}
 	st.TextBackgrounds = marks
+	st.Refresh()
 	loc := res.Location(f, current)
 	if loc.Start.Line >= buf.LineCount() || loc.End.Line >= buf.LineCount() {
 		return

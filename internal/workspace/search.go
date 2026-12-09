@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +49,10 @@ type searchState struct {
 	find        *finder.FindWindow
 	recent      []string
 	timer       *time.Timer
+	full        bool
+	dirty       map[string]bool
+	gen         int
+	busy        bool
 	cancel      context.CancelFunc
 	shiftAt     time.Time
 	engine      *everywhere.Search
@@ -115,23 +121,66 @@ func (w *Workspace) reindex() {
 	w.search.cancel = cancel
 	patterns := slices.Clone(w.settings.Strings(settings.Exclude))
 	excluded := func(rel string) bool { return glob.MatchAny(patterns, rel) }
+	ignored := w.tree.Ignored()
+	unlisted := func(rel string) bool { return excluded(rel) || ignored.Has(rel) }
+	dirs := slices.Collect(maps.Keys(w.search.dirty))
+	changed := w.search.full || len(dirs) > 0
+	rescan := !w.search.full && !w.search.busy && len(dirs) > 0
+	w.search.full, w.search.dirty, w.search.busy = false, nil, true
+	w.search.gen++
+	gen := w.search.gen
+	done := func() bool {
+		if ctx.Err() == nil && gen == w.search.gen {
+			w.search.busy = false
+		}
+		return w.indexChanged()
+	}
 	applog.Go(func() {
+		if rescan && w.search.files.SameEntries(dirs, unlisted) {
+			paths, _ := w.search.files.Paths()
+			w.search.scanner.Rescan(ctx, paths, dirs)
+			w.updateQuietly(done)
+			return
+		}
+		if changed {
+			w.update(w.refreshIgnored)
+		}
 		if err := w.search.files.Refresh(ctx, excluded); err != nil {
 			return
 		}
 		w.updateQuietly(w.indexChanged)
 		paths, _ := w.search.files.Paths()
 		w.search.scanner.Scan(ctx, paths)
-		w.updateQuietly(w.indexChanged)
+		w.updateQuietly(done)
 	})
 }
 
 func (w *Workspace) indexChanged() bool {
 	w.search.dialog.IndexChanged()
-	return w.search.dialog.IsOpen()
+	return w.todosChanged() || w.search.dialog.IsOpen()
+}
+
+func (w *Workspace) scheduleRescan(dirs []string) {
+	if w.search.dirty == nil {
+		w.search.dirty = map[string]bool{}
+	}
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(w.Root, dir)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			w.search.full = true
+			continue
+		}
+		w.search.dirty[filepath.ToSlash(rel)] = true
+	}
+	w.startReindexTimer()
 }
 
 func (w *Workspace) scheduleReindex() {
+	w.search.full = true
+	w.startReindexTimer()
+}
+
+func (w *Workspace) startReindexTimer() {
 	if w.search.timer != nil {
 		w.search.timer.Stop()
 	}

@@ -218,7 +218,7 @@ func TestVisibleFilesAndViewed(t *testing.T) {
 	if d.viewedCount() != 1 || len(d.visibleFiles()) != 2 {
 		t.Error("viewed count")
 	}
-	d.hideViewed = true
+	d.hideViewed.Set(true)
 	if got := d.visibleFiles(); len(got) != 1 || got[0].Path != "b" {
 		t.Errorf("%+v", got)
 	}

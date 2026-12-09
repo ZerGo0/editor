@@ -41,8 +41,8 @@ func runCommand(name string, args ...string) error {
 }
 
 type pane interface {
-	body(c *ui.Context)
-	controls(c *ui.Context)
+	body()
+	controls()
 	info() string
 	reload()
 	pause()
@@ -50,15 +50,16 @@ type pane interface {
 }
 
 type State struct {
-	h      host.Host
-	path   string
-	kind   Kind
-	opts   Options
-	pane   pane
-	focus  ui.Handle
-	svc    ui.Services
-	run    commandRunner
-	closed atomic.Bool
+	h         host.Host
+	path      string
+	kind      Kind
+	opts      Options
+	pane      pane
+	root      ui.Element
+	focus     ui.Element
+	wantFocus bool
+	run       commandRunner
+	closed    atomic.Bool
 }
 
 func Open(h host.Host, path string, kind Kind, opts Options) (*State, error) {
@@ -99,16 +100,32 @@ func (s *State) filePane() pane {
 	case Image, SVG:
 		return newImagePane(s, s.kind)
 	case Video, Audio:
-		return newMediaPane(s)
+		return newMediaPane(s, openSystemPlayer)
 	case PDF:
-		return newPDFPane(s)
+		return newPDFPane(s, newWebSurface)
 	case Markdown:
 		return newMarkdownPane(s)
 	}
 	return newHexPane(s)
 }
 
-func (s *State) Handle() *ui.Handle { return &s.focus }
+func (s *State) Focus() {
+	if !s.focus.Valid() {
+		s.wantFocus = true
+		return
+	}
+	s.focus.Focus()
+}
+
+func (s *State) FocusWithin() bool { return s.root.FocusWithin() }
+
+func (s *State) focusable(el ui.Element) {
+	el.Ref(&s.focus)
+	if s.wantFocus {
+		s.wantFocus = false
+		el.AutoFocus()
+	}
+}
 
 func (s *State) Reload() {
 	if !s.closed.Load() {
@@ -137,8 +154,6 @@ func (s *State) publish(fn func()) {
 	})
 }
 
-func (s *State) redraw() { s.publish(func() {}) }
-
 func (s *State) system(args ...string) {
 	applog.Go(func() {
 		if err := s.run(openCommand, args...); err != nil {
@@ -153,7 +168,8 @@ func (s *State) openInPreview() { s.system(appFlag, previewApp, s.path) }
 
 func (s *State) openURL(url string) { s.system(url) }
 
-func (s *State) copyPath(c *ui.Context) {
+func (s *State) copyPath() {
+	c := ui.Current()
 	c.WriteClipboard(s.path)
 	s.h.Notify("Copied the path")
 }

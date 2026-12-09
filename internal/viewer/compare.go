@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/host"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,11 +42,19 @@ type Compare struct {
 	kind   Kind
 	sides  []compareSide
 	err    error
-	ready  bool
+	ready  *ui.Signal[bool]
 	mu     sync.Mutex
 	dir    string
 	closed bool
 }
+
+var (
+	compareShape = style.Of(style.Width(style.Fill), style.Height(style.Fill))
+	sideShape    = style.Of(style.Grow(1), style.Basis(0), style.Height(style.Fill), style.MinWidth(0))
+	sideDivider  = style.BorderWidth(0, 0, 0, token.BorderWidth.Px())
+	sideHeader   = style.Of(style.Height(token.RowHeight.Px()), style.Padding(0, token.PadRow.Px()), style.NoShrink(true), style.Width(style.Fill), style.Align(style.Center))
+	sideTitle    = style.Of(style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+)
 
 type compareSide struct {
 	label string
@@ -88,7 +97,7 @@ func OpenCompare(h host.Host, path, oldData, newData string) (*Compare, error) {
 	case isLFSPointer(oldData) || isLFSPointer(newData):
 		return nil, ErrLFSPointer
 	}
-	cmp := &Compare{h: h, kind: kind}
+	cmp := &Compare{h: h, kind: kind, ready: ui.NewSignal(false)}
 	applog.Go(func() {
 		dir, files, err := writeVersions(path, oldData, newData)
 		cmp.mu.Lock()
@@ -138,46 +147,46 @@ func (cmp *Compare) open(files []compareFile, err error) {
 	if closed {
 		return
 	}
-	cmp.ready, cmp.err = true, err
-	if err != nil {
-		return
-	}
-	for _, f := range files {
-		s := newState(cmp.h, f.path, cmp.kind, Options{})
-		s.pane = s.filePane()
-		cmp.sides = append(cmp.sides, compareSide{label: f.label, state: s})
-	}
-}
-
-func (cmp *Compare) View(c *ui.Context) ui.Element {
-	p := token.Of(c)
-	row := ui.Row(c).Fill().Background(p.Layer.Editor).Role(ui.RoleGroup).Label(compareLabel)
-	row.Children(func() {
-		switch {
-		case cmp.err != nil:
-			detail.Failed(c, compareFailed, cmp.err, nil)
-		case !cmp.ready:
-			detail.Loading(c, compareLoading)
-		default:
-			for i, side := range cmp.sides {
-				cmp.side(c, i, side)
-			}
+	cmp.err = err
+	if err == nil {
+		for _, f := range files {
+			s := newState(cmp.h, f.path, cmp.kind, Options{})
+			s.pane = s.filePane()
+			cmp.sides = append(cmp.sides, compareSide{label: f.label, state: s})
 		}
-	})
-	return row
+	}
+	cmp.ready.Set(true)
 }
 
-func (cmp *Compare) side(c *ui.Context, i int, side compareSide) {
-	p := token.Of(c)
-	col := ui.Column(c.Key(side.label)).Grow(1).Basis(0).FillHeight().MinWidth(0)
+func (cmp *Compare) View() ui.Element {
+	p := token.Of()
+	return ui.Row().Style(compareShape, style.Background(p.Layer.Editor)).Role(ui.RoleGroup).Label(compareLabel).Children(func() {
+		ui.DynamicOn(cmp.ready.Get, func(ready bool) {
+			switch {
+			case cmp.err != nil:
+				detail.Failed(compareFailed, cmp.err, nil)
+			case !ready:
+				detail.Loading(compareLoading)
+			default:
+				for i, side := range cmp.sides {
+					cmp.side(i, side)
+				}
+			}
+		})
+	})
+}
+
+func (cmp *Compare) side(i int, side compareSide) {
+	p := token.Of()
+	col := ui.Column().Key(side.label).Style(sideShape)
 	if i > 0 {
-		col.BorderWidth(0, 0, 0, token.BorderWidth.Px()).BorderColor(p.Border.Default)
+		col.Style(sideDivider, style.BorderColor(p.Border.Default))
 	}
 	col.Children(func() {
-		ui.Row(c).Height(token.RowHeight.Px()).Padding(0, token.PadRow.Px()).Shrink(0).FillWidth().AlignItems(ui.Center).Children(func() {
-			design.Text(c, joinInfo(side.label, side.state.pane.info()), token.TextCaption).SingleLine().Shrink(1).MinWidth(0)
+		ui.Row().Style(sideHeader).Children(func() {
+			design.Text(func() string { return joinInfo(side.label, side.state.pane.info()) }, token.TextCaption).Style(sideTitle)
 		})
-		side.state.pane.body(c)
+		side.state.pane.body()
 	})
 }
 

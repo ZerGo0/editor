@@ -31,7 +31,7 @@ func (w *Workspace) RunEditor(cmd editor.Command) {
 	}
 	t.Editor.Run(cmd)
 	if w.focusedTab != t {
-		w.focusTab = t
+		w.focusTab.Set(t)
 	}
 }
 
@@ -122,6 +122,7 @@ func (w *Workspace) rememberClosed(tabs []*layout.Tab) {
 func (w *Workspace) KeepOpen() {
 	if t := w.active.ActiveTab(); t != nil {
 		t.Preview = false
+		w.layoutChanged()
 	}
 }
 
@@ -146,8 +147,8 @@ func (w *Workspace) FocusGroup(i int) {
 		}
 		return
 	}
-	w.active = groups[i]
-	w.focusTab = w.active.ActiveTab()
+	w.setActive(groups[i])
+	w.focusTab.Set(w.active.ActiveTab())
 }
 
 func (w *Workspace) FocusRelativeGroup(d int) {

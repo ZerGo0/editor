@@ -2,6 +2,7 @@ package gitui
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
@@ -10,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,23 +28,75 @@ func displayRev(rev string) string {
 }
 
 type rebaseState struct {
-	open     bool
-	onto     string
-	loading  bool
-	err      error
-	gen      int
-	items    []git.TodoItem
-	actions  []string
-	messages map[string]string
-	list     ui.ListState
-	selected int
+	listState[git.TodoItem]
+	onto     *ui.Signal[string]
+	choices  map[string]*ui.Signal[string]
+	messages map[string]*ui.Signal[string]
+}
+
+type rebaseKind int
+
+const (
+	rebaseFailed rebaseKind = iota
+	rebaseLoading
+	rebaseEmpty
+	rebaseShown
+)
+
+func newRebaseState() rebaseState {
+	return rebaseState{
+		listState: newListState[git.TodoItem](false),
+		onto:      ui.NewSignal(""),
+		choices:   map[string]*ui.Signal[string]{},
+		messages:  map[string]*ui.Signal[string]{},
+	}
+}
+
+func (s *rebaseState) kind() rebaseKind {
+	switch {
+	case s.err.Get() != nil:
+		return rebaseFailed
+	case s.loading.Get():
+		return rebaseLoading
+	case len(s.items.Get()) == 0:
+		return rebaseEmpty
+	}
+	return rebaseShown
+}
+
+func (s *rebaseState) actions() []string {
+	items := s.items.Get()
+	actions := make([]string, len(items))
+	for i, it := range items {
+		actions[i] = s.choices[it.OID].Get()
+	}
+	return actions
+}
+
+func (s *rebaseState) problem() error {
+	_, err := buildTodo(s.items.Get(), s.actions())
+	return err
+}
+
+func (s *rebaseState) subject(it git.TodoItem) string {
+	if msg := s.messages[it.OID].Get(); msg != "" && s.choices[it.OID].Get() == string(git.ActionReword) {
+		return git.FirstLine(msg)
+	}
+	return it.Subject
+}
+
+func (s *rebaseState) move(step int) {
+	items := slices.Clone(s.items.Peek())
+	j := moveTodo(items, s.actions(), s.selected.Peek(), step)
+	s.items.Set(items)
+	s.selected.Set(j)
 }
 
 func (g *Git) startRebase() {
 	if !g.ready() {
 		return
 	}
-	if st := g.snap.status; st != nil && st.Upstream != "" {
+	if st := g.status(); st != nil && st.Upstream != "" {
 		g.openRebase(st.Upstream)
 		return
 	}
@@ -53,142 +107,152 @@ func (g *Git) openRebase(onto string) {
 	if !g.ready() {
 		return
 	}
-	g.rebase = rebaseState{open: true, onto: onto, selected: -1, messages: map[string]string{}}
+	s := &g.rebase
+	s.onto.Set(onto)
+	s.reopen()
 	g.loadTodo()
 }
 
 func (g *Git) loadTodo() {
 	s := &g.rebase
-	s.gen++
-	gen, r, onto := s.gen, g.repo, s.onto
-	s.loading, s.err = true, nil
+	gen, r, onto := s.begin(), g.repo, s.onto.Peek()
 	applog.Go(func() {
 		items, err := r.RebaseTodo(g.ctx, onto)
 		g.post(func() {
 			if gen != s.gen {
 				return
 			}
-			s.loading, s.err, s.items = false, err, items
-			s.actions = make([]string, len(items))
-			for i, it := range items {
-				s.actions[i] = string(it.Action)
+			s.choices, s.messages = map[string]*ui.Signal[string]{}, map[string]*ui.Signal[string]{}
+			for _, it := range items {
+				s.choices[it.OID] = ui.NewSignal(string(it.Action))
+				s.messages[it.OID] = ui.NewSignal("")
 			}
+			s.apply(gen, items, err)
 			if len(items) > 0 {
-				s.selected = 0
+				s.selected.Set(0)
 			}
 		})
 	})
 }
 
-func (g *Git) rebaseDialog(c *ui.Context) {
+func (g *Git) rebaseDialog() {
 	s := &g.rebase
-	if s.open && !g.ready() {
-		s.open = false
-	}
-	modal(c, &s.open, "Rebase Commits onto "+displayRev(s.onto), token.DialogWidthWide, func() {
-		switch {
-		case s.err != nil:
-			errorState(c, "Cannot list the commits to rebase", s.err, g.loadTodo)
-			return
-		case s.loading:
-			todoSkeleton(c, "Loading commits")
-			return
-		case len(s.items) == 0:
-			emptyState(c, "No commits to rebase", "The current branch has no commits after "+displayRev(s.onto)+".")
-			dialogButtons(c, func() { s.open = false }, "Start Rebasing", true, func() {})
-			return
-		}
-		g.todoList(c)
-		g.rewordEditor(c)
-		_, problem := buildTodo(s.items, s.actions)
-		if problem != nil {
-			errorText(c, problem.Error())
-		}
-		dialogButtons(c, func() { s.open = false }, "Start Rebasing", problem != nil || g.busy != "", g.runRebase)
+	g.closeWhenUnavailable(s.open)
+	ui.DynamicOn(s.onto.Get, func(onto string) {
+		modal(s.open, "Rebase Commits onto "+displayRev(onto), token.DialogWidthWide, func() {
+			ui.DynamicOn(s.kind, func(k rebaseKind) {
+				switch k {
+				case rebaseFailed:
+					errorState("Cannot list the commits to rebase", s.err.Peek(), g.loadTodo)
+				case rebaseLoading:
+					todoSkeleton("Loading commits")
+				case rebaseEmpty:
+					emptyState("No commits to rebase", "The current branch has no commits after "+displayRev(onto)+".")
+					dialogButtons(func() { s.open.Set(false) }, "Start Rebasing", func() bool { return true }, func() {})
+				default:
+					g.todoList()
+					g.rewordEditor()
+					ui.Show(func() bool { return s.problem() != nil }, func() {
+						errorText(func() string {
+							if err := s.problem(); err != nil {
+								return err.Error()
+							}
+							return ""
+						})
+					})
+					dialogButtons(func() { s.open.Set(false) }, "Start Rebasing", func() bool { return s.problem() != nil || g.isBusy() }, g.runRebase)
+				}
+			})
+		})
 	})
 }
 
-func (g *Git) todoList(c *ui.Context) {
+func (g *Git) todoList() {
 	s := &g.rebase
-	items := s.items
-	ui.Row(c).FillWidth().Gap(token.GapTight.Px()).AlignItems(ui.Center).Children(func() {
-		secondary(c, "Commits are applied from top to bottom.").Grow(1)
-		if iconButton(c, "Move Up", icons.ChevronUp, s.selected <= 0) {
-			s.selected = moveTodo(s.items, s.actions, s.selected, -1)
-		}
-		if iconButton(c, "Move Down", icons.ChevronDown, s.selected < 0 || s.selected >= len(items)-1) {
-			s.selected = moveTodo(s.items, s.actions, s.selected, 1)
-		}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapTight.Px()), style.Align(style.Center)).Children(func() {
+		secondary("Commits are applied from top to bottom.").Style(style.Grow(1))
+		iconButton("Move Up", icons.ChevronUp, func() bool { return s.selected.Get() <= 0 }, func() { s.move(-1) })
+		iconButton("Move Down", icons.ChevronDown, func() bool { return s.selected.Get() < 0 || s.selected.Get() >= len(s.items.Get())-1 }, func() { s.move(1) })
 	})
-	s.list.Key = func(i int) any { return items[i].OID }
-	s.list.Label = func(i int) string { return items[i].Subject }
-	s.list.Selected = &s.selected
 	options := todoOptions()
-	p := token.Of(c)
-	var list ui.Element
-	boxFrame(c, func() {
-		list = ui.List(c.Key("todo"), &s.list, len(items)).Fill().Label("Rebase Commits").Background(ui.Transparent)
-		list.Rows(func(row ui.ListRow) {
-			i := row.Index
-			rc := row.Context
-			el := todoRow(rc)
-			switch {
-			case row.Selected() && row.ListFocused():
-				el.Background(p.List.ActiveSelection)
-			case row.Selected():
-				el.Background(p.List.InactiveSelection)
-			case row.Hovered():
-				el.Background(p.List.Hover)
-			}
-			el.Children(func() { todoRowContent(rc, items[i].OID, s.subject(i), &s.actions[i], options) })
+	p := token.Of()
+	var l *ui.ListElement[listRow[git.TodoItem], int]
+	focused := func() bool { return l.FocusWithin() }
+	boxFrame(func() {
+		l = ui.List(s.rows, listRowKey[git.TodoItem], func(r listRow[git.TodoItem], row ui.ListRow) {
+			idle := style.Hover(style.Background(p.List.Hover))
+			active := style.Background(p.List.ActiveSelection)
+			chosen := style.Background(p.List.InactiveSelection)
+			todoRow().Style(style.Dynamic(func() style.Attr {
+				switch {
+				case row.Selected() && focused():
+					return active
+				case row.Selected():
+					return chosen
+				}
+				return idle
+			})).Children(func() {
+				todoRowContent(r.Item.OID, func() string { return s.subject(r.Item) }, s.choices[r.Item.OID], options)
+			})
 		})
+		l.Select(s.selected).RowLabel(func(r listRow[git.TodoItem]) string { return r.Item.Subject })
+		l.Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Label("Rebase Commits")
+		l.OnShortcut(ui.Alt, ui.KeyUp, func() { s.move(-1) })
+		l.OnShortcut(ui.Alt, ui.KeyDown, func() { s.move(1) })
 	})
-	if list.Shortcut(ui.Alt, ui.KeyUp) {
-		s.selected = moveTodo(s.items, s.actions, s.selected, -1)
-	}
-	if list.Shortcut(ui.Alt, ui.KeyDown) {
-		s.selected = moveTodo(s.items, s.actions, s.selected, 1)
-	}
 }
 
-func (s *rebaseState) subject(i int) string {
-	if msg, ok := s.messages[s.items[i].OID]; ok && s.actions[i] == string(git.ActionReword) {
-		return git.FirstLine(msg)
-	}
-	return s.items[i].Subject
+type rewordKey struct {
+	oid    string
+	reword bool
 }
 
-func (g *Git) rewordEditor(c *ui.Context) {
+func (s *rebaseState) rewordKey() rewordKey {
+	items, i := s.items.Get(), s.selected.Get()
+	if i < 0 || i >= len(items) {
+		return rewordKey{}
+	}
+	oid := items[i].OID
+	return rewordKey{oid: oid, reword: s.choices[oid].Get() == string(git.ActionReword)}
+}
+
+func (g *Git) rewordEditor() {
 	s := &g.rebase
-	if s.selected < 0 || s.selected >= len(s.items) || s.actions[s.selected] != string(git.ActionReword) {
-		return
-	}
-	it := s.items[s.selected]
-	msg, ok := s.messages[it.OID]
-	if !ok {
-		msg = it.Subject
-	}
-	secondary(c, "New message for "+shortHash(it.OID))
-	in := field.TextArea(c, "New Commit Message", &msg, field.AreaOptions{MinLines: rewordMinLines, MaxLines: rewordMaxLines, ID: "reword-" + it.OID})
-	if in.Changed() || !ok {
-		s.messages[it.OID] = msg
-	}
+	ui.DynamicOn(s.rewordKey, func(k rewordKey) {
+		if !k.reword {
+			return
+		}
+		var it git.TodoItem
+		for _, candidate := range s.items.Peek() {
+			if candidate.OID == k.oid {
+				it = candidate
+			}
+		}
+		msg := s.messages[k.oid]
+		ui.Watch(func() int { return len(s.items.Get()) }, func(int, int) {
+			if msg.Peek() == "" {
+				msg.Set(it.Subject)
+			}
+		})
+		secondary("New message for " + shortHash(it.OID))
+		field.TextArea("New Commit Message", msg, field.AreaOptions{MinLines: rewordMinLines, MaxLines: rewordMaxLines, ID: "reword-" + it.OID})
+	})
 }
 
 func (g *Git) runRebase() {
 	s := &g.rebase
-	items, err := buildTodo(s.items, s.actions)
+	items, err := buildTodo(s.items.Peek(), s.actions())
 	if err != nil {
 		return
 	}
 	messages := map[string]string{}
 	for _, it := range items {
-		if msg := strings.TrimSpace(s.messages[it.OID]); it.Action == git.ActionReword && msg != "" {
+		if msg := strings.TrimSpace(s.messages[it.OID].Peek()); it.Action == git.ActionReword && msg != "" {
 			messages[it.OID] = msg
 		}
 	}
-	onto := s.onto
-	s.open = false
+	onto := s.onto.Peek()
+	s.open.Set(false)
 	g.do(op{
 		title:  "Rebase",
 		banner: true,
@@ -212,18 +276,22 @@ func todoOptions() []action.Option[string] {
 	return options
 }
 
-func todoRow(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().Padding(token.Space2.Px(), token.PadRow.Px()).Gap(token.GapControl.Px()).AlignItems(ui.Center)
+func todoRow() ui.Element {
+	return ui.Row().Style(style.Width(style.Fill), style.Padding(token.Space2.Px(), token.PadRow.Px()), style.Gap(token.GapControl.Px()), style.Align(style.Center))
 }
 
-func todoRowContent(c *ui.Context, oid, subject string, choice *string, options []action.Option[string]) {
-	p := token.Of(c)
-	ui.Row(c).Width(token.ColumnMedium.Px()).Shrink(0).Children(func() {
-		action.Select(c, "Action for "+shortHash(oid), choice, options, action.SelectOptions{ID: "action"})
+func todoRowContent(oid string, subject func() string, choice *ui.Signal[string], options []action.Option[string]) {
+	p := token.Of()
+	ui.Row().Style(style.Width(token.ColumnMedium.Px()), style.NoShrink(true)).Children(func() {
+		action.Select("Action for "+shortHash(oid), choice, options, action.SelectOptions{ID: "action"})
 	})
-	text := token.TextBody.Apply(ui.Text(c, subject)).TextColor(p.Text.Primary).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-	if *choice == string(git.ActionDrop) {
-		text.Strikethrough().TextColor(p.Text.Muted)
-	}
-	secondary(c, shortHash(oid)).SingleLine().Shrink(0)
+	dropped := style.Of(style.Strikethrough(true), style.TextColor(p.Text.Muted))
+	kept := style.TextColor(p.Text.Primary)
+	token.TextBody.Apply(ui.Text(subject)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Dynamic(func() style.Attr {
+		if choice.Get() == string(git.ActionDrop) {
+			return dropped
+		}
+		return kept
+	}))
+	secondary(shortHash(oid)).Style(style.SingleLine(true), style.NoShrink(true))
 }

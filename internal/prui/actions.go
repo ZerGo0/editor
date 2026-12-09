@@ -1,10 +1,6 @@
 package prui
 
-import (
-	"fmt"
-
-	"github.com/ZerGo0/editor/internal/ghshared"
-)
+import "fmt"
 
 const actionCategory = "GitHub"
 
@@ -68,12 +64,12 @@ func (p *PRs) Run(id string) bool {
 		p.closeReviewTabs()
 	case ActionCopyLink:
 		if p.requireCurrent() {
-			p.env.CopyText(p.current.pr.URL)
+			p.env.Copy(p.current.Peek().pr.URL)
 			p.Host.Notify("Copied the pull request link")
 		}
 	case ActionOpenOnGitHub:
 		if p.requireCurrent() {
-			if err := p.env.OpenURL(p.current.pr.URL); err != nil {
+			if err := p.env.OpenURL(p.current.Peek().pr.URL); err != nil {
 				p.Host.ShowError("Cannot open the browser", err)
 			}
 		}
@@ -84,7 +80,7 @@ func (p *PRs) Run(id string) bool {
 }
 
 func (p *PRs) requireReady() bool {
-	if p.Phase != ghshared.PhaseReady {
+	if !p.ready() {
 		p.Host.Notify(p.StateMessage(p.repo.Host).Title)
 		return false
 	}
@@ -95,7 +91,7 @@ func (p *PRs) requireCurrent() bool {
 	if !p.requireReady() {
 		return false
 	}
-	if p.current.pr == nil {
+	if p.current.Peek().pr == nil {
 		p.Host.Notify("The current branch has no pull request.")
 		return false
 	}
@@ -111,7 +107,7 @@ func (p *PRs) askCheckout() {
 		if err != nil {
 			return err
 		}
-		p.checkoutPR(number, &p.checkoutBusy)
+		p.checkoutPR(number, p.checkoutBusy)
 		return nil
 	})
 }
@@ -120,8 +116,9 @@ func (p *PRs) askSearch() {
 	if !p.requireReady() {
 		return
 	}
-	p.Host.Ask("Search Pull Requests", "Search", p.side.field, func(value string) error {
-		p.side.field = value
+	side := p.side.Peek()
+	p.Host.Ask("Search Pull Requests", "Search", side.field.Peek(), func(value string) error {
+		side.field.Set(value)
 		p.runSearch(value)
 		p.Host.Notify(fmt.Sprintf("Search results are in the %s sidebar.", sideViewName))
 		return nil

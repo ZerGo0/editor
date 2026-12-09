@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/git"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -28,6 +29,7 @@ func newEditorGit(t *testing.T, files []git.FileStatus, shows map[string]string,
 
 func TestBaseFollowsTheIndex(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	files := []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}, {Path: "c.go", Conflict: true, Index: 'U', WorkTree: 'U'}}
 	g, h, r, abs := newEditorGit(t, files, map[string]string{":a.go": "one\n", ":c.go": "x\n"}, "one\n")
 	if g.Base(g.paths.abs("c.go")) != nil {
@@ -49,16 +51,17 @@ func TestBaseFollowsTheIndex(t *testing.T) {
 
 func TestQuickDiffPeekStepsAndWraps(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	g, h, _, _ := newEditorGit(t, nil, map[string]string{":a.go": indexText}, editedText)
 	for _, want := range []int{0, 1, 0} {
 		g.Run(showNextChangeCommand)
-		if !g.change.open || g.change.index != want {
-			t.Fatalf("next: open %v index %d, want %d", g.change.open, g.change.index, want)
+		if !g.change.open.Peek() || g.change.index.Peek() != want {
+			t.Fatalf("next: open %v index %d, want %d", g.change.open.Peek(), g.change.index.Peek(), want)
 		}
 	}
 	g.Run(showPreviousChangeCommand)
-	if g.change.index != 1 || h.editor.CursorPos().Line != 3 {
-		t.Fatalf("previous: index %d caret %d", g.change.index, h.editor.CursorPos().Line)
+	if g.change.index.Peek() != 1 || h.editor.CursorPos().Line != 3 {
+		t.Fatalf("previous: index %d caret %d", g.change.index.Peek(), h.editor.CursorPos().Line)
 	}
 	if got := changeDetail(0, 2); got != "Git Local Changes (Working Tree) - 1 of 2 changes" {
 		t.Errorf("detail = %q", got)
@@ -70,6 +73,7 @@ func TestQuickDiffPeekStepsAndWraps(t *testing.T) {
 
 func TestQuickDiffPeekStageAndRevert(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	g, h, r, abs := newEditorGit(t, nil, map[string]string{":a.go": indexText}, editedText)
 	h.editor.GoTo(editor.Pos{Line: 1})
 	g.Run("git.showChange")
@@ -81,13 +85,14 @@ func TestQuickDiffPeekStageAndRevert(t *testing.T) {
 	}
 	g.Run("git.showChange")
 	g.revertChange(s, s.diff.Hunks()[0])
-	if got := h.editor.Buffer.String(); got != "a\nb\nc\nD\ne\n" || len(h.saved) != 1 || h.saved[0] != abs || s.open {
-		t.Fatalf("buffer %q saved %v open %v", got, h.saved, s.open)
+	if got := h.editor.Buffer.String(); got != "a\nb\nc\nD\ne\n" || len(h.saved) != 1 || h.saved[0] != abs || s.open.Peek() {
+		t.Fatalf("buffer %q saved %v open %v", got, h.saved, s.open.Peek())
 	}
 }
 
 func TestSelectedRanges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	g, h, r, abs := newEditorGit(t, nil, map[string]string{":a.go": "a\nb\nc\n"}, "a\nB\nC\n")
 	buf := h.editor.Buffer
 	h.editor.Select(lineOffset(buf, 2), lineOffset(buf, 2))
@@ -110,6 +115,7 @@ func TestSelectedRanges(t *testing.T) {
 
 func TestIntersectHunk(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	h := editor.DiffHunk{OldStart: 2, OldEnd: 5, NewStart: 2, NewEnd: 5}
 	if got, ok := intersectHunk(h, lineSpan{3, 3}); !ok || got != (editor.DiffHunk{OldStart: 3, OldEnd: 4, NewStart: 3, NewEnd: 4}) {
 		t.Errorf("same size = %+v %v", got, ok)
@@ -129,9 +135,10 @@ func TestIntersectHunk(t *testing.T) {
 
 func TestBlameStatus(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	when := time.Now().Add(-3 * 24 * time.Hour)
 	shows := map[string]string{"head1:a.go": "a\nb\nc\n", ":a.go": "a\nS\nc\n"}
-	g, h, r, abs := newEditorGit(t, nil, shows, "a\nS\nc\nW\n")
+	g, h, r, abs := newEditorGit(t, []git.FileStatus{{Path: "a.go", Index: 'M', WorkTree: 'M'}}, shows, "a\nS\nc\nW\n")
 	r.blame = []git.BlameLine{{Line: 1, OID: "0123456789abcdef", Author: "Ada", Time: when, Summary: "first"}, {Line: 3, OID: "fedcba9876543210", Author: "Bob", Time: when}}
 	h.drain(t, func() bool { _, ok := g.caretBlameAt(abs, h.editor); return ok })
 	cases := map[int]string{0: "Ada (3 days ago)", 1: notCommittedStagedText, 2: "Bob (3 days ago)", 3: notCommittedText}
@@ -140,7 +147,7 @@ func TestBlameStatus(t *testing.T) {
 		b, _ := g.caretBlameAt(abs, h.editor)
 		got := b.text
 		if b.committed() {
-			got = g.formatBlame(g.settings.BlameStatusTemplate, b.line, time.Now())
+			got = g.formatBlame(g.settings.Peek().BlameStatusTemplate, b.line, time.Now())
 		}
 		if got != want {
 			t.Errorf("line %d = %q, want %q", line, got, want)
@@ -152,8 +159,23 @@ func TestBlameStatus(t *testing.T) {
 	}
 }
 
+func TestBlameStatusReusesTheBase(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	files := []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}}
+	g, h, r, abs := newEditorGit(t, files, map[string]string{":a.go": "a\nb\nc\n"}, "a\nB\nc\n")
+	r.blame = []git.BlameLine{{Line: 1, OID: "0123456789abcdef", Author: "Ada", Time: time.Now()}, {Line: 3, OID: "fedcba9876543210", Author: "Bob", Time: time.Now()}}
+	h.drain(t, func() bool { _, ok := g.caretBlameAt(abs, h.editor); return ok })
+	h.editor.GoTo(editor.Pos{Line: 2})
+	b, _ := g.caretBlameAt(abs, h.editor)
+	if !b.committed() || b.line.Author != "Bob" {
+		t.Errorf("line 2 = %+v, want the blame of Bob", b)
+	}
+}
+
 func TestFromNow(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	now := time.Now()
 	day := 24 * time.Hour
 	for d, want := range map[time.Duration]string{
@@ -168,6 +190,7 @@ func TestFromNow(t *testing.T) {
 
 func TestDiffTitles(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	files := []git.FileStatus{{Path: "gone.go", Index: '.', WorkTree: 'D'}}
 	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "head1", Files: files}})
 	for src, want := range map[diffSource]string{

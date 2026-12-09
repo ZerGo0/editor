@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -28,7 +29,7 @@ func TestFindKeysStepMatchesWhileTheFindInputHasFocus(t *testing.T) {
 	}
 	testutil.WriteFiles(t, w.Root, map[string]string{"m.txt": "foo\nfoo\nfoo\nfoo\n"})
 	tab, _ := openTab(t, w, filepath.Join(w.Root, "m.txt"))
-	w.focusTab = tab
+	w.focusTab.Set(tab)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
@@ -57,6 +58,7 @@ func TestFindKeysStepMatchesWhileTheFindInputHasFocus(t *testing.T) {
 
 func TestFindKeysStepMatchesInADiff(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
 	d := &editor.DiffState{Old: editor.NewBuffer("cat\n"), New: editor.NewBuffer("cat\ncat\ncat\ncat\n")}
 	w.ConfigureDiff(d, "")
@@ -87,8 +89,8 @@ func TestFindKeysStepMatchesInADiff(t *testing.T) {
 }
 
 func diffTester(d *editor.DiffState) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { editor.DiffView(c, d).Grow(1) })
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { editor.DiffView(d).Style(s.Grow(1)) })
 	}, findTestW, findTestH)
 	tt.Frame()
 	return tt
@@ -99,7 +101,7 @@ func TestFindOptionsAreSharedAcrossEditorsAndSavedPerProject(t *testing.T) {
 	testutil.WriteFiles(t, w.Root, map[string]string{"a.txt": "Cat cat\n", "b.txt": "Cat cat\n"})
 	find := func(name string) *editor.State {
 		tab, _ := openTab(t, w, filepath.Join(w.Root, name))
-		w.focusTab = tab
+		w.focusTab.Set(tab)
 		tt.Frame()
 		tt.Key(ui.Cmd, ui.KeyF)
 		tt.Frame()
@@ -110,8 +112,8 @@ func TestFindOptionsAreSharedAcrossEditorsAndSavedPerProject(t *testing.T) {
 	tt.Key(findwidget.ToggleMods, ui.KeyC)
 	tt.Frame()
 	tt.Frame()
-	if n, _ := a.FindMatches(); n != 1 || !w.search.widget.MatchCase {
-		t.Fatalf("%d matches in a.txt, Match Case %v: want 1 match with Match Case on", n, w.search.widget.MatchCase)
+	if n, _ := a.FindMatches(); n != 1 || !w.search.widget.MatchCase.Peek() {
+		t.Fatalf("%d matches in a.txt, Match Case %v: want 1 match with Match Case on", n, w.search.widget.MatchCase.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -120,15 +122,16 @@ func TestFindOptionsAreSharedAcrossEditorsAndSavedPerProject(t *testing.T) {
 		t.Fatalf("%d matches in b.txt, want 1: Match Case is not shared", n)
 	}
 	again := newTestWorkspace(t, w.Root, newTestEnv(t), session.Project{Views: w.views.Snapshot()})
-	if sh := again.search.widget; !sh.MatchCase || len(sh.History.Entries()) == 0 {
+	if sh := again.search.widget; !sh.MatchCase.Peek() || len(sh.History.Entries()) == 0 {
 		t.Fatalf("restored find state %+v, want Match Case on and the query history", sh)
 	}
 }
 
 func TestDiffsAndConfiguredEditorsUseTheSharedFindWidget(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	w := newTestWorkspace(t, t.TempDir(), newTestEnv(t), session.Project{})
-	w.search.widget.MatchCase = true
+	w.search.widget.MatchCase.Set(true)
 	d := &editor.DiffState{Old: editor.NewBuffer("Cat cat\n"), New: editor.NewBuffer("Cat cat cat\n")}
 	w.ConfigureDiff(d, "")
 	var st editor.State

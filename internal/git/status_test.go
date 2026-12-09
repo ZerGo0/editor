@@ -56,6 +56,10 @@ func TestParseStatus(t *testing.T) {
 	if got := paths(st.Conflicted()); !equalStrings(got, []string{"conflict.txt", "both added.txt"}) {
 		t.Errorf("conflicted: %v", got)
 	}
+	counts := [4]int{st.CountStaged(), st.CountUnstaged(), st.CountUntracked(), st.CountConflicted()}
+	if counts != [4]int{len(st.Staged()), len(st.Unstaged()), len(st.Untracked()), len(st.Conflicted())} {
+		t.Errorf("counts %v differ from the filtered lists", counts)
+	}
 }
 
 func TestParseStatusDetachedAndInitial(t *testing.T) {

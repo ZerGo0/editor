@@ -15,12 +15,6 @@ e42ac85f4580
 # redline.Rect uses float32 geometry with a fixed tolerance; e2e/qa.Rect is a separate float64 type with a tolerance argument. The two packages share no geometry type.
 6ec2189bbc00
 
-# One-expression closures that bind icons.FileIcon to different row types in multidiff and gitui; a helper would only wrap one call.
-56d3e7fca0bf
-
-# One-expression closures that bind icons.FileIcon to different row types in multidiff and gitui; a helper would only wrap one call.
-abb8d71f063a
-
 # Fixture data for a three-way merge conflict; the three versions differ by design.
 d3ffeecdb190
 
@@ -131,3 +125,33 @@ ba92542c25a3
 
 # Two tab strips with different visuals: picker pills (hover fill, fixed control height) and workbench view tabs (underline, badge, scroll into view); a shared helper would need a callback for every visual difference.
 553f2765ac1b
+
+# Header rows of the issue list and the pull request list; each package owns its row type, and a shared row type would couple issues to pull requests for a three-field constructor.
+ca8c91fcf303
+
+# headerOpen reads the section signal from each package's own row type; the shared SideList takes it as a callback so that the row types stay separate.
+4b20a419d54a
+
+# The row labels differ by design: pull requests add check state, files and review actions, issues add nothing; the shared part is only the section loading in ghshared.
+d62e3542c9ad
+
+# Issue and pull request detail headers differ in the editor, the edit button and the title draft; the shared refresh action is in ghshared.RefreshAction and the rest is option wiring for each feature.
+ca7e3b1aa64d
+
+# Light and dark palettes are two literal colour tables with the same fields; a shared form would need a light and dark pair for every one of about 130 colours and would hide each theme's values.
+bad31535dce9
+
+# Light and dark syntax colours are two literal tables with the same fields; each theme owns its values.
+7c7d52ff8e77
+
+# The plain and Cmd key tables of one dispatcher; each case binds a different key to a different action, and a table would only restate the switch.
+09234ba50c14
+
+# The gitui fake host records gitui-only interactions (mutex-guarded notices, auto-answered prompts, SCM focus, commit message editing) in about 200 test lines; moving it onto ghtest.FakeHost would change what those tests record, and only the constructor line is shared.
+24e51fe2df99
+
+# Pull request and issue Refresh tests: each drives its own package's Refresh through that package's harness. One shared test in ghshared would lose the check that each Refresh calls the reconnect.
+aea53ca45c45
+
+# Constructors of two fake hosts: ghtest.FakeHost serves the GitHub packages, gitui's fakeHost implements the gitui host and view opener. Merging them would make ghtest own gitui's test double.
+adf2593baa44

@@ -67,7 +67,7 @@ func (q *QAApp) Burst(quiet, maxWait time.Duration, do func()) Burst {
 	seen := 0
 	continuous := true
 	for {
-		if n := qa.CountBuiltFrames(q.outputFrom(offset)); n > seen {
+		if n := qa.CountFrames(q.outputFrom(offset)); n > seen {
 			seen = n
 			last = time.Now()
 			if first.IsZero() {
@@ -83,7 +83,7 @@ func (q *QAApp) Burst(quiet, maxWait time.Duration, do func()) Burst {
 		}
 		time.Sleep(burstPoll)
 	}
-	b := Burst{Frames: qa.Built(qa.ParseFrames(q.outputFrom(offset))), Continuous: continuous && !last.IsZero()}
+	b := Burst{Frames: qa.ParseFrames(q.outputFrom(offset)), Continuous: continuous && !last.IsZero()}
 	if !first.IsZero() {
 		b.First, b.Settled = first.Sub(start), last.Sub(start)
 	}

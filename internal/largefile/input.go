@@ -9,42 +9,78 @@ import (
 
 const copyLimit = 64 << 20
 
-func (s *State) input(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputKeyDown:
-		s.notice = ""
-		return s.key(ev.Mods, ev.Key)
-	case ui.InputText:
-		text := strings.Map(func(r rune) rune {
-			if r < ' ' || r == asciiDelete {
-				return -1
-			}
-			return r
-		}, ev.Text)
-		if text == "" {
-			return false
+type textClient struct{ s *State }
+
+func (c textClient) InsertText(text string, _ bool, _, _ int) {
+	text = strings.Map(func(r rune) rune {
+		if r < ' ' || r == asciiDelete {
+			return -1
 		}
-		s.compose = ""
-		s.typeText(text)
-		return true
-	case ui.InputCompose:
-		s.compose = ev.Text
-		return true
-	case ui.InputCommand:
-		return s.command(ev.Text)
-	case ui.InputPointerDown:
-		return s.pointerDown(ev)
-	case ui.InputPointerMove:
-		return s.pointerMove(ev)
-	case ui.InputPointerUp:
-		held := s.dragging || s.bar.Active
-		s.dragging, s.bar.Active = false, false
-		return held
-	case ui.InputScroll:
-		s.wheel(ev.DX, ev.DY)
-		return true
+		return r
+	}, text)
+	if text == "" {
+		return
 	}
-	return false
+	c.s.compose = ""
+	c.s.typeText(text)
+	c.s.changed()
+}
+
+func (c textClient) Compose(text string, _ int, _ bool, _, _ int) {
+	c.s.compose = text
+	c.s.changed()
+}
+
+func (c textClient) EndComposition() {
+	if c.s.compose != "" {
+		c.s.compose = ""
+		c.s.changed()
+	}
+}
+
+func (c textClient) TextInputState() ui.TextInputState {
+	caret := c.s.caretRect()
+	box := c.s.area.Bounds()
+	caret.X += box.X
+	caret.Y += box.Y
+	return ui.TextInputState{Caret: caret, Multiline: true}
+}
+
+func (c textClient) Command(name string, run bool) bool {
+	took := c.s.command(name, run)
+	if took && run {
+		c.s.changed()
+	}
+	return took
+}
+
+func (s *State) onKey(k ui.KeyEvent) bool {
+	s.notice = ""
+	took := s.key(k.Mods, k.Key)
+	s.changed()
+	return took
+}
+
+func (s *State) onPointer(ev ui.PointerEvent) {
+	var took bool
+	switch ev.Kind {
+	case ui.PointerPress:
+		took = s.pointerDown(ev)
+	case ui.PointerMove:
+		took = s.pointerMove(ev)
+	case ui.PointerRelease, ui.PointerCancel:
+		took = s.dragging || s.bar.Active
+		s.dragging, s.bar.Active = false, false
+	}
+	if took {
+		s.changed()
+	}
+}
+
+func (s *State) onScroll(ev ui.ScrollEvent) bool {
+	s.wheel(ev.DX, ev.DY)
+	s.changed()
+	return true
 }
 
 func (s *State) key(mods ui.Modifiers, key ui.Key) bool {
@@ -81,7 +117,7 @@ func (s *State) key(mods ui.Modifiers, key ui.Key) bool {
 			}
 			s.typeText("\t")
 		case ui.KeyEscape:
-			return s.escape()
+			s.escape()
 		default:
 			return false
 		}
@@ -97,18 +133,18 @@ func (s *State) key(mods ui.Modifiers, key ui.Key) bool {
 		case ui.KeyDown, ui.KeyEnd:
 			s.moveTo(d.Len(), extend)
 		case ui.KeyA:
-			s.command("selectAll")
+			s.command("selectAll", true)
 		case ui.KeyC:
-			s.command("copy")
+			s.command("copy", true)
 		case ui.KeyX:
-			s.command("cut")
+			s.command("cut", true)
 		case ui.KeyV:
-			s.command("paste")
+			s.command("paste", true)
 		case ui.KeyZ:
 			if extend {
-				s.command("redo")
+				s.command("redo", true)
 			} else {
-				s.command("undo")
+				s.command("undo", true)
 			}
 		case ui.KeyF:
 			s.openFind()
@@ -122,43 +158,59 @@ func (s *State) key(mods ui.Modifiers, key ui.Key) bool {
 	return false
 }
 
-func (s *State) command(name string) bool {
+func (s *State) command(name string, run bool) bool {
+	act := s.commandAction(name)
+	if act != nil && run {
+		act()
+	}
+	return act != nil
+}
+
+func (s *State) commandAction(name string) func() {
 	d := s.Doc
 	switch name {
 	case "selectAll":
-		s.Anchor, s.Caret = 0, d.Len()
-		s.hasGoal = false
+		return func() {
+			s.Anchor, s.Caret = 0, d.Len()
+			s.hasGoal = false
+		}
 	case "copy":
-		s.copySelection()
+		return func() { s.copySelection() }
 	case "cut":
-		if s.copySelection() {
-			s.typeText("")
+		return func() {
+			if s.copySelection() {
+				s.typeText("")
+			}
 		}
 	case "paste", "pasteAndMatchStyle":
-		text := s.services.ReadClipboard()
-		if len(text) > copyLimit {
-			s.notice = fmt.Sprintf("Clipboard text is larger than %d MB", copyLimit>>20)
-			return true
+		return func() {
+			text := s.win.Clipboard().Text()
+			if len(text) > copyLimit {
+				s.notice = fmt.Sprintf("Clipboard text is larger than %d MB", copyLimit>>20)
+				return
+			}
+			s.typeText(text)
 		}
-		s.typeText(text)
 	case "undo":
-		if start, end, ok := d.Undo(); ok {
-			s.Anchor, s.Caret = start, end
-			s.hasGoal = false
-			s.reveal()
+		return func() {
+			if start, end, ok := d.Undo(); ok {
+				s.Anchor, s.Caret = start, end
+				s.hasGoal = false
+				s.reveal()
+			}
 		}
 	case "redo":
-		if _, end, ok := d.Redo(); ok {
-			s.Anchor, s.Caret = end, end
-			s.hasGoal = false
-			s.reveal()
+		return func() {
+			if _, end, ok := d.Redo(); ok {
+				s.Anchor, s.Caret = end, end
+				s.hasGoal = false
+				s.reveal()
+			}
 		}
 	case "delete":
-		s.typeText("")
-	default:
-		return false
+		return func() { s.typeText("") }
 	}
-	return true
+	return nil
 }
 
 func (s *State) copySelection() bool {
@@ -175,7 +227,7 @@ func (s *State) copySelection() bool {
 		s.notice = err.Error()
 		return false
 	}
-	s.services.WriteClipboard(text)
+	s.win.Clipboard().SetText(text)
 	return true
 }
 
@@ -206,16 +258,12 @@ func (s *State) lineEnding() string {
 	return "\n"
 }
 
-func (s *State) escape() bool {
-	if s.find.open {
+func (s *State) escape() {
+	if s.find.open.Peek() {
 		s.closeFind()
-		return true
+		return
 	}
-	if s.Caret != s.Anchor {
-		s.Anchor = s.Caret
-		return true
-	}
-	return false
+	s.Anchor = s.Caret
 }
 
 func (s *State) moveTo(off int64, extend bool) {
@@ -304,6 +352,7 @@ func (s *State) caretX() float32 {
 
 func (s *State) reveal() {
 	d := s.Doc
+	s.indexNear(s.Caret)
 	ls := lineStartOf(d, s.Caret)
 	rows := s.rows()
 	if ls < s.Top {
@@ -380,7 +429,7 @@ func (s *State) wheel(dx, dy float32) {
 	s.scrollX = max(0, min(s.scrollX+dx, s.frame.maxW-s.textW()))
 }
 
-func (s *State) pointerDown(ev ui.InputEvent) bool {
+func (s *State) pointerDown(ev ui.PointerEvent) bool {
 	if ev.Button != 0 {
 		return false
 	}
@@ -404,7 +453,7 @@ func (s *State) pointerDown(ev ui.InputEvent) bool {
 	return true
 }
 
-func (s *State) pointerMove(ev ui.InputEvent) bool {
+func (s *State) pointerMove(ev ui.PointerEvent) bool {
 	switch {
 	case s.bar.Active:
 		bar, lines := s.scrollbar()

@@ -11,6 +11,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,56 +20,68 @@ const (
 	keyPrevChange = "\u21e7F7"
 )
 
-var layoutNames = []string{"Side by Side", "Unified"}
+var (
+	layoutNames  = []string{"Side by Side", "Unified"}
+	toolbarShape = s.Of(s.Width(s.Fill), s.MinHeight(token.ToolbarHeight.Px()), s.NoShrink(true), s.Padding(token.GapInline.Px(), token.PadRow.Px()),
+		s.Gap(token.GapTight.Px()), s.Align(s.Center), s.Wrap(true), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0))
+	groupShape   = s.Of(s.Height(token.ControlHeight.Px()), s.Gap(token.GapTight.Px()), s.Align(s.Center), s.NoShrink(true))
+	summaryShape = s.Of(s.Gap(token.GapRowIcon.Px()), s.Align(s.Center), s.NoShrink(true), s.Margin(0, 0, 0, token.GapInline.Px()))
+	summaryText  = s.Of(s.SingleLine(true), s.NoShrink(true))
+)
 
-func toolbarGroup(c *ui.Context, children func()) {
-	ui.Row(c).Height(token.ControlHeight.Px()).Gap(token.GapTight.Px()).AlignItems(ui.Center).Shrink(0).Children(children)
+func toolbarGroup(children func()) {
+	ui.Row().Style(groupShape).Children(children)
 }
 
-func toolbarSeparator(c *ui.Context) { pane.Separator(c, true) }
+func toolbarSeparator() { pane.Separator(true) }
 
-func (v *View) toolbar(c *ui.Context, o Options) {
-	p := token.Of(c)
-	ui.Row(c).FillWidth().MinHeight(token.ToolbarHeight.Px()).Shrink(0).Padding(token.GapInline.Px(), token.PadRow.Px()).Gap(token.GapTight.Px()).AlignItems(ui.Center).Wrap().
-		BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(p.Border.Default).
+func (v *View) toolbar(o Options) {
+	p := token.Of()
+	ui.Row().Style(toolbarShape, s.BorderColor(p.Border.Default)).
 		Role(ui.RoleToolbar).Label("Diff Toolbar").FocusGroup(ui.Horizontal).Children(func() {
-		toolbarGroup(c, func() {
-			shown := v.treeShown()
-			if action.ToggleIconButton(c, icons.Sidebar, "Toggle File Tree", &shown, action.IconOptions{ID: "toggle-tree"}).Changed() {
-				v.tree.shown, v.tree.forced = shown, shown
-			}
-			files, adds, dels := v.summary()
-			ui.Row(c).Gap(token.GapRowIcon.Px()).AlignItems(ui.Center).Shrink(0).Margin(0, 0, 0, token.GapInline.Px()).Children(func() {
-				noun := "files"
-				if files == 1 {
-					noun = "file"
-				}
-				design.Text(c, fmt.Sprintf("%d %s", files, noun), token.TextLabel).SingleLine().Shrink(0)
-				filediff.Counts(c, adds, dels)
+		toolbarGroup(func() {
+			shown := ui.NewSignal(false)
+			ui.Watch(v.treeShown, func(on, _ bool) { shown.Set(on) })
+			action.ToggleIconButton(icons.Sidebar, "Toggle File Tree", shown, action.IconOptions{ID: "toggle-tree"}).OnChange(func() {
+				on := shown.Peek()
+				v.tree.shown.Set(on)
+				v.tree.forced.Set(on)
 			})
-			if o.Busy {
-				feedback.Spinner(c, "Loading diff")
+			ui.Row().Style(summaryShape).Children(func() {
+				ui.DynamicOn(v.summary, func(sm summary) {
+					noun := "files"
+					if sm.files == 1 {
+						noun = "file"
+					}
+					design.Text(fmt.Sprintf("%d %s", sm.files, noun), token.TextLabel).Style(summaryText)
+					filediff.Counts(sm.adds, sm.dels)
+				})
+			})
+			if o.Busy != nil {
+				ui.Show(o.Busy, func() { feedback.Spinner(loadingLabel) })
 			}
 		})
-		design.Spacer(c)
-		toolbarGroup(c, func() {
-			action.IconButton(c, icons.ChevronUp, "Previous Change", action.IconOptions{Keys: keyPrevChange, ID: "prev-change"}).OnClick(func() { v.step(-1) })
-			action.IconButton(c, icons.ChevronDown, "Next Change", action.IconOptions{Keys: keyNextChange, ID: "next-change"}).OnClick(func() { v.step(1) })
-			action.IconButton(c, icons.ArrowUp, "Previous File", action.IconOptions{Disabled: !v.hasFile(-1), ID: "prev-file"}).OnClick(func() { v.stepFile(-1) })
-			action.IconButton(c, icons.ArrowDown, "Next File", action.IconOptions{Disabled: !v.hasFile(1), ID: "next-file"}).OnClick(func() { v.stepFile(1) })
+		design.Spacer()
+		toolbarGroup(func() {
+			action.IconButton(icons.ChevronUp, "Previous Change", action.IconOptions{Keys: keyPrevChange, ID: "prev-change"}).OnClick(func() { v.step(-1) })
+			action.IconButton(icons.ChevronDown, "Next Change", action.IconOptions{Keys: keyNextChange, ID: "next-change"}).OnClick(func() { v.step(1) })
+			action.IconButton(icons.ArrowUp, "Previous File", action.IconOptions{Disabled: func() bool { return !v.hasFile(-1) }, ID: "prev-file"}).
+				OnClick(func() { v.stepFile(-1) })
+			action.IconButton(icons.ArrowDown, "Next File", action.IconOptions{Disabled: func() bool { return !v.hasFile(1) }, ID: "next-file"}).
+				OnClick(func() { v.stepFile(1) })
 		})
-		toolbarSeparator(c)
-		toolbarGroup(c, func() {
-			action.IconButton(c, icons.CollapseAll, "Collapse All", action.IconOptions{ID: "collapse-all"}).OnClick(func() { v.setAll(false) })
-			action.IconButton(c, icons.ExpandAll, "Expand All", action.IconOptions{ID: "expand-all"}).OnClick(func() { v.setAll(true) })
+		toolbarSeparator()
+		toolbarGroup(func() {
+			action.IconButton(icons.CollapseAll, "Collapse All", action.IconOptions{ID: "collapse-all"}).OnClick(func() { v.setAll(false) })
+			action.IconButton(icons.ExpandAll, "Expand All", action.IconOptions{ID: "expand-all"}).OnClick(func() { v.setAll(true) })
 		})
-		toolbarSeparator(c)
-		toolbarGroup(c, func() { action.Segmented(c, "Diff Layout", &v.layout, layoutNames, action.SegmentedOptions{}) })
-		toolbarSeparator(c)
-		toolbarGroup(c, func() { diffmode.Controls(c, v.engine()) })
+		toolbarSeparator()
+		toolbarGroup(func() { action.Segmented("Diff Layout", v.layout, layoutNames, action.SegmentedOptions{}) })
+		toolbarSeparator()
+		toolbarGroup(func() { ui.DynamicOn(v.engine, diffmode.Controls) })
 		if o.Toolbar != nil {
-			toolbarSeparator(c)
-			toolbarGroup(c, func() { o.Toolbar(c) })
+			toolbarSeparator()
+			toolbarGroup(o.Toolbar)
 		}
 	})
 }

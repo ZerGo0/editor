@@ -122,6 +122,27 @@ func TestSingleDiffKeysStepChangesAndJumpToSource(t *testing.T) {
 	waitFocusIn(app, win, "focus in the commit list", RoleLabel("list", "Commits"))
 }
 
+func openFileOf(app *App, win int, name string) Node {
+	app.t.Helper()
+	var found Node
+	app.Eventually(name+" open file button", func() bool {
+		nodes := app.Tree(win)
+		for _, header := range nodes {
+			if header.Role != "group" || header.Label != name {
+				continue
+			}
+			for _, n := range nodes {
+				if n.Role == "button" && n.Label == "Open File" && n.Bounds.Y >= header.Bounds.Y && n.Bounds.Y+n.Bounds.Height <= header.Bounds.Y+header.Bounds.Height {
+					found = n
+					return true
+				}
+			}
+		}
+		return false
+	})
+	return found
+}
+
 func caretOnLine(line int) func(Node) bool {
 	return func(n Node) bool { return strings.HasPrefix(n.Label, fmt.Sprintf("Ln %d, Col 1", line)) }
 }
@@ -140,7 +161,7 @@ func TestSourceControlRowKeysAndStackedDiffFocus(t *testing.T) {
 	app.WaitNode(win, "stacked diff toolbar", Label(diffToolbar))
 	waitFocusIn(app, win, "focus in the stacked diff", RoleLabel("textField", "New text"))
 	app.Key(win, "F7")
-	app.Click(win, app.WaitNode(win, "open file button", RoleLabel("button", "Open File")), 1)
+	app.Click(win, openFileOf(app, win, "a.txt"), 1)
 	waitTab(app, win, "a.txt", true)
 	app.WaitNode(win, "caret on the change", caretOnLine(secondChange+1))
 	app.Menu(win, "View", "Source Control")

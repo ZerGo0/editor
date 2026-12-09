@@ -38,7 +38,7 @@ type fakeHost struct {
 }
 
 func hasControl(tt *ui.Tester, label string) bool {
-	_, ok := tt.Access(label)
+	_, ok := tt.AccessNamed(label)
 	return ok
 }
 
@@ -82,6 +82,16 @@ func (f *fakeHost) drain() {
 	}
 }
 
+func settleSized(t *testing.T, h *fakeHost, tt *ui.Tester, p *imagePane) {
+	t.Helper()
+	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.view.Peek().Width > 0 })
+}
+
+func settleDecoded(t *testing.T, h *fakeHost, tt *ui.Tester, p *imagePane) {
+	t.Helper()
+	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.err.Peek() == nil })
+}
+
 func settle(t *testing.T, h *fakeHost, tt *ui.Tester, done func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(settleTimeout)
@@ -103,7 +113,7 @@ func settle(t *testing.T, h *fakeHost, tt *ui.Tester, done func() bool) {
 }
 
 func viewTester(s *State) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { s.View(c) }, testWidth, testHeight)
+	return ui.NewTester(func() { s.View() }, testWidth, testHeight)
 }
 
 func recordCommands(s *State) chan []string {

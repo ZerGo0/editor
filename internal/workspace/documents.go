@@ -93,6 +93,7 @@ func (w *Workspace) finishLoad(e *docEntry, path string, l loaded, meta backup.M
 	for _, fn := range ready {
 		fn()
 	}
+	w.layoutChanged()
 }
 
 func (w *Workspace) ensureEditor(t *layout.Tab) *docEntry {
@@ -204,9 +205,16 @@ func (w *Workspace) save(docs []*document.Document) bool {
 	return true
 }
 
+func (w *Workspace) editedDoc(t *layout.Tab) *document.Document {
+	if v := w.virtual[t.Path]; v != nil && v.edits != "" {
+		return w.doc(v.edits)
+	}
+	return w.doc(t.Path)
+}
+
 func (w *Workspace) Save() {
 	if t := w.active.ActiveTab(); t != nil {
-		if d := w.doc(t.Path); d != nil && (d.Editable() || d.Large != nil) {
+		if d := w.editedDoc(t); d != nil && (d.Editable() || d.Large != nil) {
 			t.Preview = false
 			w.saveThen([]*document.Document{d}, nil)
 		}
@@ -236,6 +244,7 @@ func (w *Workspace) syncReadOnly(d *document.Document) {
 	for _, t := range w.tabs() {
 		if t.Path == d.Path && t.Editor != nil {
 			t.Editor.ReadOnly = d.ReadOnly
+			t.Editor.Refresh()
 		}
 	}
 }
@@ -305,7 +314,7 @@ func (w *Workspace) saveLarge(d *document.Document) {
 		cancel()
 		w.update(func() {
 			e.saving = false
-			w.notes.Close(id)
+			w.closeNotice(id)
 			switch {
 			case errors.Is(err, context.Canceled):
 				w.setNotice("Canceled saving " + name)

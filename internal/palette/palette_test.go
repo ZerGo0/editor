@@ -23,29 +23,55 @@ func items(labels ...string) []Item {
 
 func TestLateResultsOfOldQueryAreDropped(t *testing.T) {
 	var pending []func([]Item)
-	var p Palette
+	p := New()
 	p.Show(Mode{Label: "Files", Search: func(_ string, done func([]Item)) { pending = append(pending, done) }})
-	p.state.Query = "ab"
+	p.state.Query.Set("ab")
 	p.refresh()
 	pending[0](items("old"))
 	pending[1](items("new"))
-	if len(p.items) != 1 || p.items[0].Label != "new" {
-		t.Fatalf("items = %v", p.items)
+	if got := p.items.Peek(); len(got) != 1 || got[0].Label != "new" {
+		t.Fatalf("items = %v", got)
 	}
 }
 
 func TestShowListMovesAndRenders(t *testing.T) {
 	var accepted string
-	var p Palette
+	p := New()
 	p.Show(Mode{Label: "Open Editors", Search: Static(items("one", "two")), Accept: func(it Item) { accepted = it.ID }})
 	tt := ui.NewTester(p.View, testViewW, testViewH)
 	if !tt.HasText("one") || !tt.HasText("two") {
 		t.Fatal("the items are not shown")
 	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
 	p.Move(1)
 	p.Accept()
 	if accepted != "two" || p.IsOpen() {
 		t.Fatalf("accepted %q, open %v", accepted, p.IsOpen())
+	}
+}
+
+func TestTypingSearchesAgainAndShowReplacesTheMode(t *testing.T) {
+	var searches int
+	p := New()
+	p.Show(Mode{Label: "Open Editors", Search: func(query string, done func([]Item)) {
+		searches++
+		done(Filter(items("one", "two"), query))
+	}})
+	tt := ui.NewTester(p.View, testViewW, testViewH)
+	tt.Type("tw")
+	tt.Frame()
+	if tt.HasText("one") || !tt.HasText("two") || p.Query() != "tw" {
+		t.Fatalf("after typing: query %q, items %v", p.Query(), p.items.Peek())
+	}
+	if searches != 2 {
+		t.Fatalf("searched %d times, want 2 (on open and for the typed text)", searches)
+	}
+	p.Show(Mode{Label: "Go to Line", Search: Static(items("three"))})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "Go to Line"); !ok || !tt.HasText("three") || p.Query() != "" {
+		t.Fatalf("replaced mode not shown: query %q", p.Query())
 	}
 }
 
@@ -59,7 +85,7 @@ func TestFilterMarksMatches(t *testing.T) {
 func TestRowActionAndAlternateAccept(t *testing.T) {
 	names := []string{"one", "two"}
 	var removed, accepted, alternate string
-	var p Palette
+	p := New()
 	p.Show(Mode{
 		Label: "Open Recent",
 		Search: func(_ string, done func([]Item)) {
@@ -81,7 +107,7 @@ func TestRowActionAndAlternateAccept(t *testing.T) {
 	}
 	tt.Frame()
 	if !p.IsOpen() || tt.HasText("one") || !tt.HasText("two") {
-		t.Fatalf("after removing: open %v, items %v", p.IsOpen(), p.items)
+		t.Fatalf("after removing: open %v, items %v", p.IsOpen(), p.items.Peek())
 	}
 	tt.Key(ui.Super, ui.KeyEnter)
 	if alternate != "two" || accepted != "" || p.IsOpen() {
@@ -92,7 +118,7 @@ func TestRowActionAndAlternateAccept(t *testing.T) {
 func TestDismissRunsOnCloseAndOnReplacementButNotOnAccept(t *testing.T) {
 	var dismissed, accepted int
 	mode := Mode{Label: "Go to Line", Search: Static(items("one")), Accept: func(Item) { accepted++ }, Dismiss: func() { dismissed++ }}
-	var p Palette
+	p := New()
 	p.Show(mode)
 	p.Close()
 	p.Show(mode)
@@ -109,7 +135,7 @@ func TestDismissRunsOnCloseAndOnReplacementButNotOnAccept(t *testing.T) {
 
 func TestDisabledItemKeepsThePaletteOpen(t *testing.T) {
 	var accepted int
-	var p Palette
+	p := New()
 	p.Show(Mode{Label: "Go to Line", Search: func(_ string, done func([]Item)) { done([]Item{{Label: "Invalid", Disabled: true}}) }, Accept: func(Item) { accepted++ }})
 	p.Accept()
 	if accepted != 0 || !p.IsOpen() {

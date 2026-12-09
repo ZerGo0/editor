@@ -5,6 +5,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -31,25 +32,16 @@ func (h *hunkOps) enabled() bool {
 	return false
 }
 
-func (h *hunkOps) render(c *ui.Context, bar ui.Element, a *editor.DiffHunkActions) {
-	busy := h.g.busy != ""
-	bar.Gap(token.GapInline.Px()).Children(func() {
+func (h *hunkOps) render(bar ui.Element, a *editor.DiffHunkActions) {
+	bar.Style(s.Gap(token.GapInline.Px())).Children(func() {
 		switch h.src.kind {
 		case diffWorkTree:
-			if iconButton(c, stageBlockLabel, icons.Plus, busy) {
-				h.apply(a.Hunk, false, true, false)
-			}
-			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
-				h.revert(a)
-			}
+			iconButton(stageBlockLabel, icons.Plus, h.g.isBusy, func() { h.apply(a.Hunk, false, true, false) })
+			iconButton(revertBlockLabel, icons.Undo, h.g.isBusy, func() { h.revert(a) })
 		case diffStaged:
-			if iconButton(c, unstageBlockLabel, icons.Minus, busy) {
-				h.apply(a.Hunk, true, true, true)
-			}
+			iconButton(unstageBlockLabel, icons.Minus, h.g.isBusy, func() { h.apply(a.Hunk, true, true, true) })
 		case diffHead:
-			if iconButton(c, revertBlockLabel, icons.Undo, busy) {
-				h.revert(a)
-			}
+			iconButton(revertBlockLabel, icons.Undo, h.g.isBusy, func() { h.revert(a) })
 		}
 	})
 }

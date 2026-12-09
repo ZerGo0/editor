@@ -57,9 +57,21 @@ func TestListSortKeys(t *testing.T) {
 
 func TestChangesViewIsAListByDefault(t *testing.T) {
 	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Files: []git.FileStatus{{Path: "src/a.go", Index: '.', WorkTree: 'M'}}}})
-	entries := g.changes.current(g.snap.status)
+	entries := g.changes.entries()
 	if len(entries) != 2 || entries[1].kind != entryFile || entries[1].path != "src" {
 		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+func TestChangeEntriesAreBuiltAgainOnlyWhenTheirInputsChange(t *testing.T) {
+	g, _ := newFakeGit(t, &fakeRepo{status: &git.Status{Branch: "main", OID: "a", Files: []git.FileStatus{{Path: "src/a.go", Index: '.', WorkTree: 'M'}}}})
+	first := g.changes.entries()
+	if again := g.changes.entries(); &again[0] != &first[0] {
+		t.Error("entries were built again with the same inputs")
+	}
+	g.changes.setTree(true)
+	if tree := g.changes.entries(); &tree[0] == &first[0] {
+		t.Error("entries were not built again after the layout changed")
 	}
 }
 
@@ -99,7 +111,7 @@ func discardRepo(t *testing.T) (*Git, *fakeHost, *fakeRepo) {
 func TestDiscardMovesUntrackedFilesToTheTrash(t *testing.T) {
 	g, h, r := discardRepo(t)
 	h.choice = 1
-	g.rollback(changeGroups(g.snap.status)[groupChanges])
+	g.rollback(changeGroups(g.status())[groupChanges])
 	h.drain(t, func() bool { return r.called("discard a.go") && len(r.trash) > 0 })
 	if len(h.questions()) != 1 || !strings.Contains(h.questions()[0], "DELETE the following untracked file: 'new.go'?") {
 		t.Errorf("asks = %v", h.questions())
@@ -115,7 +127,7 @@ func TestDiscardMovesUntrackedFilesToTheTrash(t *testing.T) {
 func TestDiscardAsksBeforeDeletingForGoodWhenTheTrashFails(t *testing.T) {
 	g, h, r := discardRepo(t)
 	r.trashErr = errors.New("no trash")
-	g.rollback(changeGroups(g.snap.status)[groupChanges][1:])
+	g.rollback(changeGroups(g.status())[groupChanges][1:])
 	h.drain(t, func() bool { return r.called("clean new.go") })
 	if len(h.questions()) != 2 || h.questions()[1] != trashFailedMessage {
 		t.Errorf("asks = %v", h.questions())
@@ -125,7 +137,7 @@ func TestDiscardAsksBeforeDeletingForGoodWhenTheTrashFails(t *testing.T) {
 func TestDiscardMixedSelectionCanKeepUntrackedFiles(t *testing.T) {
 	g, h, r := discardRepo(t)
 	h.choice = 0
-	g.rollback(changeGroups(g.snap.status)[groupChanges])
+	g.rollback(changeGroups(g.status())[groupChanges])
 	h.drain(t, func() bool { return r.called("discard a.go") })
 	if len(r.trash) != 0 || r.called("clean new.go") {
 		t.Errorf("tracked-only choice touched the untracked file: trash %v", r.trash)
@@ -137,7 +149,7 @@ func TestStagingConflictMarkersAsksFirst(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.dir, "c.go"), []byte("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	g.stageRows(changeGroups(g.snap.status)[groupMerge])
+	g.stageRows(changeGroups(g.status())[groupMerge])
 	h.drain(t, func() bool { return r.called("stage c.go") })
 	if len(h.questions()) != 1 || h.questions()[0] != "Are you sure you want to stage c.go with merge conflicts?" {
 		t.Errorf("asks = %v", h.questions())
@@ -149,7 +161,7 @@ func TestStagingResolvedConflictsDoesNotAsk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.dir, "c.go"), []byte("resolved\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	g.stageRows(changeGroups(g.snap.status)[groupMerge])
+	g.stageRows(changeGroups(g.status())[groupMerge])
 	h.drain(t, func() bool { return r.called("stage c.go") })
 	if len(h.questions()) != 0 {
 		t.Errorf("asks = %v", h.questions())
@@ -161,7 +173,7 @@ func TestStagingDeletionConflictsOffersKeepOrDelete(t *testing.T) {
 		git.FileStatus{Path: "gone.go", Index: 'U', WorkTree: 'D', Conflict: true},
 		git.FileStatus{Path: "ours.go", Index: 'D', WorkTree: 'U', Conflict: true})
 	h.choice = 1
-	g.stageRows(changeGroups(g.snap.status)[groupMerge])
+	g.stageRows(changeGroups(g.status())[groupMerge])
 	h.drain(t, func() bool { return r.called("remove gone.go,ours.go") })
 	want := []string{
 		"File \"gone.go\" was deleted by them and modified by us.\n\nWhat would you like to do?",
@@ -192,7 +204,7 @@ func TestOpenHEADFileSources(t *testing.T) {
 		}
 	}
 	g, h, _ := discardRepo(t)
-	g.openHEADFile(changeGroups(g.snap.status)[groupChanges][1])
+	g.openHEADFile(changeGroups(g.status())[groupChanges][1])
 	if len(h.notes) != 1 || h.notes[0] != "HEAD version of \"new.go\" is not available." {
 		t.Errorf("notes = %v", h.notes)
 	}
@@ -207,7 +219,7 @@ func TestRowClickOpensWhatVSCodeOpens(t *testing.T) {
 	}}}
 	g, h := newFakeGit(t, r)
 	writeWorkFile(t, r.dir, "n.go")
-	rows := changeGroups(g.snap.status)
+	rows := changeGroups(g.status())
 	for _, row := range []changeRow{rows[groupChanges][0], rows[groupChanges][1], rows[groupChanges][2], rows[groupStaged][0]} {
 		g.openRowDiff(row)
 	}

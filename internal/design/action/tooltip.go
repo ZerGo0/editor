@@ -2,26 +2,27 @@ package action
 
 import (
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func Tooltip(c *ui.Context, anchor ui.Element, text string) ui.Element {
-	if text == "" {
+var tooltipBelowY = token.TitleBarHeight.Px() + token.TooltipHeight.Px() + token.OffsetTooltip.Px()
+
+func Tooltip[V string | func() string](anchor ui.Element, text V) ui.Element {
+	if t, ok := any(text).(string); ok && t == "" {
 		return anchor
 	}
-	anchor.Description(text)
-	below := anchor.Bounds().Y < token.TitleBarHeight.Px()+token.TooltipHeight.Px()+token.OffsetTooltip.Px()
-	p := token.Of(c)
-	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.MaxWidth(token.TooltipMaxWidth.Px()).Padding(token.PadTooltipY.Px()-token.TextRise.Px(), token.PadTooltipX.Px(), token.PadTooltipY.Px()+token.TextRise.Px(), token.PadTooltipX.Px()).Radius(token.RadiusControl.Px()).
-			Background(p.Layer.Widget).TextColor(p.Text.Primary)
-		token.ElevationPopover.Apply(tip, p)
-		tip.Children(func() { token.TextLabel.Apply(ui.Text(c, text)).Wrap() })
-		if below {
-			tip.AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(token.OffsetTooltip.Px(), 0, 0, 0)
-			return
+	p := token.Of()
+	look := s.Of(s.MaxWidth(token.TooltipMaxWidth.Px()),
+		s.Padding(token.PadTooltipY.Px()-token.TextRise.Px(), token.PadTooltipX.Px(), token.PadTooltipY.Px()+token.TextRise.Px(), token.PadTooltipX.Px()),
+		s.Radius(token.RadiusControl.Px()), s.Background(p.Layer.Widget), s.TextColor(p.Text.Primary), token.ElevationPopover.Attr(p))
+	ui.TooltipBase(anchor, text, func(tip ui.Element) {
+		if a := anchor.Bounds(); a.Y < tooltipBelowY {
+			// TECHDEBT: MyGo places tips above their anchor and flips them only where the window has no room, so a clear tip as tall as the room above makes it open below the title bar; use a tip placement once MyGo has one.
+			tip.Style(s.Align(s.Start), s.MinHeight(a.Y))
 		}
-		tip.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, token.OffsetTooltip.Px(), 0)
+		tip.Role(ui.RoleNone)
+		ui.Column().Style(look).Role(ui.RoleTooltip).Label(text).Children(func() { ui.Text(text).Style(token.TextLabel.Attr()) })
 	})
 	return anchor
 }

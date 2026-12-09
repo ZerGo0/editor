@@ -2,12 +2,10 @@ package issueui
 
 import (
 	"context"
-	"time"
 
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
-	"github.com/egoist/mygo"
 )
 
 type Backend interface {
@@ -37,26 +35,12 @@ type Local interface {
 	Fetch(ctx context.Context, remote string, prune bool, progress func(line string)) error
 }
 
-type Env struct {
-	Token      func(ctx context.Context, host string) (string, error)
-	NewBackend func(host, token string) Backend
-	OpenLocal  func(ctx context.Context, dir string) (Local, error)
-	OpenURL    func(url string) error
-	Copy       func(text string)
-	Now        func() time.Time
-}
+type Env = ghshared.Env[Backend, Local]
 
 type cliLocal struct{ *git.Repo }
 
 func (l cliLocal) WorkDir() string { return l.Root }
 
 func defaultEnv() Env {
-	return Env{
-		Token:      github.Token,
-		NewBackend: func(host, token string) Backend { return github.New(host, token) },
-		OpenLocal:  ghshared.LocalOpener(func(repo *git.Repo) Local { return cliLocal{repo} }),
-		OpenURL:    func(url string) error { return mygo.Shell.OpenExternal(url) },
-		Copy:       func(text string) { mygo.Clipboard.WriteText(text) },
-		Now:        time.Now,
-	}
+	return ghshared.DefaultEnv(func(host, token string) Backend { return github.New(host, token) }, func(repo *git.Repo) Local { return cliLocal{repo} })
 }

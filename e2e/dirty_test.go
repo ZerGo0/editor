@@ -22,6 +22,7 @@ func TestDirtyIndicatorFollowsSavedState(t *testing.T) {
 	app.WaitNode(win, "dirty after typing", tabModified("a.txt"))
 	app.Key(win, "Cmd+S")
 	app.WaitNode(win, "clean after save", notModified("a.txt"))
+	app.Key(win, "Right")
 	app.Type(win, "y")
 	app.WaitNode(win, "dirty after save and typing", tabModified("a.txt"))
 	app.Key(win, "Cmd+Z")

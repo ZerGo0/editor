@@ -1,12 +1,17 @@
 package diffmode
 
 import (
+	"fmt"
+
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/ZerGo0/editor/internal/plural"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 const (
@@ -16,19 +21,34 @@ const (
 	ignoreMode      = git.WhitespaceIgnore
 )
 
-func Controls(c *ui.Context, e *Engine) {
-	ignore := Session.Whitespace != git.WhitespaceNone
-	if action.ToggleIconButton(c, icons.Whitespace, whitespaceLabel, &ignore, action.IconOptions{ID: "diff-whitespace"}).Changed() {
-		Session.Whitespace = git.WhitespaceNone
-		if ignore {
-			Session.Whitespace = ignoreMode
+func Controls(e *Engine) {
+	ignore := ui.NewSignal(false)
+	ui.Watch(func() bool { return Session.Whitespace.Get() != git.WhitespaceNone }, func(on, _ bool) { ignore.Set(on) })
+	action.ToggleIconButton(icons.Whitespace, whitespaceLabel, ignore, action.IconOptions{ID: "diff-whitespace"}).OnChange(func() {
+		mode := git.WhitespaceNone
+		if ignore.Peek() {
+			mode = ignoreMode
 		}
+		Session.Whitespace.Set(mode)
+	})
+	action.ToggleIconButton(icons.MovedCode, movesToggle, Session.ShowMoves, action.IconOptions{ID: "diff-show-moves"})
+	if e != nil {
+		Status(e)
 	}
-	action.ToggleIconButton(c, icons.MovedCode, movesToggle, &Session.ShowMoves, action.IconOptions{ID: "diff-show-moves"})
-	if e != nil && e.Busy() {
-		feedback.Spinner(c, busyLabel)
+}
+
+func Status(e *Engine) {
+	p := token.Of()
+	ui.Show(e.Busy, func() { feedback.Spinner(busyLabel) })
+	ui.Show(func() bool { return e.Notice() != "" }, func() {
+		token.TextLabel.Apply(ui.Text(e.Notice)).Style(s.TextColor(p.Tone(token.ToneWarning)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	})
+}
+
+func ChangeSummary(d *editor.DiffState) string {
+	hunks := d.Hunks()
+	if i, _ := d.CurrentHunk(); i >= 0 && len(hunks) > 0 {
+		return fmt.Sprintf("%d of %d", i+1, len(hunks))
 	}
-	if e != nil && e.Notice() != "" {
-		token.TextLabel.Apply(ui.Text(c, e.Notice())).TextColor(token.Of(c).Tone(token.ToneWarning)).SingleLine().Shrink(1).MinWidth(0)
-	}
+	return plural.Count(len(hunks), "change", "changes")
 }

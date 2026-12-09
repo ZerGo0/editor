@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design"
@@ -17,6 +18,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -29,41 +31,109 @@ const (
 )
 
 type page struct {
-	path     string
-	stale    bool
+	path     *ui.Signal[string]
+	stale    *ui.Signal[bool]
 	gen      int
-	loading  bool
-	err      error
-	versions []Version
-	list     ui.ListState
-	selected int
+	loading  *ui.Signal[bool]
+	err      *ui.Signal[error]
+	versions *ui.Signal[[]Version]
+	selected *ui.Signal[string]
 
-	disk     *editor.Buffer
-	deleted  bool
+	disk     *ui.Signal[*editor.Buffer]
+	deleted  *ui.Signal[bool]
 	wantHash string
-	loaded   bool
+	loaded   *ui.Signal[bool]
 	oldText  string
-	diffErr  error
-	diff     *editor.DiffState
+	diffErr  *ui.Signal[error]
+	diff     *ui.Signal[*editor.DiffState]
 }
 
 func newPage(path string) *page {
-	p := &page{path: path, selected: -1}
-	p.list.Selected = &p.selected
-	p.list.Key = func(i int) any { return p.versions[i].Hash + p.versions[i].Time.String() }
-	return p
+	return &page{
+		path:     ui.NewSignal(path),
+		stale:    ui.NewSignal(false),
+		loading:  ui.NewSignal(false),
+		err:      ui.NewSignalFunc[error](nil, nil),
+		versions: ui.NewSignalFunc[[]Version](nil, nil),
+		selected: ui.NewSignal(""),
+		disk:     ui.NewSignal[*editor.Buffer](nil),
+		deleted:  ui.NewSignal(false),
+		loaded:   ui.NewSignal(false),
+		diffErr:  ui.NewSignalFunc[error](nil, nil),
+		diff:     ui.NewSignal[*editor.DiffState](nil),
+	}
 }
 
-func (p *page) rowLabel(i int) string {
-	v := p.versions[i]
-	return strings.TrimSpace(v.Time.Local().Format(absoluteFmt) + " " + v.Label)
+type versionRow struct {
+	Version
+	now time.Time
+}
+
+func versionKey(v Version) string {
+	return v.Hash + v.Time.String()
+}
+
+func rowLabel(r versionRow) string {
+	return strings.TrimSpace(r.Time.Local().Format(absoluteFmt) + " " + r.Label)
 }
 
 func (p *page) selectedVersion() (Version, bool) {
-	if p.selected < 0 || p.selected >= len(p.versions) {
-		return Version{}, false
+	key := p.selected.Get()
+	for _, v := range p.versions.Get() {
+		if versionKey(v) == key {
+			return v, true
+		}
 	}
-	return p.versions[p.selected], true
+	return Version{}, false
+}
+
+func (p *page) selectedHash() string {
+	v, _ := p.selectedVersion()
+	return v.Hash
+}
+
+type pageKind int
+
+const (
+	pageReady pageKind = iota
+	pageFailed
+	pageLoading
+	pageEmpty
+)
+
+type pageState struct {
+	kind pageKind
+	err  error
+}
+
+func (p *page) state() pageState {
+	vs := p.versions.Get()
+	switch {
+	case p.err.Get() != nil:
+		return pageState{kind: pageFailed, err: p.err.Get()}
+	case p.loading.Get() && len(vs) == 0:
+		return pageState{kind: pageLoading}
+	case len(vs) == 0:
+		return pageState{kind: pageEmpty}
+	}
+	return pageState{kind: pageReady}
+}
+
+type detailState struct {
+	err      error
+	diff     *editor.DiffState
+	selected bool
+}
+
+func (p *page) detailState() detailState {
+	if err := p.diffErr.Get(); err != nil {
+		return detailState{err: err}
+	}
+	if d := p.diff.Get(); d != nil {
+		return detailState{diff: d}
+	}
+	_, ok := p.selectedVersion()
+	return detailState{selected: ok}
 }
 
 type pageData struct {
@@ -74,8 +144,10 @@ type pageData struct {
 
 func (u *UI) reload(p *page) {
 	p.gen++
-	p.loading, p.err, p.stale = true, nil, false
-	gen, root, path := p.gen, u.h.RootDir(), p.path
+	p.loading.Set(true)
+	p.err.Set(nil)
+	p.stale.Set(false)
+	gen, root, path := p.gen, u.h.RootDir(), p.path.Peek()
 	open := u.h.Buffer(path) != nil
 	applog.Go(func() {
 		var d pageData
@@ -98,53 +170,68 @@ func (u *UI) reload(p *page) {
 }
 
 func (u *UI) loadedPage(p *page, d pageData, err error) {
-	p.loading = false
 	if err != nil {
-		p.err = err
+		p.err.Set(err)
+		p.loading.Set(false)
 		return
 	}
-	var keep string
-	if v, ok := p.selectedVersion(); ok {
-		keep = v.Hash
-	}
-	p.versions, p.deleted = d.versions, d.deleted
-	p.disk = editor.NewBuffer(d.disk)
-	p.disk.SetLanguage(u.h.Language(p.path, d.disk))
-	p.selected = -1
-	for i, v := range p.versions {
+	keep := p.selectedHash()
+	disk := editor.NewBuffer(d.disk)
+	disk.SetLanguage(u.h.Language(p.path.Peek(), d.disk))
+	selected := ""
+	for _, v := range d.versions {
 		if v.Hash == keep {
-			p.selected = i
+			selected = versionKey(v)
 		}
 	}
-	if p.selected < 0 && len(p.versions) > 0 {
-		p.selected = 0
+	if selected == "" && len(d.versions) > 0 {
+		selected = versionKey(d.versions[0])
 	}
-	if v, ok := p.selectedVersion(); !ok || v.Hash != keep {
-		p.wantHash, p.loaded, p.diff = "", false, nil
-	}
+	p.deleted.Set(d.deleted)
+	p.disk.Set(disk)
+	p.versions.Set(d.versions)
+	p.selected.Set(selected)
+	p.loading.Set(false)
 }
 
 func (u *UI) current(p *page) *editor.Buffer {
-	if buf := u.h.Buffer(p.path); buf != nil {
+	if buf := u.h.Buffer(p.path.Get()); buf != nil {
 		return buf
 	}
-	return p.disk
+	return p.disk.Get()
 }
 
-func (u *UI) syncSelection(p *page) {
-	v, ok := p.selectedVersion()
-	if !ok {
+func (u *UI) syncSelection(p *page, hash string) {
+	if hash == p.wantHash {
 		return
 	}
-	if v.Hash != p.wantHash {
-		p.wantHash, p.loaded, p.diff, p.diffErr = v.Hash, false, nil, nil
-		u.loadVersion(p, v.Hash)
+	p.wantHash = hash
+	p.loaded.Set(false)
+	p.diff.Set(nil)
+	p.diffErr.Set(nil)
+	if hash != "" {
+		u.loadVersion(p, hash)
 	}
-	if cur := u.current(p); p.loaded && cur != nil && (p.diff == nil || p.diff.New != cur) {
-		old := editor.NewBuffer(p.oldText)
-		old.SetLanguage(u.h.Language(p.path, p.oldText))
-		p.diff = &editor.DiffState{Old: old, New: cur}
+}
+
+func (u *UI) retryVersion(p *page) {
+	p.wantHash = ""
+	u.syncSelection(p, p.selectedHash())
+}
+
+type diffSource struct {
+	cur    *editor.Buffer
+	loaded bool
+	diff   *editor.DiffState
+}
+
+func (u *UI) syncDiff(p *page, src diffSource) {
+	if !src.loaded || src.cur == nil || (src.diff != nil && src.diff.New == src.cur) {
+		return
 	}
+	old := editor.NewBuffer(p.oldText)
+	old.SetLanguage(u.h.Language(p.path.Peek(), p.oldText))
+	p.diff.Set(&editor.DiffState{Old: old, New: src.cur})
 }
 
 func (u *UI) loadVersion(p *page, hash string) {
@@ -155,99 +242,119 @@ func (u *UI) loadVersion(p *page, hash string) {
 				return
 			}
 			if err != nil {
-				p.diffErr = err
+				p.diffErr.Set(err)
 				return
 			}
-			p.oldText, p.loaded = string(data), true
+			p.oldText = string(data)
+			p.loaded.Set(true)
 		})
 	})
 }
 
-func (u *UI) pageView(c *ui.Context, p *page) {
-	if p.stale {
-		u.reload(p)
-	}
-	pal := token.Of(c)
-	ui.Column(c).Fill().Background(pal.Layer.Editor).Children(func() {
-		switch {
-		case p.err != nil:
-			detail.Failed(c, "Cannot load history", p.err, func() { u.reload(p) })
-		case p.loading && len(p.versions) == 0:
-			detail.Loading(c, "Loading history...")
-		case len(p.versions) == 0:
-			detail.Centered(c, func() {
-				feedback.Empty(c, feedback.EmptyOptions{Icon: icons.History, Title: "No history yet", Message: emptyMessage})
-			})
-		default:
-			ui.Split(c, &u.split, func() { u.versionList(c, p) }, func() { u.detail(c, p) }).SplitReset(listWidth).Fill()
+func (u *UI) pageView(p *page) {
+	ui.Watch(p.stale.Get, func(stale, _ bool) {
+		if stale {
+			u.reload(p)
 		}
+	})
+	ui.Watch(p.selectedHash, func(hash, _ string) { u.syncSelection(p, hash) })
+	ui.Watch(func() diffSource {
+		return diffSource{cur: u.current(p), loaded: p.loaded.Get(), diff: p.diff.Get()}
+	}, func(src, _ diffSource) { u.syncDiff(p, src) })
+	pal := token.Of()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Layer.Editor)).Children(func() {
+		ui.DynamicOn(p.state, func(st pageState) {
+			switch st.kind {
+			case pageFailed:
+				detail.Failed("Cannot load history", st.err, func() { u.reload(p) })
+			case pageLoading:
+				detail.Loading("Loading history...")
+			case pageEmpty:
+				detail.Centered(func() {
+					feedback.Empty(feedback.EmptyOptions{Icon: icons.History, Title: "No history yet", Message: emptyMessage})
+				})
+			default:
+				ui.Split(u.split, func() { u.versionList(p) }, func() { u.detail(p) }).Reset(listWidth).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}
+		})
 	})
 }
 
-func (u *UI) versionList(c *ui.Context, p *page) {
-	pal := token.Of(c)
-	now := u.now()
-	ui.Column(c).Fill().Background(pal.Layer.SideBar).Children(func() {
-		pane.ViewTitle(c, "Versions", pane.TitleOptions{})
-		list.View(c, &p.list, len(p.versions), list.ViewOptions{Label: "Versions", RowLabel: p.rowLabel}, func(i int) list.Item {
-			v := p.versions[i]
+func (u *UI) versionList(p *page) {
+	pal := token.Of()
+	rows := ui.NewMemoFunc(func() []versionRow {
+		now := u.now()
+		vs := p.versions.Get()
+		out := make([]versionRow, len(vs))
+		for i, v := range vs {
+			out[i] = versionRow{Version: v, now: now}
+		}
+		return out
+	}, nil)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Layer.SideBar)).Children(func() {
+		pane.ViewTitle("Versions", pane.TitleOptions{})
+		key := func(r versionRow) string { return versionKey(r.Version) }
+		list.View(rows, key, list.ViewOptions[versionRow, string]{Label: "Versions", RowLabel: rowLabel, Select: p.selected}, func(r versionRow) list.Item {
 			it := list.Item{
-				Label:       absoluteTime(now, v.Time),
-				Description: relativeTime(now, v.Time) + "  " + formatSize(v.Size),
+				Label:       absoluteTime(r.now, r.Time),
+				Description: relativeTime(r.now, r.Time) + "  " + formatSize(r.Size),
 				Icon:        icons.History,
 			}
-			if v.Label != "" {
-				it.Trailing = func(c *ui.Context) { badge.Tag(c, v.Label, badge.TagOptions{Tone: token.ToneInfo}) }
+			if r.Label != "" {
+				it.Trailing = func() { badge.Tag(r.Label, badge.TagOptions{Tone: token.ToneInfo}) }
 			}
 			return it
 		})
 	})
 }
 
-func (u *UI) detail(c *ui.Context, p *page) {
-	u.syncSelection(p)
-	ui.Column(c).Fill().Children(func() {
-		u.toolbar(c, p)
-		switch {
-		case p.diffErr != nil:
-			detail.Failed(c, "Cannot read this version", p.diffErr, func() { p.wantHash = "" })
-		case p.diff != nil:
-			u.h.ConfigureDiff(p.diff, p.path)
-			editor.DiffView(c, p.diff).Grow(1).FillWidth()
-		case p.selected < 0:
-			detail.Centered(c, func() {
-				feedback.Empty(c, feedback.EmptyOptions{Title: "Select a version", Message: selectMessage})
-			})
-		default:
-			detail.Loading(c, "Loading version...")
-		}
+func (u *UI) detail(p *page) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		u.toolbar(p)
+		ui.DynamicOn(p.detailState, func(st detailState) {
+			switch {
+			case st.err != nil:
+				detail.Failed("Cannot read this version", st.err, func() { u.retryVersion(p) })
+			case st.diff != nil:
+				u.h.ConfigureDiff(st.diff, p.path.Peek())
+				editor.DiffView(st.diff).Style(s.Grow(1), s.Width(s.Fill))
+			case !st.selected:
+				detail.Centered(func() {
+					feedback.Empty(feedback.EmptyOptions{Title: "Select a version", Message: selectMessage})
+				})
+			default:
+				detail.Loading("Loading version...")
+			}
+		})
 	})
 }
 
-func (u *UI) toolbar(c *ui.Context, p *page) {
-	pal := token.Of(c)
-	v, ok := p.selectedVersion()
-	ready := ok && p.loaded
-	ui.Row(c).Height(token.ViewTitleHeight.Px()).Shrink(0).FillWidth().Padding(0, token.PadRow.Px(), 0, token.PadView.Px()).Gap(token.GapControl.Px()).
-		AlignItems(ui.Center).Background(pal.Layer.Panel).BorderWidth(0, 0, token.BorderWidth.Px(), 0).BorderColor(pal.Border.Default).
+func (u *UI) toolbar(p *page) {
+	pal := token.Of()
+	notReady := func() bool {
+		_, ok := p.selectedVersion()
+		return !ok || !p.loaded.Get()
+	}
+	title := func() string {
+		v, ok := p.selectedVersion()
+		if !ok {
+			return "No version selected"
+		}
+		return filepath.Base(p.path.Get()) + " at " + absoluteTime(u.now(), v.Time)
+	}
+	ui.Row().Style(s.Height(token.ViewTitleHeight.Px()), s.NoShrink(true), s.Width(s.Fill), s.Padding(0, token.PadRow.Px(), 0, token.PadView.Px()), s.Gap(token.GapControl.Px()), s.Align(s.Center), s.Background(pal.Layer.Panel), s.BorderColor(pal.Border.Default), s.BorderWidth(0, 0, token.BorderWidth.Px(), 0)).
 		Role(ui.RoleToolbar).Label("Version actions").Children(func() {
-		title := "No version selected"
-		if ok {
-			title = filepath.Base(p.path) + " at " + absoluteTime(u.now(), v.Time)
-		}
-		design.Text(c, title, token.TextStrong).SingleLine().Grow(1).MinWidth(0)
-		if p.deleted {
-			badge.Tag(c, "File deleted", badge.TagOptions{Tone: token.ToneWarning})
-		}
-		if action.Button(c, revertLabel, action.ButtonOptions{Small: true, Disabled: !ready}).Clicked() {
-			u.revert(p)
-		}
-		if action.Button(c, "Copy", action.ButtonOptions{Variant: action.Ghost, Small: true, Disabled: !ready}).Clicked() {
+		design.Text(title, token.TextStrong).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Show(p.deleted, func() {
+			badge.Tag("File deleted", badge.TagOptions{Tone: token.ToneWarning})
+		})
+		action.Button(revertLabel, action.ButtonOptions{Small: true, Disabled: notReady}).OnClick(func() { u.revert(p) })
+		action.Button("Copy", action.ButtonOptions{Variant: action.Ghost, Small: true, Disabled: notReady}).OnClick(func() {
 			u.copyText(p.oldText)
 			u.h.Notify("Copied the version text")
-		}
-		if action.Button(c, "Put Label...", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Label the Current Text"}).Clicked() {
-			u.PutLabel(p.path)
-		}
+		})
+		action.Button("Put Label...", action.ButtonOptions{Variant: action.Ghost, Small: true, Tooltip: "Label the Current Text"}).OnClick(func() {
+			u.PutLabel(p.path.Peek())
+		})
 	})
 }

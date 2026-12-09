@@ -2,8 +2,8 @@ package prui
 
 import (
 	"context"
-	"time"
 
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo"
@@ -55,14 +55,9 @@ type Local interface {
 }
 
 type Env struct {
-	Token      func(ctx context.Context, host string) (string, error)
-	NewBackend func(host, token string) Backend
-	OpenLocal  func(ctx context.Context, dir string) (Local, error)
-	Checkout   func(ctx context.Context, dir string, number int) error
-	Confirm    func(win *mygo.Window, opts ConfirmOptions) bool
-	Now        func() time.Time
-	OpenURL    func(url string) error
-	CopyText   func(text string)
+	ghshared.Env[Backend, Local]
+	Checkout func(ctx context.Context, dir string, number int) error
+	Confirm  func(win *mygo.Window, opts ConfirmOptions) bool
 }
 
 type ConfirmOptions struct {

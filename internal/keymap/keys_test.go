@@ -179,13 +179,13 @@ func TestStrokeForFallsBackToPhysicalKey(t *testing.T) {
 		ev   ui.InputEvent
 		want Stroke
 	}{
-		{"cyrillic s with cmd", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyS, Mods: ui.Super}, Stroke{Mods: ui.Super, Key: ui.KeyS}},
-		{"greek p with cmd and shift", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyP, Mods: ui.Super | ui.Shift}, Stroke{Mods: ui.Super | ui.Shift, Key: ui.KeyP}},
-		{"hebrew c with ctrl", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyC, Mods: ui.Ctrl}, Stroke{Mods: ui.Ctrl, Key: ui.KeyC}},
-		{"arabic k with alt", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyK, Mods: ui.Alt}, Stroke{Mods: ui.Alt, Key: ui.KeyK}},
-		{"typing without modifiers stays text", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyS}, Stroke{Mods: 0, Key: ui.KeyUnknown}},
-		{"shift alone stays text", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyS, Mods: ui.Shift}, Stroke{Mods: ui.Shift, Key: ui.KeyUnknown}},
-		{"latin layout keeps the typed key", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, PhysicalKey: ui.KeyY, Mods: ui.Super}, Stroke{Mods: ui.Super, Key: ui.KeyZ}},
+		{"cyrillic s with cmd", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyS, Mods: ui.Super}, Stroke{Mods: ui.Super, Key: ui.KeyS}},
+		{"greek p with cmd and shift", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyP, Mods: ui.Super | ui.Shift}, Stroke{Mods: ui.Super | ui.Shift, Key: ui.KeyP}},
+		{"hebrew c with ctrl", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyC, Mods: ui.Ctrl}, Stroke{Mods: ui.Ctrl, Key: ui.KeyC}},
+		{"arabic k with alt", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyK, Mods: ui.Alt}, Stroke{Mods: ui.Alt, Key: ui.KeyK}},
+		{"typing without modifiers stays text", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyS}, Stroke{Mods: 0, Key: ui.KeyUnknown}},
+		{"shift alone stays text", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Physical: ui.KeyS, Mods: ui.Shift}, Stroke{Mods: ui.Shift, Key: ui.KeyUnknown}},
+		{"latin layout keeps the typed key", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Physical: ui.KeyY, Mods: ui.Super}, Stroke{Mods: ui.Super, Key: ui.KeyZ}},
 		{"no physical key reported", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Mods: ui.Super}, Stroke{Mods: ui.Super, Key: ui.KeyUnknown}},
 	}
 	for _, tt := range tests {
@@ -194,21 +194,21 @@ func TestStrokeForFallsBackToPhysicalKey(t *testing.T) {
 		}
 	}
 	km := New(Defaults(PresetVSCode), nil)
-	b, ok := km.Lookup(Chord{StrokeFor(ui.InputEvent{Key: ui.KeyUnknown, PhysicalKey: ui.KeyS, Mods: ui.Super})})
+	b, ok := km.Lookup(Chord{StrokeFor(ui.InputEvent{Key: ui.KeyUnknown, Physical: ui.KeyS, Mods: ui.Super})})
 	if !ok || b.Command != "workbench.action.files.save" {
 		t.Fatalf("Cmd+ы = %v %v, want Save", b, ok)
 	}
 }
 
 func TestKeyCodeDispatchUsesThePhysicalKey(t *testing.T) {
-	azerty := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, PhysicalKey: ui.KeyW, Mods: ui.Super}
+	azerty := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Physical: ui.KeyW, Mods: ui.Super}
 	if got, want := DispatchKeyCode.Stroke(azerty), (Stroke{Mods: ui.Super, Key: ui.KeyW}); got != want {
 		t.Errorf("keyCode: Stroke = %v, want %v", got, want)
 	}
 	if got, want := DispatchCode.Stroke(azerty), (Stroke{Mods: ui.Super, Key: ui.KeyZ}); got != want {
 		t.Errorf("code: Stroke = %v, want %v", got, want)
 	}
-	plain := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, PhysicalKey: ui.KeyW}
+	plain := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Physical: ui.KeyW}
 	if got, want := DispatchKeyCode.Stroke(plain), (Stroke{Mods: 0, Key: ui.KeyZ}); got != want {
 		t.Errorf("keyCode without modifiers: Stroke = %v, want %v", got, want)
 	}

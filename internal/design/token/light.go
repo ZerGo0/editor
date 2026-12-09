@@ -1,9 +1,9 @@
 package token
 
-import "github.com/egoist/mygo/ui"
+import s "github.com/egoist/mygo/style"
 
 func lightPalette() Palette {
-	h := ui.Hex
+	h := s.Hex
 	return Palette{
 		Layer: Layers{
 			TitleBar:      h("#F8F8F8"),

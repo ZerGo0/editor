@@ -142,7 +142,7 @@ func expandFolderAction(dir string) latencyAction {
 
 func openSourceControlAction() latencyAction {
 	return latencyAction{
-		Owner: qa.OwnerGit,
+		Owner: qa.OwnerGit, IdleFrames: blinkFramesPerSec,
 		Reset: func(q *QAApp, d DemoProject, i int) {
 			menuOrFail(q, viewMenu, "Explorer")
 			q.Settle()

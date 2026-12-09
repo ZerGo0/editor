@@ -132,8 +132,8 @@ func touchesConfig(events []mygo.FileEvent) bool {
 
 func (a *App) applyDiffSettings() {
 	mode, _ := git.ParseWhitespaceMode(a.settings.String(settings.DiffIgnoreWhitespace))
-	diffmode.Session.Whitespace = mode
-	diffmode.Session.ShowMoves = a.settings.Bool(settings.DiffShowMoves)
+	diffmode.Session.Whitespace.Set(mode)
+	diffmode.Session.ShowMoves.Set(a.settings.Bool(settings.DiffShowMoves))
 }
 
 func (a *App) settingsChanged() {
@@ -142,4 +142,5 @@ func (a *App) settingsChanged() {
 	for _, pw := range a.projects {
 		pw.ws.Update(pw.ws.SettingsChanged)
 	}
+	a.updateHome(func() { a.home.config.Update(func(n int) int { return n + 1 }) })
 }

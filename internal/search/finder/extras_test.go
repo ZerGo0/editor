@@ -20,9 +20,9 @@ func TestPreviewToggleShowsSelectedMatch(t *testing.T) {
 		t.Fatal("the toggle did not turn the preview on")
 	}
 	f.settle()
-	st := f.dialog.preview.st
+	st := f.dialog.preview.st.Peek()
 	if st == nil {
-		t.Fatalf("no preview editor: %q loading %v", f.dialog.preview.message, f.dialog.preview.pending)
+		t.Fatalf("no preview editor: %q loading %v", f.dialog.preview.message.Peek(), f.dialog.preview.pending.Peek())
 	}
 	if got := st.SelectedText(); got != "needle here" {
 		t.Fatalf("preview selects %q; want the match", got)
@@ -45,26 +45,26 @@ func TestPreviewToggleShowsSelectedMatch(t *testing.T) {
 
 func TestPreviewFollowsSelectionAndShowsFilesWithoutRange(t *testing.T) {
 	f := newFixture(t, demoProject)
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.recents = []string{f.path("main.go"), f.path("docs/readme.md")}
 	f.open(TabFiles, "")
 	f.settle()
-	if f.dialog.preview.st == nil || !strings.Contains(f.dialog.preview.st.Buffer.String(), "package main") {
+	if f.dialog.preview.st.Peek() == nil || !strings.Contains(f.dialog.preview.st.Peek().Buffer.String(), "package main") {
 		t.Fatalf("preview of the first file: %+v", f.dialog.preview)
 	}
 	f.key(0, ui.KeyDown)
-	if f.dialog.preview.st == nil || !strings.Contains(f.dialog.preview.st.Buffer.String(), "# Title") {
+	if f.dialog.preview.st.Peek() == nil || !strings.Contains(f.dialog.preview.st.Peek().Buffer.String(), "# Title") {
 		t.Fatal("the preview does not follow the selection")
 	}
 }
 
 func TestPreviewReportsBinaryFiles(t *testing.T) {
 	f := newFixture(t, map[string]string{"blob.bin": "a\x00b"})
-	f.dialog.st.Preview = true
+	f.dialog.st.preview.Set(true)
 	f.recents = []string{f.path("blob.bin")}
 	f.open(TabFiles, "")
 	f.settle()
-	if f.dialog.preview.st != nil || f.dialog.preview.message != msgBinary {
+	if f.dialog.preview.st.Peek() != nil || f.dialog.preview.message.Peek() != msgBinary {
 		t.Fatalf("binary preview: %+v", f.dialog.preview)
 	}
 }
@@ -113,7 +113,7 @@ func TestFileTypeFilterNarrowsFilesAndText(t *testing.T) {
 		t.Fatalf("files %v", f.labels())
 	}
 	f.click(filterLabel)
-	if _, ok := f.tt.Access(allTypesLabel); !ok {
+	if _, ok := f.tt.AccessNamed(allTypesLabel); !ok {
 		t.Fatal("the filter menu has no All File Types item")
 	}
 	f.click("Markdown")
@@ -192,13 +192,13 @@ func TestFindWindowGroupsByFileAndOpensMatch(t *testing.T) {
 	f.click(findWindowLabel)
 	f.find.Show(f.found[0])
 	f.settle()
-	if f.find.Count() != 2 || len(f.find.rows) != 4 {
-		t.Fatalf("count %d rows %d; want two files with one match each", f.find.Count(), len(f.find.rows))
+	if f.find.Count() != 2 || len(f.find.rows.Peek()) != 4 {
+		t.Fatalf("count %d rows %d; want two files with one match each", f.find.Count(), len(f.find.rows.Peek()))
 	}
 	f.tt.Frame()
 	f.click("readme.md")
-	if len(f.find.rows) != 3 {
-		t.Fatalf("collapsing a file left %d rows", len(f.find.rows))
+	if len(f.find.rows.Peek()) != 3 {
+		t.Fatalf("collapsing a file left %d rows", len(f.find.rows.Peek()))
 	}
 	f.find.setAllCollapsed(false)
 	f.opened = nil

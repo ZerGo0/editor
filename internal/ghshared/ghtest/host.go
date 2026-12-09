@@ -30,8 +30,9 @@ type FakeHost struct {
 	Path     string
 	State    *editor.State
 	Updates  chan func()
-	Views    map[string]func(*ui.Context)
+	Views    map[string]func()
 	Titles   map[string]string
+	Buffers  map[string]*editor.Buffer
 	Opened   []string
 	Closed   []string
 	Notices  []string
@@ -40,7 +41,7 @@ type FakeHost struct {
 }
 
 func NewFakeHost(root, userData string) *FakeHost {
-	return &FakeHost{Root: root, UserData: userData, Updates: make(chan func(), updateBuffer), Views: map[string]func(*ui.Context){}, Titles: map[string]string{}}
+	return &FakeHost{Root: root, UserData: userData, Updates: make(chan func(), updateBuffer), Views: map[string]func(){}, Titles: map[string]string{}, Buffers: map[string]*editor.Buffer{}}
 }
 
 func (h *FakeHost) RootDir() string                          { return h.Root }
@@ -50,7 +51,7 @@ func (h *FakeHost) OpenAt(string, int, int)                  {}
 func (h *FakeHost) CloseView(id string)                      { h.Closed = append(h.Closed, id) }
 func (h *FakeHost) Notify(text string)                       { h.Notices = append(h.Notices, text) }
 func (h *FakeHost) SaveAllFiles() bool                       { return true }
-func (h *FakeHost) Buffer(string) *editor.Buffer             { return nil }
+func (h *FakeHost) Buffer(path string) *editor.Buffer        { return h.Buffers[path] }
 func (h *FakeHost) ActivePath() string                       { return h.Path }
 func (h *FakeHost) ActiveEditor() *editor.State              { return h.State }
 func (h *FakeHost) UserDataDir() string                      { return h.UserData }
@@ -58,7 +59,7 @@ func (h *FakeHost) Language(string, string) *editor.Language { return nil }
 func (h *FakeHost) ConfigureEditor(*editor.State, string)    {}
 func (h *FakeHost) ConfigureDiff(*editor.DiffState, string)  {}
 
-func (h *FakeHost) OpenView(id, title string, view func(*ui.Context)) {
+func (h *FakeHost) OpenView(id, title string, view func()) {
 	h.Opened = append(h.Opened, id)
 	h.Views[id] = view
 	h.Titles[id] = title
@@ -81,6 +82,30 @@ func (h *FakeHost) Pump(t *testing.T, done func() bool) {
 			fn()
 		case <-deadline:
 			t.Fatal("timed out waiting for the background work")
+		}
+	}
+}
+
+func (h *FakeHost) PumpFailure(t *testing.T, busy *ui.Signal[string]) {
+	t.Helper()
+	h.Pump(t, func() bool { return busy.Peek() == "" && h.LastError() != "" })
+}
+
+func PumpLoaded[T, M any](t *testing.T, h *FakeHost, section func() *ghshared.Section[T, M]) {
+	t.Helper()
+	h.Pump(t, func() bool {
+		s := section()
+		return s != nil && s.Data.Peek().Loaded
+	})
+}
+
+func (h *FakeHost) Flush() {
+	for {
+		select {
+		case fn := <-h.Updates:
+			fn()
+		default:
+			return
 		}
 	}
 }
@@ -128,5 +153,5 @@ func (h *FakeHost) LastNotice() string {
 func Start[C any](t *testing.T, h *FakeHost, s *ghshared.Session[C]) {
 	t.Helper()
 	t.Cleanup(s.Close)
-	h.Pump(t, func() bool { return s.Phase != ghshared.PhaseLoading })
+	h.Pump(t, func() bool { return s.Phase() != ghshared.PhaseLoading })
 }

@@ -186,9 +186,7 @@ func (w *Workspace) historyMenu(m *ui.Menu, back bool) {
 		if dir := w.rel(filepath.Dir(l.Path)); onDisk(l.Path) && dir != "." {
 			item.Trailing(dir)
 		}
-		if item.Chosen() {
-			w.navigate(back, i+1)
-		}
+		item.OnClick(func() { w.navigate(back, i+1) })
 	}
 }
 

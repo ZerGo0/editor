@@ -23,7 +23,13 @@ func (r *fakeRepo) setRemotes(g *Git, remotes ...git.Remote) {
 	r.mu.Lock()
 	r.remotes = remotes
 	r.mu.Unlock()
-	g.snap.remotes = remotes
+	setSnapshot(g, func(s *snapshot) { s.remotes = remotes })
+}
+
+func setSnapshot(g *Git, edit func(*snapshot)) {
+	snap := g.snap.Peek()
+	edit(&snap)
+	g.snap.Set(snap)
 }
 
 func aheadStatus(ahead, behind int) *git.Status {
@@ -48,7 +54,7 @@ func TestFetchHonoursRemoteCount(t *testing.T) {
 	r.setRemotes(g, git.Remote{Name: "fork", FetchURL: "f"}, originRemote)
 	g.Run("git.fetch")
 	got := g.picker
-	if !got.open || got.placeholder != "Select a remote to fetch" || len(got.choices) != 3 || got.choices[0].label != "origin" || got.choices[2].label != "Fetch all remotes" {
+	if !got.open.Peek() || got.placeholder != "Select a remote to fetch" || len(got.choices) != 3 || got.choices[0].label != "origin" || got.choices[2].label != "Fetch all remotes" {
 		t.Fatalf("picker = %+v", got)
 	}
 	got.choices[2].run()
@@ -63,7 +69,7 @@ func TestPullUsesUpstreamAndWarnsWithoutRemotes(t *testing.T) {
 	if !slices.Contains(h.notes, noRemotesToPull) {
 		t.Fatalf("notes %v", h.notes)
 	}
-	g.snap.remotes = []git.Remote{originRemote}
+	setSnapshot(g, func(s *snapshot) { s.remotes = []git.Remote{originRemote} })
 	g.Run("git.pullRebase")
 	h.drain(t, func() bool { return r.called("pull") })
 	if got := r.pulled; !got.Rebase || !got.Tags || got.Remote != "origin" || got.Branch != "main" || got.FFOnly {
@@ -109,7 +115,7 @@ func TestSyncConfirmsAndPushesOnlyWhenAhead(t *testing.T) {
 	if r.called("push") || h.questions()[0] != "This action will pull and push commits from and to \"origin/main\"." {
 		t.Fatalf("sync behind only: %v %v", h.questions(), r.calls)
 	}
-	g.snap.status = aheadStatus(3, 2)
+	setSnapshot(g, func(s *snapshot) { s.status = aheadStatus(3, 2) })
 	g.SetSettings(Settings{ConfirmSync: false, PullTags: true})
 	g.Run("git.sync")
 	h.drain(t, func() bool { return r.called("push") })
@@ -135,7 +141,7 @@ func TestPushPublishPromptAndDontAskAgain(t *testing.T) {
 	r.pushErr = fmt.Errorf("%w: boom", git.ErrNoUpstream)
 	h.choice = confirmNeverAgain
 	g.Run("git.push")
-	h.drain(t, func() bool { return r.callCount("push") == 2 && g.busy == "" })
+	h.drain(t, func() bool { return r.callCount("push") == 2 && g.busy.Peek() == "" })
 	if !r.pushed.SetUpstream || r.pushed.Remote != "origin" || r.pushed.Branch != "feature" {
 		t.Fatalf("publish push = %+v", r.pushed)
 	}
@@ -169,6 +175,11 @@ func TestPushWithoutRemotesOffersAddRemote(t *testing.T) {
 	}
 }
 
+func (h *fakeHost) drainPush(t *testing.T, g *Git, r *fakeRepo) {
+	t.Helper()
+	h.drain(t, func() bool { return r.called("push") && g.busy.Peek() == "" })
+}
+
 func TestForcePushFollowsSettings(t *testing.T) {
 	g, h, r := remoteGit(t, aheadStatus(1, 0), originRemote)
 	g.Run("git.pushForce")
@@ -180,7 +191,7 @@ func TestForcePushFollowsSettings(t *testing.T) {
 	g.SetSettings(s)
 	h.choice = confirmNeverAgain
 	g.Run("git.pushForce")
-	h.drain(t, func() bool { return r.called("push") && g.busy == "" })
+	h.drainPush(t, g, r)
 	if r.pushed.Force != git.ForceWithLeaseIfIncludes || h.setting[settings.GitConfirmForcePush] != false {
 		t.Fatalf("push = %+v settings %v", r.pushed, h.setting)
 	}
@@ -201,7 +212,7 @@ func TestPushToPicksRemoteAndTagsPush(t *testing.T) {
 		t.Fatalf("picker = %+v", p)
 	}
 	p.choices[1].run()
-	h.drain(t, func() bool { return r.called("push") && g.busy == "" })
+	h.drainPush(t, g, r)
 	if r.pushed.Remote != "fork" || r.pushed.Branch != "main" || r.pushed.SetUpstream {
 		t.Fatalf("push = %+v", r.pushed)
 	}
@@ -220,7 +231,7 @@ func TestPublishPicksRemoteWhenSeveral(t *testing.T) {
 	if !r.pushed.SetUpstream || r.pushed.Remote != "origin" || r.pushed.Branch != "feature" {
 		t.Fatalf("push = %+v", r.pushed)
 	}
-	g.snap.remotes = append(g.snap.remotes, git.Remote{Name: "fork", PushURL: "f"})
+	setSnapshot(g, func(s *snapshot) { s.remotes = append(slices.Clone(s.remotes), git.Remote{Name: "fork", PushURL: "f"}) })
 	g.Run("git.publish")
 	if g.picker.placeholder != "Pick a remote to publish the branch \"feature\" to:" {
 		t.Fatalf("picker = %+v", g.picker)
@@ -246,7 +257,7 @@ func TestStatusBarTexts(t *testing.T) {
 		{2, 0, "Push 2 commits to origin/main"},
 		{2, 3, "Pull 3 and push 2 commits between origin/main"},
 	} {
-		g.snap.status = aheadStatus(c.ahead, c.behind)
+		setSnapshot(g, func(s *snapshot) { s.status = aheadStatus(c.ahead, c.behind) })
 		if got := g.syncTooltip(); got != c.want {
 			t.Fatalf("tooltip(%d,%d) = %q, want %q", c.ahead, c.behind, got, c.want)
 		}
@@ -254,4 +265,16 @@ func TestStatusBarTexts(t *testing.T) {
 	if got := g.statusTooltip("x"); got == "x" {
 		t.Fatalf("tooltip has no provider prefix: %q", got)
 	}
+}
+
+func TestFetchRemotePickerShowsAndRuns(t *testing.T) {
+	g, h, r := remoteGit(t, aheadStatus(0, 0))
+	r.setRemotes(g, git.Remote{Name: "fork", FetchURL: "f"}, originRemote)
+	tt := newTester(g, func() {})
+	g.Run("git.fetch")
+	tt.Frame()
+	if err := tt.Click("Fetch all remotes"); err != nil {
+		t.Fatalf("the remote picker is not shown: %v; texts %q", err, tt.Texts())
+	}
+	h.drain(t, func() bool { return r.called("fetch all prune false") && g.remoteTask() == nil })
 }

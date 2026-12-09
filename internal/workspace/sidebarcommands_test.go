@@ -22,22 +22,22 @@ func TestCloseSidebarAndRunCommandsFollowTheContext(t *testing.T) {
 		&command.Command{ID: toggleSidebarID, Run: func(*mygo.Window) { w.ToggleSidebar() }},
 	)
 	w = newTestWorkspace(t, t.TempDir(), env, session.Project{})
-	if !w.whenContext(nil)[sideBarVisibleK].(bool) {
+	if !w.whenContext()[sideBarVisibleK].(bool) {
 		t.Fatal("the side bar starts hidden")
 	}
 	w.run(command.SequenceID([]string{closeSidebarID, unknownPanelID}))
 	w.runPendingUpdates()
-	if !w.sidebarHidden || w.whenContext(nil)[sideBarVisibleK].(bool) {
+	if !w.sidebarHidden.Peek() || w.whenContext()[sideBarVisibleK].(bool) {
 		t.Fatal("closing the side bar left it visible")
 	}
 	w.run(closeSidebarID)
 	w.runPendingUpdates()
-	if !w.sidebarHidden {
+	if !w.sidebarHidden.Peek() {
 		t.Fatal("closing a hidden side bar must keep it hidden")
 	}
 	w.run(command.SequenceID([]string{unknownPanelID, toggleSidebarID}))
 	w.runPendingUpdates()
-	if w.sidebarHidden {
+	if w.sidebarHidden.Peek() {
 		t.Fatal("the toggle after an unknown command did not run")
 	}
 }
@@ -51,7 +51,8 @@ func TestActiveViewIDAndSourceControlFocus(t *testing.T) {
 	if got := w.ActiveViewID(); got != "git-diff:1" {
 		t.Errorf("ActiveViewID = %q, want git-diff:1", got)
 	}
-	w.tools.side, w.focus.side = SourceControlView, true
+	w.tools.side.Set(SourceControlView)
+	w.focus.side = true
 	if !w.SourceControlFocused() {
 		t.Error("SourceControlFocused is false with the changes list focused")
 	}

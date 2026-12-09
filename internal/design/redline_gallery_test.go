@@ -12,6 +12,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/redline"
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,11 +38,11 @@ var redlineThemes = []struct {
 }{
 	{"dark", token.Dark},
 	{"light", token.Light},
-	{"dark-hc", func() *token.Palette { return token.For(true, ui.Transparent, true) }},
-	{"light-hc", func() *token.Palette { return token.For(false, ui.Transparent, true) }},
+	{"dark-hc", func() *token.Palette { return token.For(true, s.Transparent, true) }},
+	{"light-hc", func() *token.Palette { return token.For(false, s.Transparent, true) }},
 }
 
-var redlineRoles = map[ui.Role]string{
+var redlineRoles = map[ui.AccessRole]string{
 	ui.RoleGroup: "group", ui.RoleText: "text", ui.RoleButton: "button", ui.RoleLink: "link",
 	ui.RoleCheckBox: "checkBox", ui.RoleRadio: "radio", ui.RoleSwitch: "switch", ui.RoleSlider: "slider",
 	ui.RoleProgress: "progress", ui.RoleTextField: "textField", ui.RoleImage: "image", ui.RoleList: "list",
@@ -55,7 +56,7 @@ var redlineRoles = map[ui.Role]string{
 	ui.RoleListBox: "listBox", ui.RoleOption: "option", ui.RoleTabPanel: "tabPanel",
 }
 
-func redlineRole(r ui.Role) string {
+func redlineRole(r ui.AccessRole) string {
 	if name, ok := redlineRoles[r]; ok {
 		return name
 	}
@@ -145,10 +146,10 @@ func sweepPointerStates(t *testing.T, tt *ui.Tester, view string, allow *redline
 		if !stateRoles[b.Role] || b.Disabled {
 			continue
 		}
-		x, y := float32(b.Rect.CenterX()), float32(b.Rect.CenterY())
-		tt.Move(x, y)
+		at := ui.Point{X: float32(b.Rect.CenterX()), Y: float32(b.Rect.CenterY())}
+		tt.MoveTo(at)
 		checkRedlines(t, analyzeState(t, tt, b, view+"-hover-"+slug(b.Label), scale), allow)
-		tt.Press(x, y)
+		tt.Press(at, 0)
 		checkRedlines(t, analyzeState(t, tt, b, view+"-pressed-"+slug(b.Label), scale), allow)
 		tt.CancelPress()
 	}
@@ -159,12 +160,12 @@ func sweepFocusStates(t *testing.T, tt *ui.Tester, view string, allow *redline.A
 	boxes := testerBoxes(tt)
 	for _, b := range slices.Backward(boxes) {
 		if stateRoles[b.Role] && !b.Disabled {
-			tt.Press(float32(b.Rect.CenterX()), float32(b.Rect.CenterY()))
+			tt.Press(ui.Point{X: float32(b.Rect.CenterX()), Y: float32(b.Rect.CenterY())}, 0)
 			tt.CancelPress()
 			break
 		}
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{})
 	seen := map[redline.Rect]bool{}
 	for range testerBoxes(tt) {
 		tt.Key(0, ui.KeyTab)
@@ -193,10 +194,10 @@ func TestGalleryRedlines(t *testing.T) {
 			t.Run(fmt.Sprintf("%s@%gx", th.name, scale), func(t *testing.T) {
 				t.Parallel()
 				view := fmt.Sprintf("gallery-%s@%gx", th.name, scale)
-				newTester := func(part func(c *ui.Context, g *gallery)) *ui.Tester {
+				newTester := func(part func(g *gallery)) *ui.Tester {
 					p, g := th.palette(), newGallery()
-					tt := ui.NewTester(func(c *ui.Context) {
-						ui.Themed(c.Key(th.name), p.Theme()).Fill().Background(p.Layer.SideBar).Children(func() { part(c, g) })
+					tt := ui.NewTester(func() {
+						ui.Themed(p.Theme()).Key(th.name).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Layer.SideBar)).Children(func() { part(g) })
 					}, redlineWidth, redlineHeight)
 					tt.SetScale(float32(scale))
 					tt.Frame()
@@ -204,17 +205,19 @@ func TestGalleryRedlines(t *testing.T) {
 				}
 				t.Run("static and focus", func(t *testing.T) {
 					t.Parallel()
+					ui.TakeTurn(t)
 					tt := newTester(galleryColumn)
 					checkRedlines(t, analyzeTester(t, tt, view, scale), allow)
 					sweepFocusStates(t, tt, view, allow, scale)
 				})
-				parts := []func(c *ui.Context, g *gallery){func(c *ui.Context, g *gallery) { galleryChrome(c, g) }}
+				parts := []func(g *gallery){func(g *gallery) { galleryChrome(g) }}
 				for _, section := range gallerySections {
-					parts = append(parts, func(c *ui.Context, g *gallery) { galleryBody(c, g, []func(c *ui.Context, g *gallery){section}) })
+					parts = append(parts, func(g *gallery) { galleryBody(g, []func(g *gallery){section}) })
 				}
 				for i, part := range parts {
 					t.Run(fmt.Sprintf("pointer-%d", i), func(t *testing.T) {
 						t.Parallel()
+						ui.TakeTurn(t)
 						sweepPointerStates(t, newTester(part), view, allow, scale)
 					})
 				}

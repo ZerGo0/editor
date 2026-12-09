@@ -1,29 +1,21 @@
 package finder
 
 import (
-	"time"
-
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/egoist/mygo/ui"
 )
 
-type delayedBusy struct {
-	since time.Time
-	on    bool
-}
-
-func (g *delayedBusy) visible(c *ui.Context, busy bool) bool {
-	if !busy {
-		g.on = false
-		return false
-	}
-	if !g.on {
-		g.on, g.since = true, c.Now()
-	}
-	left := token.SpinnerDelay - c.Now().Sub(g.since)
-	if left <= 0 {
-		return true
-	}
-	c.After(left)
-	return false
+func (d *Dialog) watchBusy() {
+	c := ui.Current()
+	stop := func() {}
+	ui.Watch(d.busy, func(busy, _ bool) {
+		stop()
+		stop = func() {}
+		if !busy {
+			d.showBusy.Set(false)
+			return
+		}
+		stop = c.After(token.SpinnerDelay, func() { d.showBusy.Set(true) })
+	})
+	ui.OnCleanup(func() { stop() })
 }

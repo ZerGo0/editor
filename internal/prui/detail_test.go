@@ -109,18 +109,14 @@ func TestDetailEmptyStates(t *testing.T) {
 func TestDetailAddComment(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
-	if a, ok := tt.AccessByRole(ui.RoleButton, "Add Comment"); !ok || !a.Disabled {
-		t.Fatalf("Add Comment must start disabled: %+v %v", a, ok)
-	}
-	d.draft = "  Thanks!  "
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return d.busy == "" && len(d.timeline) == 2 })
+	ghtest.MustBeDisabled(t, tt, "Add Comment")
+	ghtest.SubmitComment(t, tt, d.draft, "  Thanks!  ")
+	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && len(d.timeline) == 2 })
 	tt.Frame()
 	if hs.be.body != "Thanks!" {
 		t.Errorf("posted %q", hs.be.body)
 	}
-	if d.draft != "" {
+	if d.draft.Peek() != "" {
 		t.Error("draft kept after posting")
 	}
 	ghtest.MustHaveText(t, tt, "Thanks!")
@@ -130,12 +126,9 @@ func TestDetailCommentFailureShowsError(t *testing.T) {
 	hs := newHarness(t)
 	hs.be.errs["AddComment"] = errors.New("github: nope")
 	d, tt := hs.openDetail(t)
-	d.draft = "hello"
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return d.busy == "" && hs.h.LastError() != "" })
-	if !strings.Contains(hs.h.LastError(), "Cannot post comment") || d.draft != "hello" {
-		t.Errorf("error %q draft %q", hs.h.LastError(), d.draft)
+	ghtest.FailComment(t, hs.h, tt, d.draft, d.busy, "hello")
+	if !strings.Contains(hs.h.LastError(), "Cannot post comment") {
+		t.Errorf("error %q", hs.h.LastError())
 	}
 }
 
@@ -198,18 +191,18 @@ func TestMergeDialogConfirmsAndUsesMethod(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Merge")
 	ghtest.MustHaveText(t, tt, "Merge #12 into main", "Commit title (optional)", "Delete branch after merge")
-	hs.p.dialog.choice = 1
-	hs.p.dialog.checks[0].on = true
+	hs.p.dialog.Peek().choice.Set(1)
+	hs.p.dialog.Peek().checks[0].Set(true)
 	hs.setOK(false)
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return !hs.p.dialog.busy })
-	if hs.be.Count("Merge") != 0 || !hs.p.dialog.open {
+	hs.h.Pump(t, func() bool { return !hs.p.dialog.Peek().busy.Peek() })
+	if hs.be.Count("Merge") != 0 || !hs.dialogOpen() {
 		t.Fatal("merged without confirmation")
 	}
 	hs.setOK(true)
-	hs.p.dialog.body = "Because"
+	hs.p.dialog.Peek().body.Set("Because")
 	hs.p.submitDialog()
-	hs.h.Pump(t, func() bool { return hs.be.Count("DeleteBranch") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("DeleteBranch") == 1 && !hs.dialogOpen() })
 	if hs.be.merged != "12:squash" || hs.be.arg != "acme/widgets:feature" {
 		t.Errorf("merged %q arg %q", hs.be.merged, hs.be.arg)
 	}
@@ -220,7 +213,7 @@ func TestMergeDialogSendsCommitText(t *testing.T) {
 	hs := newHarness(t)
 	_, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Merge")
-	hs.p.dialog.body = "Message body"
+	hs.p.dialog.Peek().body.Set("Message body")
 	hs.p.submitDialog()
 	hs.h.Pump(t, func() bool { return hs.be.Count("Merge") == 1 })
 	hs.be.mu.Lock()
@@ -274,7 +267,7 @@ func TestMarkReadyForReview(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	ghtest.MustHaveText(t, tt, "Draft")
 	ghtest.MustClick(t, tt, "Mark Ready for Review")
-	hs.h.Pump(t, func() bool { return hs.be.Count("MarkReady") == 1 && d.busy == "" })
+	hs.h.Pump(t, func() bool { return hs.be.Count("MarkReady") == 1 && d.busy.Peek() == "" })
 	hs.h.Pump(t, func() bool { return !d.loading })
 }
 
@@ -284,7 +277,7 @@ func TestReviewDialogSubmitsApproval(t *testing.T) {
 	ghtest.MustClick(t, tt, "Approve")
 	ghtest.MustHaveText(t, tt, "Submit Review for #12", "Choice")
 	ghtest.MustClick(t, tt, "Submit Review")
-	hs.h.Pump(t, func() bool { return hs.be.Count("SubmitReview") == 1 && !hs.p.dialog.open })
+	hs.h.Pump(t, func() bool { return hs.be.Count("SubmitReview") == 1 && !hs.dialogOpen() })
 	if hs.be.submitted != "review-1:APPROVE:" {
 		t.Errorf("submitted %q", hs.be.submitted)
 	}
@@ -300,7 +293,7 @@ func TestReviewDialogRequiresBodyForChangesRequest(t *testing.T) {
 	if hs.be.Count("SubmitReview") != 0 {
 		t.Error("submitted without a body")
 	}
-	hs.p.dialog.body = "Please fix the tests"
+	hs.p.dialog.Peek().body.Set("Please fix the tests")
 	tt.Frame()
 	tt.Advance(time.Second)
 	ghtest.MustClick(t, tt, "Submit Review")
@@ -331,10 +324,10 @@ func TestReviewSubmitFailureStaysInDialog(t *testing.T) {
 	_, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Approve")
 	ghtest.MustClick(t, tt, "Submit Review")
-	hs.h.Pump(t, func() bool { return hs.p.dialog.err != "" && !hs.p.dialog.busy })
+	hs.h.Pump(t, func() bool { return hs.p.dialog.Peek().err.Peek() != "" && !hs.p.dialog.Peek().busy.Peek() })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Can not approve your own pull request")
-	if !hs.p.dialog.open {
+	if !hs.dialogOpen() {
 		t.Error("dialog closed after a failure")
 	}
 }
@@ -344,7 +337,7 @@ func TestDialogCancel(t *testing.T) {
 	_, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Approve")
 	ghtest.MustClick(t, tt, "Cancel")
-	if hs.p.dialog.open {
+	if hs.dialogOpen() {
 		t.Error("dialog still open")
 	}
 }
@@ -369,10 +362,11 @@ func TestDetailAutoRefreshWhenVisibleAndDue(t *testing.T) {
 	now := testNow
 	hs.p.env.Now = func() time.Time { return now }
 	d.loadedAt = now
+	d.touch()
 	tt.Frame()
 	base := hs.be.Count("Get")
 	now = now.Add(autoRefreshInterval + time.Second)
-	tt.Frame()
+	tt.Advance(autoRefreshInterval + time.Second)
 	hs.h.Pump(t, func() bool { return hs.be.Count("Get") > base })
 }
 

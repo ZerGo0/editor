@@ -19,12 +19,12 @@ const (
 )
 
 func TestHeaderTogglesAndMarksViewed(t *testing.T) {
-	open, viewed := true, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		Header(c, HeaderOptions{
-			Path: testPath, Status: token.GitModified, Adds: testAdds, Dels: testDels, Open: open, Viewed: viewed,
-			OnToggle: func() { open = !open },
-			OnViewed: func(on bool) { viewed = on },
+	open, viewed := ui.NewSignal(true), ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		Header(HeaderOptions{
+			Path: testPath, Status: token.GitModified, Adds: testAdds, Dels: testDels, Open: open.Get, Viewed: viewed.Get,
+			OnToggle: func() { open.Set(!open.Peek()) },
+			OnViewed: viewed.Set,
 		})
 	}, testWidth, testHeight)
 	for _, want := range []string{"widget.go", "internal/ui/", "+12", "-3"} {
@@ -32,17 +32,27 @@ func TestHeaderTogglesAndMarksViewed(t *testing.T) {
 			t.Errorf("no %q in %v", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("Collapse " + testPath); err != nil || open {
-		t.Fatalf("collapse: %v, open %v", err, open)
+	if err := tt.Click("Collapse " + testPath); err != nil || open.Peek() {
+		t.Fatalf("collapse: %v, open %v", err, open.Peek())
 	}
-	if err := tt.Click("Viewed"); err != nil || !viewed {
-		t.Fatalf("viewed: %v, viewed %v", err, viewed)
+	if _, ok := tt.AccessByRole(ui.RoleDisclosure, "Expand "+testPath); !ok {
+		t.Errorf("toggle not renamed after collapse: %v", tt.Texts())
+	}
+	if err := tt.Click("Viewed"); err != nil || !viewed.Peek() {
+		t.Fatalf("viewed: %v, viewed %v", err, viewed.Peek())
+	}
+	viewed.Set(false)
+	if n, ok := tt.AccessByRole(ui.RoleCheckBox, "Viewed"); !ok || n.Checked {
+		t.Errorf("checkbox does not follow Viewed: %+v", n)
+	}
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Errorf("untracked reads: %v", u)
 	}
 }
 
 func TestHeaderShowsRenamesAndHidesUnknownCounts(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Header(c, HeaderOptions{Path: testPath, OldPath: testOldPath, Status: token.GitRenamed, Adds: CountHidden, Dels: CountHidden})
+	tt := ui.NewTester(func() {
+		Header(HeaderOptions{Path: testPath, OldPath: testOldPath, Status: token.GitRenamed, Adds: CountHidden, Dels: CountHidden})
 	}, testWidth, testHeight)
 	if !tt.HasText(testOldPath + " \u2192 ") {
 		t.Errorf("no rename in %v", tt.Texts())
@@ -57,9 +67,9 @@ func TestHeaderShowsRenamesAndHidesUnknownCounts(t *testing.T) {
 
 func TestHeaderActionsAreInAToolbar(t *testing.T) {
 	ran := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		Header(c, HeaderOptions{Path: testPath, Open: true, Adds: 1, Dels: 1, Actions: func(c *ui.Context) {
-			action.IconButton(c, icons.Plus, "Stage Changes", action.IconOptions{}).OnClick(func() { ran = true })
+	tt := ui.NewTester(func() {
+		Header(HeaderOptions{Path: testPath, Open: func() bool { return true }, Adds: 1, Dels: 1, Actions: func() {
+			action.IconButton(icons.Plus, "Stage Changes", action.IconOptions{}).OnClick(func() { ran = true })
 		}})
 	}, testWidth, testHeight)
 	if _, ok := tt.AccessByRole(ui.RoleToolbar, testPath+" Actions"); !ok {

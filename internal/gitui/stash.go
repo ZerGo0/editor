@@ -32,20 +32,20 @@ type stashRequest struct {
 }
 
 func (g *Git) stashChanges(req stashRequest, done func()) {
-	st := g.snap.status
+	st := g.status()
 	if st == nil {
 		return
 	}
-	staged := len(st.Staged())
+	staged := st.CountStaged()
 	switch {
 	case req.staged && staged == 0:
 		g.h.Notify(noStagedMessage)
 		return
-	case !req.staged && staged == 0 && len(st.Unstaged()) == 0 && (!req.untracked || len(st.Untracked()) == 0):
+	case !req.staged && staged == 0 && st.CountUnstaged() == 0 && (!req.untracked || st.CountUntracked() == 0):
 		g.h.Notify(noChangesMessage)
 		return
 	}
-	g.promptToSaveFiles(g.settings.SaveBeforeStash, stashSavePrompt, func(bool, []string) {
+	g.promptToSaveFiles(g.settings.Peek().SaveBeforeStash, stashSavePrompt, func(bool, []string) {
 		g.h.Ask(stashMessagePrompt, stashLabel, "", func(message string) error {
 			g.runStash(req, message, done)
 			return nil

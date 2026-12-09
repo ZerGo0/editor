@@ -57,30 +57,52 @@ func isTrackedCode(c byte) bool {
 	return c != statusUnchanged && c != statusUntracked && c != statusIgnored
 }
 
-func (s *Status) Staged() []FileStatus {
-	return s.filter(func(f FileStatus) bool { return !f.Conflict && isTrackedCode(f.Index) })
-}
+func isStaged(f FileStatus) bool { return !f.Conflict && isTrackedCode(f.Index) }
 
-func (s *Status) Unstaged() []FileStatus {
-	return s.filter(func(f FileStatus) bool { return !f.Conflict && isTrackedCode(f.WorkTree) })
-}
+func isUnstaged(f FileStatus) bool { return !f.Conflict && isTrackedCode(f.WorkTree) }
 
-func (s *Status) Untracked() []FileStatus {
-	return s.filter(func(f FileStatus) bool { return f.Index == statusUntracked })
-}
+func isUntracked(f FileStatus) bool { return f.Index == statusUntracked }
 
-func (s *Status) Conflicted() []FileStatus {
-	return s.filter(func(f FileStatus) bool { return f.Conflict })
-}
+func isConflicted(f FileStatus) bool { return f.Conflict }
+
+func (s *Status) Staged() []FileStatus { return s.filter(isStaged) }
+
+func (s *Status) Unstaged() []FileStatus { return s.filter(isUnstaged) }
+
+func (s *Status) Untracked() []FileStatus { return s.filter(isUntracked) }
+
+func (s *Status) Conflicted() []FileStatus { return s.filter(isConflicted) }
+
+func (s *Status) CountStaged() int { return s.count(isStaged) }
+
+func (s *Status) CountUnstaged() int { return s.count(isUnstaged) }
+
+func (s *Status) CountUntracked() int { return s.count(isUntracked) }
+
+func (s *Status) CountConflicted() int { return s.count(isConflicted) }
 
 func (s *Status) filter(keep func(FileStatus) bool) []FileStatus {
-	var out []FileStatus
+	n := s.count(keep)
+	if n == 0 {
+		return nil
+	}
+	out := make([]FileStatus, 0, n)
 	for _, f := range s.Files {
 		if keep(f) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+func (s *Status) count(keep func(FileStatus) bool) int {
+	n := 0
+	for _, f := range s.Files {
+		if keep(f) {
+			n++
+		}
+	}
+	return n
 }
 
 func parseStatus(data []byte) (*Status, error) {

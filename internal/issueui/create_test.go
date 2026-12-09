@@ -18,19 +18,19 @@ func (hs *harness) openCreateView(t *testing.T) (*createForm, *ui.Tester) {
 	hs.be.milestones = []github.Milestone{{Number: 1, Title: "v1"}, {Number: 2, Title: "v2"}}
 	hs.ready(t)
 	hs.i.openCreate(createDraft{})
-	hs.h.Pump(t, func() bool { return hs.i.meta.loaded })
-	return hs.i.create, viewTester(hs, createViewID)
+	hs.h.Pump(t, func() bool { return hs.i.meta.Peek().loaded })
+	return hs.i.create.Peek(), viewTester(hs, createViewID)
 }
 
 func TestCreateFormShowsFields(t *testing.T) {
 	hs := newHarness(t)
 	f, tt := hs.openCreateView(t)
-	if f.milestone != noMilestoneOption {
+	if f.milestone.Peek() != noMilestoneOption {
 		t.Errorf("milestone %q", f.milestone)
 	}
 	ghtest.MustHaveText(t, tt, "Create Issue", "Title", "Description", "Labels", "Assignees", "Milestone", "No milestone", "Enter a title.")
 	for _, name := range []string{"Title", "Description", "Labels", "Assignees", "Milestone"} {
-		if _, ok := tt.Access(name); !ok {
+		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("no accessible element %q", name)
 		}
 	}
@@ -45,11 +45,14 @@ func TestCreateFormShowsFields(t *testing.T) {
 func TestCreateSubmitsAndOpensIssue(t *testing.T) {
 	hs := newHarness(t)
 	f, tt := hs.openCreateView(t)
-	f.title, f.body = "  My title ", "Body"
-	f.labels, f.assignees, f.milestone = []string{"bug"}, []string{"bob"}, "v2"
+	f.title.Set("  My title ")
+	f.body.Set("Body")
+	f.labels.Set([]string{"bug"})
+	f.assignees.Set([]string{"bob"})
+	f.milestone.Set("v2")
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Create")
-	hs.h.Pump(t, func() bool { return hs.i.create == nil })
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() == nil })
 	want := github.IssueInput{Title: "My title", Body: "Body", Labels: []string{"bug"}, Assignees: []string{"bob"}, Milestone: 2}
 	got := hs.be.created
 	if got.Title != want.Title || got.Body != want.Body || got.Milestone != want.Milestone || strings.Join(got.Labels, ",") != "bug" || strings.Join(got.Assignees, ",") != "bob" {
@@ -66,9 +69,9 @@ func TestCreateSubmitsAndOpensIssue(t *testing.T) {
 func TestCreateWithoutMilestoneSendsNone(t *testing.T) {
 	hs := newHarness(t)
 	f, _ := hs.openCreateView(t)
-	f.title = "x"
+	f.title.Set("x")
 	hs.i.submitCreate(f)
-	hs.h.Pump(t, func() bool { return hs.i.create == nil })
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() == nil })
 	if hs.be.created.Milestone != 0 {
 		t.Errorf("milestone %d", hs.be.created.Milestone)
 	}
@@ -77,7 +80,7 @@ func TestCreateWithoutMilestoneSendsNone(t *testing.T) {
 func TestCreateBlockedWithoutTitle(t *testing.T) {
 	hs := newHarness(t)
 	f, _ := hs.openCreateView(t)
-	f.title = "  "
+	f.title.Set("  ")
 	hs.i.submitCreate(f)
 	if hs.be.Count("CreateIssue") != 0 {
 		t.Error("a blank title was sent")
@@ -88,10 +91,10 @@ func TestCreateFailureKeepsForm(t *testing.T) {
 	hs := newHarness(t)
 	f, _ := hs.openCreateView(t)
 	hs.be.with(func() { hs.be.errs["CreateIssue"] = errBoom })
-	f.title = "x"
+	f.title.Set("x")
 	hs.i.submitCreate(f)
-	hs.h.Pump(t, func() bool { return f.busy == "" && hs.h.LastError() != "" })
-	if hs.i.create != f {
+	hs.h.PumpFailure(t, f.busy)
+	if hs.i.create.Peek() != f {
 		t.Error("form dropped after a failure")
 	}
 }
@@ -101,12 +104,12 @@ func TestCreateMetaFailureOffersRetry(t *testing.T) {
 	hs.be.errs["Labels"] = errBoom
 	hs.ready(t)
 	hs.i.openCreate(createDraft{})
-	hs.h.Pump(t, func() bool { return hs.i.meta.loaded })
+	hs.h.Pump(t, func() bool { return hs.i.meta.Peek().loaded })
 	tt := viewTester(hs, createViewID)
 	ghtest.MustHaveText(t, tt, "Some choices could not be loaded: Boom.", "Retry")
 	hs.be.with(func() { delete(hs.be.errs, "Labels") })
 	ghtest.MustClick(t, tt, "Retry")
-	hs.h.Pump(t, func() bool { return hs.i.meta.loaded && hs.i.meta.err == nil })
+	hs.h.Pump(t, func() bool { return hs.i.meta.Peek().loaded && hs.i.meta.Peek().err == nil })
 }
 
 func TestCreateViewWhileLoadingMeta(t *testing.T) {
@@ -118,20 +121,20 @@ func TestCreateViewWhileLoadingMeta(t *testing.T) {
 	tt := viewTester(hs, createViewID)
 	ghtest.MustHaveText(t, tt, "Loading labels, people and milestones...")
 	close(gate)
-	hs.h.Pump(t, func() bool { return hs.i.meta.loaded })
+	hs.h.Pump(t, func() bool { return hs.i.meta.Peek().loaded })
 }
 
 func TestOpenCreateKeepsDraftUnlessPrefilled(t *testing.T) {
 	hs := newHarness(t)
 	f, _ := hs.openCreateView(t)
-	f.title = "draft"
+	f.title.Set("draft")
 	hs.i.openCreate(createDraft{})
-	if hs.i.create != f || f.title != "draft" {
+	if hs.i.create.Peek() != f || f.title.Peek() != "draft" {
 		t.Error("the draft was replaced")
 	}
 	hs.i.openCreate(createDraft{title: "from TODO", body: "b"})
-	if hs.i.create == f || hs.i.create.title != "from TODO" || hs.i.create.body != "b" {
-		t.Errorf("form %+v", hs.i.create)
+	if hs.i.create.Peek() == f || hs.i.create.Peek().title.Peek() != "from TODO" || hs.i.create.Peek().body.Peek() != "b" {
+		t.Errorf("form %+v", hs.i.create.Peek())
 	}
 }
 
@@ -149,9 +152,9 @@ func TestCreateFromTODOUsesPermalink(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	hs.i.CreateFromTODO(testRoot+"/src/a.go", 10, "  handle the edge case ")
-	hs.h.Pump(t, func() bool { return hs.i.create != nil })
-	f := hs.i.create
-	if f.title != "handle the edge case" || f.body != "https://github.com/acme/widgets/blob/abc123/src/a.go#L11" {
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() != nil })
+	f := hs.i.create.Peek()
+	if f.title.Peek() != "handle the edge case" || f.body.Peek() != "https://github.com/acme/widgets/blob/abc123/src/a.go#L11" {
 		t.Errorf("form %+v", f)
 	}
 	if hs.h.Opened[len(hs.h.Opened)-1] != createViewID {
@@ -164,8 +167,8 @@ func TestCreateFromTODOFallsBackToLocation(t *testing.T) {
 	hs.local.outgoing = []git.Commit{{OID: "abc123"}}
 	hs.ready(t)
 	hs.i.CreateFromTODO(testRoot+"/src/a.go", 0, "fix")
-	hs.h.Pump(t, func() bool { return hs.i.create != nil })
-	if got := hs.i.create.body; got != "Found in `src/a.go:1`." {
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() != nil })
+	if got := hs.i.create.Peek().body.Peek(); got != "Found in `src/a.go:1`." {
 		t.Errorf("body %q", got)
 	}
 	if len(hs.h.Errs) != 1 || !strings.HasSuffix(hs.h.Errs[0], errPermalinkUnpushed.Error()) {
@@ -177,17 +180,17 @@ func TestCreateFromSelectionBody(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	hs.i.CreateFromSelection(testRoot+"/src/a.go", 2, 4, "x := 1")
-	hs.h.Pump(t, func() bool { return hs.i.create != nil })
-	if f := hs.i.create; f.title != "" || f.body != "https://github.com/acme/widgets/blob/abc123/src/a.go#L3-L5" {
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() != nil })
+	if f := hs.i.create.Peek(); f.title.Peek() != "" || f.body.Peek() != "https://github.com/acme/widgets/blob/abc123/src/a.go#L3-L5" {
 		t.Errorf("form %+v", f)
 	}
 	hs.local.mu.Lock()
 	hs.local.status.Files = []git.FileStatus{{Path: "src/a.go", Index: ' ', WorkTree: 'M'}}
 	hs.local.mu.Unlock()
-	hs.i.create = nil
+	hs.i.create.Set(nil)
 	hs.i.CreateFromSelection(testRoot+"/src/a.go", 2, 4, "x := 1")
-	hs.h.Pump(t, func() bool { return hs.i.create != nil })
-	if got := hs.i.create.body; got != "Found in `src/a.go:3`.\n\n```\nx := 1\n```" {
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() != nil })
+	if got := hs.i.create.Peek().body.Peek(); got != "Found in `src/a.go:3`.\n\n```\nx := 1\n```" {
 		t.Errorf("body %q", got)
 	}
 }
@@ -204,8 +207,8 @@ func TestCreateFromActiveSelection(t *testing.T) {
 	hs.h.State = &editor.State{Buffer: buf}
 	hs.h.State.SetSelections(editor.Selection{Anchor: 4, Head: 14})
 	hs.i.Run(ActionCreateFromSelection)
-	hs.h.Pump(t, func() bool { return hs.i.create != nil })
-	if got := hs.i.create.body; got != "https://github.com/acme/widgets/blob/abc123/src/a.go#L2-L3" {
+	hs.h.Pump(t, func() bool { return hs.i.create.Peek() != nil })
+	if got := hs.i.create.Peek().body.Peek(); got != "https://github.com/acme/widgets/blob/abc123/src/a.go#L2-L3" {
 		t.Errorf("body %q", got)
 	}
 }

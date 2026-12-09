@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,56 +18,61 @@ const (
 	galleryLoadingRows  = 4
 	galleryLoadingWords = 3
 	galleryTaskValue    = 0.45
+	galleryNameError    = "A file or folder name cannot end with a slash."
 )
 
-func galleryButtons(c *ui.Context, g *gallery) {
-	gallerySection(c, "Buttons", func() {
-		Inline(c, token.GapControl, func() {
-			action.Button(c, "Commit", action.ButtonOptions{Variant: action.Primary, Icon: icons.Check, Keys: "⌘↩"})
-			action.Button(c, "Discard", action.ButtonOptions{})
-			action.Button(c, "Cancel", action.ButtonOptions{Variant: action.Ghost})
-			action.Button(c, "Disabled", action.ButtonOptions{Variant: action.Primary, Disabled: true})
-			action.Button(c, "Small", action.ButtonOptions{Small: true})
+var galleryPair = style.Of(style.Width(style.Fill), style.Gap(token.GapGroup.Px()))
+
+var galleryHalf = style.Of(style.Grow(1), style.Basis(0))
+
+func galleryAlways() bool { return true }
+
+func galleryButtons(g *gallery) {
+	gallerySection("Buttons", func() {
+		Inline(token.GapControl, func() {
+			action.Button("Commit", action.ButtonOptions{Variant: action.Primary, Icon: icons.Check, Keys: "⌘↩"})
+			action.Button("Discard", action.ButtonOptions{})
+			action.Button("Cancel", action.ButtonOptions{Variant: action.Ghost})
+			action.Button("Disabled", action.ButtonOptions{Variant: action.Primary, Disabled: galleryAlways})
+			action.Button("Small", action.ButtonOptions{Small: true})
 		})
-		Inline(c, token.GapControl, func() {
-			action.SplitButton(c, "Commit", action.SplitOptions{Variant: action.Primary, Menu: func(m *ui.Menu) {
+		Inline(token.GapControl, func() {
+			action.SplitButton("Commit", action.SplitOptions{Variant: action.Primary, Menu: func(m *ui.Menu) {
 				action.Item(m, "Commit & Push", action.ItemOptions{})
 				action.Item(m, "Commit & Sync", action.ItemOptions{})
 			}})
-			action.IconButton(c, icons.Refresh, "Refresh", action.IconOptions{Keys: "⌘R"})
-			action.IconButton(c, icons.ListView, "View as List", action.IconOptions{Active: true})
-			action.IconButton(c, icons.Push, "Push", action.IconOptions{Disabled: true})
-			action.MenuIconButton(c, icons.More, "More Actions...", action.IconOptions{}, func(m *ui.Menu) {
+			action.IconButton(icons.Refresh, "Refresh", action.IconOptions{Keys: "⌘R"})
+			action.IconButton(icons.ListView, "View as List", action.IconOptions{Active: galleryAlways})
+			action.IconButton(icons.Push, "Push", action.IconOptions{Disabled: galleryAlways})
+			action.MenuIconButton(icons.More, "More Actions...", action.IconOptions{}, func(m *ui.Menu) {
 				action.Item(m, "Pull", action.ItemOptions{})
 			})
-			action.ToggleIconButton(c, icons.CaseSensitive, "Match Case", &g.matchCase, action.IconOptions{Keys: "⌥⌘C"})
-			action.ToggleIconButton(c, icons.WholeWord, "Match Whole Word", &g.wholeWord, action.IconOptions{Keys: "⌥⌘W"})
-			if action.ExpandButton(c, "Toggle Replace", g.expanded, action.IconOptions{}).Clicked() {
-				g.expanded = !g.expanded
-			}
+			action.ToggleIconButton(icons.CaseSensitive, "Match Case", g.matchCase, action.IconOptions{Keys: "⌥⌘C"})
+			action.ToggleIconButton(icons.WholeWord, "Match Whole Word", g.wholeWord, action.IconOptions{Keys: "⌥⌘W"})
+			action.ExpandButton("Toggle Replace", g.expanded.Get, action.IconOptions{}).OnClick(func() { g.expanded.Set(!g.expanded.Peek()) })
 		})
 	})
 }
 
-func galleryInputs(c *ui.Context, g *gallery) {
-	gallerySection(c, "Inputs", func() {
-		field.TextInput(c, "Message", &g.textValue, field.InputOptions{Placeholder: "Message (⌘↩ to commit)"})
-		field.TextInput(c, "File name", &g.invalid, field.InputOptions{Error: "A file or folder name cannot end with a slash."})
-		field.SearchInput(c, "Search", &g.query, field.SearchOptions{Placeholder: "Search", Toggles: []field.Toggle{
-			{Icon: icons.CaseSensitive, Label: "Match Case", Keys: "⌥⌘C", On: &g.matchCase},
-			{Icon: icons.Regex, Label: "Use Regular Expression", Keys: "⌥⌘R", On: &g.wholeWord},
+func galleryInputs(g *gallery) {
+	gallerySection("Inputs", func() {
+		field.TextInput("Message", g.textValue, field.InputOptions{Placeholder: "Message (⌘↩ to commit)"})
+		field.TextInput("File name", g.invalid, field.InputOptions{Error: func() string { return galleryNameError }})
+		field.SearchInput("Search", g.query, field.SearchOptions{Placeholder: "Search", Toggles: []field.Toggle{
+			{Icon: icons.CaseSensitive, Label: "Match Case", Keys: "⌥⌘C", On: g.matchCase},
+			{Icon: icons.Regex, Label: "Use Regular Expression", Keys: "⌥⌘R", On: g.wholeWord},
 		}})
-		field.TextArea(c, "Description", &g.notes, field.AreaOptions{MinLines: 2})
-		Inline(c, token.GapSection, func() {
-			action.Select(c, "Color Theme", &g.choice, []action.Option[string]{{Value: "dark", Label: "Dark Modern"}, {Value: "light", Label: "Light Modern"}}, action.SelectOptions{})
-			action.SelectButton(c, "Branch", "All Branches", action.SelectOptions{})
-			action.Checkbox(c, "Auto Save", &g.checked, action.ChoiceOptions{})
-			action.Checkbox(c, "Word Wrap", &g.unchecked, action.ChoiceOptions{})
-			action.Checkbox(c, "Locked", &g.checked, action.ChoiceOptions{Disabled: true, ID: "locked"})
+		field.TextArea("Description", g.notes, field.AreaOptions{MinLines: 2})
+		Inline(token.GapSection, func() {
+			action.Select("Color Theme", g.choice, []action.Option[string]{{Value: "dark", Label: "Dark Modern"}, {Value: "light", Label: "Light Modern"}}, action.SelectOptions{})
+			action.SelectButton("Branch", "All Branches", action.SelectOptions{})
+			action.Checkbox("Auto Save", g.checked, action.ChoiceOptions{})
+			action.Checkbox("Word Wrap", g.unchecked, action.ChoiceOptions{})
+			action.Checkbox("Locked", g.checked, action.ChoiceOptions{Disabled: galleryAlways, ID: "locked"})
 		})
-		Inline(c, token.GapSection, func() {
-			action.Switch(c, "Minimap", &g.on, action.ChoiceOptions{})
-			action.Switch(c, "Sticky Scroll", &g.off, action.ChoiceOptions{})
+		Inline(token.GapSection, func() {
+			action.Switch("Minimap", g.on, action.ChoiceOptions{})
+			action.Switch("Sticky Scroll", g.off, action.ChoiceOptions{})
 		})
 	})
 }
@@ -85,21 +91,22 @@ var galleryTree = map[string][]string{
 	"internal/design": {"internal/design/token", "internal/design/list"},
 }
 
-func galleryLists(c *ui.Context, g *gallery) {
-	gallerySection(c, "Lists and trees", func() {
-		ui.Row(c).FillWidth().Gap(token.GapGroup.Px()).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Height(token.RowHeight.Px() * float32(len(galleryFiles))).Children(func() {
-				list.View(c, &g.list, len(galleryFiles), list.ViewOptions{Label: "Changes"}, func(i int) list.Item {
+func galleryLists(g *gallery) {
+	gallerySection("Lists and trees", func() {
+		ui.Row().Style(galleryPair).Children(func() {
+			galleryHalfRows(len(galleryFiles), func() {
+				list.View(rowIndexes(len(galleryFiles)), rowKey, list.ViewOptions[int, int]{Label: "Changes", Select: g.listRow}, func(i int) list.Item {
 					it := galleryFiles[i]
-					it.Actions = func(c *ui.Context) {
-						action.IconButton(c, icons.Undo, "Discard Changes", action.IconOptions{})
-						action.IconButton(c, icons.Plus, "Stage Changes", action.IconOptions{})
+					it.Actions = func() {
+						action.IconButton(icons.Undo, "Discard Changes", action.IconOptions{})
+						action.IconButton(icons.Plus, "Stage Changes", action.IconOptions{})
 					}
 					return it
 				})
 			})
-			ui.Column(c).Grow(1).Basis(0).Height(token.RowHeight.Px() * float32(len(galleryFiles))).Children(func() {
-				list.Tree(c, &g.tree, galleryTree[""], func(k string) []string { return galleryTree[k] }, list.ViewOptions{Label: "Files"},
+			galleryHalfRows(len(galleryFiles), func() {
+				list.Tree(galleryTree[""], func(k string) string { return k }, func(k string) []string { return galleryTree[k] },
+					list.ViewOptions[string, string]{Label: "Files", Select: g.treeRow, Expanded: g.treeOpen},
 					func(k string) list.Item {
 						icon := icons.File
 						if galleryTree[k] != nil {
@@ -112,6 +119,10 @@ func galleryLists(c *ui.Context, g *gallery) {
 	})
 }
 
+func galleryHalfRows(n int, body func()) {
+	ui.Column().Style(galleryHalf, style.Height(token.RowHeight.Px()*float32(n))).Children(body)
+}
+
 func baseName(path string) string {
 	for i := len(path) - 1; i >= 0; i-- {
 		if path[i] == '/' {
@@ -121,24 +132,24 @@ func baseName(path string) string {
 	return path
 }
 
-func galleryBadges(c *ui.Context) {
-	gallerySection(c, "Badges and labels", func() {
-		Inline(c, token.GapControl, func() {
-			badge.Count(c, 3, badge.CountOptions{})
-			badge.Count(c, 1200, badge.CountOptions{Accent: true})
-			badge.Tag(c, "draft", badge.TagOptions{})
-			badge.Tag(c, "bug", badge.TagOptions{Tone: token.ToneError})
-			badge.Tag(c, "ready", badge.TagOptions{Tone: token.ToneSuccess, Icon: icons.Check})
-			badge.Avatar(c, "Ada Lovelace", token.AvatarSize)
-			badge.Avatar(c, "Grace Hopper", token.AvatarSize)
-			badge.Keys(c, "⌘K ⌘S")
+func galleryBadges() {
+	gallerySection("Badges and labels", func() {
+		Inline(token.GapControl, func() {
+			badge.Count(3, badge.CountOptions{})
+			badge.Count(1200, badge.CountOptions{Accent: true})
+			badge.Tag("draft", badge.TagOptions{})
+			badge.Tag("bug", badge.TagOptions{Tone: token.ToneError})
+			badge.Tag("ready", badge.TagOptions{Tone: token.ToneSuccess, Icon: icons.Check})
+			badge.Avatar("Ada Lovelace", token.AvatarSize)
+			badge.Avatar("Grace Hopper", token.AvatarSize)
+			badge.Keys("⌘K ⌘S")
 		})
-		Inline(c, token.GapInline, func() {
+		Inline(token.GapInline, func() {
 			for s := token.GitAdded; s <= token.GitSubmodule; s++ {
-				badge.Decoration(c, s)
+				badge.Decoration(s)
 			}
 		})
-		Inline(c, token.GapInline, func() {
+		Inline(token.GapInline, func() {
 			font := ui.Font{Family: token.FontMono, Size: token.TextMono.Px()}
 			for _, m := range []struct {
 				text string
@@ -148,32 +159,32 @@ func galleryBadges(c *ui.Context) {
 				if sample == "" {
 					sample = " "
 				}
-				box := ui.Row(c).Size(badge.CodeMarkWidth(c, sample, font), token.TextMono.LineHeight()).Label("Code mark " + sample)
-				badge.CodeMark(c, box, m.text, badge.CodeMarkOptions{Font: font, Tone: m.tone})
+				box := ui.Row().Style(style.Width(badge.CodeMarkWidth(sample, font)), style.Height(token.TextMono.LineHeight())).Label("Code mark " + sample)
+				badge.CodeMark(box, m.text, badge.CodeMarkOptions{Font: font, Tone: m.tone})
 			}
 		})
 	})
 }
 
-func galleryFeedback(c *ui.Context) {
-	gallerySection(c, "Feedback", func() {
-		feedback.ProgressBar(c, "Loading")
-		feedback.Task(c, "Fetch: Receiving objects 45%", feedback.TaskOptions{Value: galleryTaskValue, Cancel: "Cancel Fetch", OnCancel: func() {}})
-		Inline(c, token.GapControl, func() {
-			feedback.Spinner(c, "Loading")
-			Text(c, "Body text", token.TextBody)
-			Text(c, "Label text", token.TextLabel)
-			Text(c, "Caption text", token.TextCaption)
-			Text(c, "const x = 1", token.TextMono)
+func galleryFeedback() {
+	gallerySection("Feedback", func() {
+		feedback.ProgressBar("Loading")
+		feedback.Task("Fetch: Receiving objects 45%", feedback.TaskOptions{Value: func() float64 { return galleryTaskValue }, Cancel: "Cancel Fetch", OnCancel: func() {}})
+		Inline(token.GapControl, func() {
+			feedback.Spinner("Loading")
+			Text("Body text", token.TextBody)
+			Text("Label text", token.TextLabel)
+			Text("Caption text", token.TextCaption)
+			Text("const x = 1", token.TextMono)
 		})
 		for _, t := range []token.Tone{token.ToneInfo, token.ToneWarning, token.ToneError} {
-			feedback.Notice(c, feedback.NoticeOptions{Tone: t, Text: "Git is not installed. Install it to use Source Control.", Action: "Learn More", OnAction: func() {}, OnDismiss: func() {}})
+			feedback.Notice(feedback.NoticeOptions{Tone: t, Text: "Git is not installed. Install it to use Source Control.", Action: "Learn More", OnAction: func() {}, OnDismiss: func() {}})
 		}
-		ui.Row(c).FillWidth().Gap(token.GapGroup.Px()).Children(func() {
-			feedback.Empty(c, feedback.EmptyOptions{Icon: icons.GitBranch, Title: "No source control providers", Message: "Open a folder that contains a Git repository.", Action: "Open Folder", OnAction: func() {}}).Grow(1).Basis(0)
-			feedback.Error(c, "Could not load pull requests", errors.New("network is unreachable"), func() {}).Grow(1).Basis(0)
+		ui.Row().Style(galleryPair).Children(func() {
+			feedback.Empty(feedback.EmptyOptions{Icon: icons.GitBranch, Title: "No source control providers", Message: "Open a folder that contains a Git repository.", Action: "Open Folder", OnAction: func() {}}).Style(galleryHalf)
+			feedback.Error("Could not load pull requests", errors.New("network is unreachable"), func() {}).Style(galleryHalf)
 		})
-		list.Skeleton(c, "Loading pull requests...", galleryLoadingRows, func(i int) list.Item {
+		list.Skeleton("Loading pull requests...", galleryLoadingRows, func(i int) list.Item {
 			return list.Item{Label: feedback.Placeholder(i, galleryLoadingWords), Icon: icons.PullRequest, Description: feedback.Placeholder(i+1, 1)}
 		})
 	})

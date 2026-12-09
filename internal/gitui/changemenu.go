@@ -18,124 +18,144 @@ const (
 	excludeFile    = "exclude"
 )
 
-func (g *Git) changeMenu(c *ui.Context, m *ui.Menu, e changeEntry) {
+func (g *Git) changeMenu(m *ui.Menu, e changeEntry) {
 	if e.kind == entryGroup {
 		g.groupMenu(m, e)
 		return
 	}
 	rows := g.targets(e)
-	busy := g.busy != ""
+	busy := g.busy.Get() != ""
 	merge, staged, changes := rowsIn(rows, groupMerge), rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)
 	file := e.kind == entryFile
 	single := file && len(rows) == 1
 	if file {
-		if e.group != groupMerge && m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).Chosen() {
-			g.openRowChanges(rows)
+		if e.group != groupMerge {
+			m.Item("Open Changes").Shortcut(showDiffMods, showDiffKey).OnClick(func() {
+				g.openRowChanges(rows)
+			})
 		}
-		if m.Item("Open File").Shortcut(0, jumpToSourceKey).Chosen() {
+		m.Item("Open File").Shortcut(0, jumpToSourceKey).OnClick(func() {
 			g.openFiles(rows)
-		}
-		if single && e.group != groupMerge && m.Item("Open File (HEAD)").Chosen() {
-			g.openHEADFile(rows[0])
+		})
+		if single && e.group != groupMerge {
+			_, _, hasHEAD := headSource(rows[0])
+			m.Item("Open File (HEAD)").Disabled(!hasHEAD).OnClick(func() {
+				g.openHEADFile(rows[0])
+			})
 		}
 		m.Separator()
 	}
-	if len(merge)+len(changes) > 0 && m.Item("Stage Changes").Disabled(busy).Chosen() {
-		g.stageRows(append(merge, changes...))
+	if len(merge)+len(changes) > 0 {
+		m.Item("Stage Changes").Disabled(busy).OnClick(func() {
+			g.stageRows(append(merge, changes...))
+		})
 	}
-	if len(staged) > 0 && m.Item("Unstage Changes").Disabled(busy).Chosen() {
-		g.unstage(rowPaths(staged)...)
+	if len(staged) > 0 {
+		m.Item("Unstage Changes").Disabled(busy).OnClick(func() {
+			g.unstage(rowPaths(staged)...)
+		})
 	}
-	if len(changes) > 0 && m.Item("Discard Changes").Disabled(busy).Chosen() {
-		g.rollback(changes)
+	if len(changes) > 0 {
+		m.Item("Discard Changes").Disabled(busy).OnClick(func() {
+			g.rollback(changes)
+		})
 	}
 	ignored := g.ignorePaths(e)
-	if len(ignored) > 0 && m.Item("Add to .gitignore").Disabled(busy).Chosen() {
-		g.addToIgnore(ignored...)
+	if len(ignored) > 0 {
+		m.Item("Add to .gitignore").Disabled(busy).OnClick(func() {
+			g.addToIgnore(ignored...)
+		})
 	}
 	if file {
 		m.Separator()
-		if m.Item("Reveal in Finder").Chosen() {
+		m.Item("Reveal in Finder").OnClick(func() {
 			g.deps.reveal(g.paths.abs(rows[0].file.Path))
-		}
-		if m.Item("Reveal in Explorer View").Chosen() {
+		})
+		m.Item("Reveal in Explorer View").OnClick(func() {
 			g.h.RevealInExplorer(g.paths.abs(rows[0].file.Path))
-		}
+		})
 	}
 	m.Separator()
-	g.extraChangeItems(c, m, e, rows)
+	g.extraChangeItems(m, e, rows)
 }
 
 func (g *Git) groupMenu(m *ui.Menu, e changeEntry) {
-	busy := g.busy != "" || len(e.rows) == 0
+	busy := g.busy.Get() != "" || len(e.rows) == 0
 	switch e.group {
 	case groupMerge:
-		if m.Item("Stage All Merge Changes").Disabled(busy).Chosen() {
+		m.Item("Stage All Merge Changes").Disabled(busy).OnClick(func() {
 			g.stageRows(e.rows)
-		}
+		})
 	case groupStaged:
-		if m.Item("Unstage All Changes").Disabled(busy).Chosen() {
+		m.Item("Unstage All Changes").Disabled(busy).OnClick(func() {
 			g.unstage(rowPaths(e.rows)...)
-		}
+		})
 	default:
-		if m.Item("Discard All Changes").Disabled(busy).Chosen() {
+		m.Item("Discard All Changes").Disabled(busy).OnClick(func() {
 			g.rollback(e.rows)
-		}
-		if m.Item("Stage All Changes").Disabled(busy).Chosen() {
+		})
+		m.Item("Stage All Changes").Disabled(busy).OnClick(func() {
 			g.stageRows(e.rows)
-		}
+		})
 	}
-	if g.changes.tree {
+	if g.changes.tree.Get() {
 		m.Separator()
-		if m.Item("Collapse All").Chosen() {
+		m.Item("Collapse All").OnClick(func() {
 			g.changes.collapseGroup(e.group)
-		}
+		})
 	}
 	m.Separator()
 	if e.group == groupMerge {
 		g.menuRun(m, "git.resolveConflicts", false)
 		return
 	}
-	if paths := shelvable(e.rows); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(g.busy != "").Chosen() {
-		g.askShelve(paths)
+	if paths := shelvable(e.rows); len(paths) > 0 {
+		m.Item("Shelve Changes...").Disabled(g.busy.Get() != "").OnClick(func() {
+			g.askShelve(paths)
+		})
 	}
 }
 
-func (g *Git) extraChangeItems(c *ui.Context, m *ui.Menu, e changeEntry, rows []changeRow) {
-	busy := g.busy != ""
+func (g *Git) extraChangeItems(m *ui.Menu, e changeEntry, rows []changeRow) {
+	c := ui.Current()
+	busy := g.busy.Get() != ""
 	file := e.kind == entryFile
 	single := file && len(rows) == 1
 	if single && e.group == groupMerge {
 		path := rows[0].file.Path
-		if m.Item("Open Merge Editor").Chosen() {
+		m.Item("Open Merge Editor").OnClick(func() {
 			g.openMergeTool(path)
-		}
-		if m.Item("Accept Yours").Disabled(busy).Chosen() {
+		})
+		m.Item("Accept Yours").Disabled(busy).OnClick(func() {
 			g.acceptSide(path, true, false)
-		}
-		if m.Item("Accept Theirs").Disabled(busy).Chosen() {
+		})
+		m.Item("Accept Theirs").Disabled(busy).OnClick(func() {
 			g.acceptSide(path, false, false)
-		}
+		})
 	}
-	if paths := shelvable(append(rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)...)); len(paths) > 0 && m.Item("Shelve Changes...").Disabled(busy).Chosen() {
-		g.askShelve(paths)
+	if paths := shelvable(append(rowsIn(rows, groupStaged), rowsIn(rows, groupChanges)...)); len(paths) > 0 {
+		m.Item("Shelve Changes...").Disabled(busy).OnClick(func() {
+			g.askShelve(paths)
+		})
 	}
 	if !single {
 		return
 	}
 	r := rows[0]
-	if r.group == groupChanges && m.Item("Add to .git/info/exclude").Chosen() {
-		g.addToExclude(r.file.Path)
+	if r.group == groupChanges {
+		m.Item("Add to .git/info/exclude").OnClick(func() {
+			g.addToExclude(r.file.Path)
+		})
 	}
-	if m.Item("Show History").Disabled(r.untracked()).Chosen() {
+	m.Item("Show History").Disabled(r.untracked()).OnClick(func() {
 		g.fileHistory(r.file.Path)
-	}
-	if m.Item("Copy Path").Chosen() {
+	})
+	m.Item("Copy Path").OnClick(func() {
 		c.WriteClipboard(g.paths.abs(r.file.Path))
-	}
-	if m.Item("Copy Relative Path").Chosen() {
+	})
+	m.Item("Copy Relative Path").OnClick(func() {
 		c.WriteClipboard(r.file.Path)
-	}
+	})
 }
 
 func (g *Git) ignorePaths(e changeEntry) []string {
@@ -143,7 +163,7 @@ func (g *Git) ignorePaths(e changeEntry) []string {
 	entries := []changeEntry{e}
 	if s.sel.Has(e.key) && s.sel.Len() > 1 {
 		entries = entries[:0]
-		for _, x := range s.entries {
+		for _, x := range s.entries() {
 			if s.sel.Has(x.key) {
 				entries = append(entries, x)
 			}

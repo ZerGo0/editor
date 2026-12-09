@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/search/textsearch"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,6 +16,11 @@ const (
 	ellipsis      = "…"
 	multilineMark = " …"
 	trimSet       = " \t"
+)
+
+var (
+	boldSpan     = style.FontWeight(style.Weight(token.WeightBold))
+	inlineRadius = style.Radius(token.RadiusInline.Px())
 )
 
 type matchParts struct {
@@ -42,21 +48,20 @@ func tailRunes(s string, n int) string {
 
 func matchSpans(p *token.Palette, s list.Style, m textsearch.Match, replacement string, replacing bool) []ui.Span {
 	parts := splitMatch(m)
-	spans := []ui.Span{{Text: parts.before, Color: s.Text}}
-	hit := ui.Span{Text: parts.hit, Weight: token.WeightBold, Color: s.Highlight}
+	spans := []ui.Span{{Text: parts.before, Style: style.TextColor(s.Text)}}
+	hit := ui.Span{Text: parts.hit, Style: style.Of(boldSpan, style.TextColor(s.Highlight))}
 	if replacing {
-		hit.Strikethrough, hit.Color = true, s.Text
-		hit.Background, hit.Radius = p.Diff.RemovedText, token.RadiusInline.Px()
+		hit.Style = style.Of(boldSpan, style.TextColor(s.Text), style.Strikethrough(true), style.Background(p.Diff.RemovedText), inlineRadius)
 		spans = append(spans, hit)
 		if replacement != "" {
-			spans = append(spans, ui.Span{Text: replacement, Weight: token.WeightBold, Color: s.Text, Background: p.Diff.InsertedText, Radius: token.RadiusInline.Px()})
+			spans = append(spans, ui.Span{Text: replacement, Style: style.Of(boldSpan, style.TextColor(s.Text), style.Background(p.Diff.InsertedText), inlineRadius)})
 		}
 	} else {
 		spans = append(spans, hit)
 	}
-	spans = append(spans, ui.Span{Text: parts.after, Color: s.Text})
+	spans = append(spans, ui.Span{Text: parts.after, Style: style.TextColor(s.Text)})
 	if m.Multiline() {
-		spans = append(spans, ui.Span{Text: multilineMark, Weight: token.WeightBold, Color: s.Text})
+		spans = append(spans, ui.Span{Text: multilineMark, Style: style.Of(boldSpan, style.TextColor(s.Text))})
 	}
 	return spans
 }

@@ -6,7 +6,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/picker"
-	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
 	"github.com/egoist/mygo/ui"
@@ -33,22 +32,16 @@ func (d *Dialog) rowsOf(entries []entry) ([]picker.Row, []int) {
 	return rows, index
 }
 
-func fileIcon(name string) func(c *ui.Context) {
-	return func(c *ui.Context) { icons.FileIcon(c, name, false, false, token.IconSize.Px()) }
-}
-
 func (d *Dialog) row(e entry) picker.Row {
 	switch e.kind {
 	case kindMore:
-		return picker.Row{Kind: picker.RowMore, Title: e.label}
+		return picker.Row{Kind: picker.RowMore, Title: e.label, Hidden: e.hidden}
 	case kindFile:
-		it := list.Item{Label: e.label, Matches: e.positions, Aside: e.detail, Tooltip: relTo(d.env.Host.RootDir(), e.path), Leading: fileIcon(e.label)}
-		if e.recent && d.tab == TabFiles {
+		it := list.Item{Label: e.label, Matches: e.positions, Aside: e.detail, Tooltip: relTo(d.env.Host.RootDir(), e.path), Leading: icons.FileLeading(e.label, false, false)}
+		if e.recent && d.Tab() == TabFiles {
 			path := e.path
-			it.Actions = func(c *ui.Context) {
-				if action.IconButton(c, icons.Close, removeRecentLabel, action.IconOptions{}).Clicked() {
-					d.forget(path)
-				}
+			it.Actions = func() {
+				action.IconButton(icons.Close, removeRecentLabel, action.IconOptions{}).OnClick(func() { d.forget(path) })
 			}
 		}
 		return picker.Row{Item: it}
@@ -88,21 +81,16 @@ func (d *Dialog) matchItem(e entry) list.Item {
 	file, i := e.file, e.match
 	m := file.Matches[i]
 	it := list.Item{Label: e.label, Aside: e.detail, Tooltip: file.Rel, Rich: func(s list.Style) []ui.Span {
-		if d.replaceVisible() && d.text.matcher != nil {
+		if d.replaceVisible() && d.text.live().matcher != nil {
 			return matchSpans(d.pal, s, m, d.replacement().Expand(m.Matched, m.Groups), true)
 		}
 		return matchSpans(d.pal, s, m, "", false)
 	}}
-	it.Actions = func(c *ui.Context) {
-		if !d.replaceVisible() {
-			return
-		}
-		if action.IconButton(c, icons.Replace, replaceLabel, action.IconOptions{Keys: replaceKeys, Disabled: !d.canReplace()}).Clicked() {
-			d.replaceMatch(file, i)
-		}
-		if action.IconButton(c, icons.ReplaceAll, replaceFileLabel, action.IconOptions{Disabled: !d.canReplace()}).Clicked() {
-			d.replaceFile(file)
-		}
+	it.Actions = func() {
+		ui.Show(d.replaceVisible, func() {
+			action.IconButton(icons.Replace, replaceLabel, action.IconOptions{Keys: replaceKeys, Disabled: d.cannotReplace}).OnClick(func() { d.replaceMatch(file, i) })
+			action.IconButton(icons.ReplaceAll, replaceFileLabel, action.IconOptions{Disabled: d.cannotReplace}).OnClick(func() { d.replaceFile(file) })
+		})
 	}
 	return it
 }
@@ -115,7 +103,7 @@ func (d *Dialog) forget(path string) {
 }
 
 func (d *Dialog) current() (entry, bool) {
-	row := d.results.Selected
+	row := d.results.Selected.Peek()
 	if row < 0 || row >= len(d.rowEntry) || d.rowEntry[row] == noEntry {
 		return entry{}, false
 	}

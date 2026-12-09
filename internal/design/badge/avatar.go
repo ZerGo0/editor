@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	"github.com/ZerGo0/editor/internal/design/token"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,15 +25,14 @@ func Initials(name string) string {
 	return string(out)
 }
 
-func Avatar(c *ui.Context, name string, size token.Size) ui.Element {
-	p := token.Of(c)
+func Avatar(name string, size token.Size) ui.Element {
+	p := token.Of()
 	px := size.Px()
 	if px <= 0 {
 		px = token.AvatarSize.Px()
 	}
-	return ui.Box(c).Size(px, px).Radius(token.RadiusPill.Px()).Background(p.AvatarColor(name)).Center().Shrink(0).
+	return ui.Box().Style(s.Width(px), s.Height(px), s.Radius(token.RadiusPill.Px()), s.Background(p.AvatarColor(name)), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
 		Role(ui.RoleImage).Label(name).Children(func() {
-		ui.Text(c, Initials(name)).FontSize(px * initialsScale).FontWeight(token.WeightSemibold).
-			TextColor(p.OnAvatar).SingleLine().AccessHidden(true)
+		ui.Text(Initials(name)).Style(s.FontSize(px*initialsScale), s.FontWeight(s.Weight(token.WeightSemibold)), s.TextColor(p.OnAvatar), s.SingleLine(true)).AccessHidden(true)
 	})
 }

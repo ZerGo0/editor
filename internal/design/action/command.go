@@ -48,29 +48,27 @@ func Run(id string) {
 	}
 }
 
-func CommandIconButton(c *ui.Context, icon *ui.SVG, id string) ui.Element {
+func CommandIconButton(icon *ui.SVG, id string) ui.Element {
 	info, _ := Lookup(id)
-	b := IconButton(c, icon, info.Title, IconOptions{Keys: info.Keys, Disabled: info.Disabled, ID: id})
-	if b.Clicked() {
-		Run(id)
-	}
-	return b
+	b := iconButton(icon, info.Title, IconOptions{Disabled: commandDisabled(id), ID: id})
+	return commandTooltip(b, id)
 }
 
-func CommandButton(c *ui.Context, id string, v Variant) ui.Element {
-	info, _ := Lookup(id)
-	b := Button(c, info.Title, ButtonOptions{Variant: v, Keys: info.Keys, Disabled: info.Disabled, ID: id})
-	if b.Clicked() {
-		Run(id)
-	}
-	return b
+func commandTooltip(b ui.Element, id string) ui.Element {
+	return Tooltip(b, func() string {
+		info, _ := Lookup(id)
+		return Hint(info.Title, info.Keys)
+	}).OnClick(func() { Run(id) })
 }
 
 func CommandItem(m *ui.Menu, id string) *ui.MenuItem {
 	info, _ := Lookup(id)
-	it := Item(m, info.Title, ItemOptions{Detail: info.Keys, Disabled: info.Disabled, ID: id})
-	if it.Chosen() {
-		Run(id)
+	return Item(m, info.Title, ItemOptions{Detail: info.Keys, Disabled: info.Disabled, ID: id}).OnClick(func() { Run(id) })
+}
+
+func commandDisabled(id string) func() bool {
+	return func() bool {
+		info, _ := Lookup(id)
+		return info.Disabled
 	}
-	return it
 }
