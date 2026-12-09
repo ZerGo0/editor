@@ -28,13 +28,17 @@ type untrackedCache struct {
 	status     *git.Status
 	set        map[string]bool
 	conflicted map[string]bool
+	staged     map[string]bool
 	index      string
 }
 
 func (g *Git) statusFacts() *untrackedCache {
 	st := g.status()
 	if g.untracked.status != st {
-		set, conflicted := map[string]bool{}, map[string]bool{}
+		set, conflicted, staged := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		for _, f := range st.Staged() {
+			staged[f.Path] = true
+		}
 		for _, f := range st.Files {
 			switch {
 			case f.Conflict:
@@ -43,7 +47,7 @@ func (g *Git) statusFacts() *untrackedCache {
 				set[f.Path] = true
 			}
 		}
-		g.untracked = untrackedCache{status: st, set: set, conflicted: conflicted, index: indexStamp(g.repo.MetaDir())}
+		g.untracked = untrackedCache{status: st, set: set, conflicted: conflicted, staged: staged, index: indexStamp(g.repo.MetaDir())}
 	}
 	return &g.untracked
 }
@@ -54,6 +58,16 @@ func indexStamp(gitDir string) string {
 		return ""
 	}
 	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+}
+
+func evictOne[V any](m map[string]V, limit int) {
+	if len(m) < limit {
+		return
+	}
+	for k := range m {
+		delete(m, k)
+		return
+	}
 }
 
 func (g *Git) isUntracked(rel string) bool {
@@ -91,11 +105,8 @@ func (g *Git) loadBase(path string) *editor.Buffer {
 	if ok && prev.key == key {
 		return prev.buf
 	}
-	if !ok && len(g.bases) >= maxBases {
-		for k := range g.bases {
-			delete(g.bases, k)
-			break
-		}
+	if !ok {
+		evictOne(g.bases, maxBases)
 	}
 	e := &baseEntry{key: key, loading: true}
 	if ok {

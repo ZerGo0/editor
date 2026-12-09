@@ -88,7 +88,7 @@ func TestImageZoomControls(t *testing.T) {
 func TestImageFitShrinksLargeImages(t *testing.T) {
 	path := writePNG(t, t.TempDir(), "big.png", 1800, 1200)
 	_, p, h, tt := openImage(t, path, Image)
-	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.view.Peek().Width > 0 })
+	settleSized(t, h, tt, p)
 	if got := p.effective(); got >= 1 {
 		t.Fatalf("fit scale of a large image = %v, want below 1", got)
 	}
@@ -103,7 +103,7 @@ func TestImageFitShrinksLargeImages(t *testing.T) {
 func TestImagePanAndPointerZoom(t *testing.T) {
 	path := writePNG(t, t.TempDir(), "big.png", 1800, 1200)
 	_, p, h, tt := openImage(t, path, Image)
-	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.view.Peek().Width > 0 })
+	settleSized(t, h, tt, p)
 	if err := tt.Click("Actual Size"); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestImagePanAndPointerZoom(t *testing.T) {
 func TestZoomedPictureStaysCentered(t *testing.T) {
 	path := writePNG(t, t.TempDir(), "a.png", 600, 400)
 	_, p, h, tt := openImage(t, path, Image)
-	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.view.Peek().Width > 0 })
+	settleSized(t, h, tt, p)
 	for _, scale := range []float32{0.5, 1, 4} {
 		p.zoomTo(scale)
 		tt.Frame()
@@ -214,7 +214,7 @@ func TestImageErrorOffersRetry(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.err.Peek() == nil })
+	settleDecoded(t, h, tt, p)
 	if !tt.HasText("2 x 2 px") {
 		t.Errorf("texts: %q", tt.Texts())
 	}

@@ -1,6 +1,9 @@
 package workspace
 
-import "github.com/ZerGo0/editor/internal/layout"
+import (
+	"github.com/ZerGo0/editor/internal/layout"
+	"github.com/egoist/mygo/ui"
+)
 
 type ViewState struct {
 	Project    bool
@@ -20,7 +23,7 @@ func (w *Workspace) ViewState() ViewState {
 	wrap, _ := w.wrapping(diff, path)
 	s := ViewState{
 		Project:  true,
-		Git:      w.git != nil && w.git.Ready(),
+		Git:      ui.Untrack(w.gitReady),
 		Sidebar:  !w.sidebarHidden.Peek(),
 		Panel:    w.panelOpen(),
 		Back:     w.canNavigate(true),
@@ -31,6 +34,10 @@ func (w *Workspace) ViewState() ViewState {
 		s.Editor, s.TextEditor, s.OnDisk = true, t.Editor != nil || w.editorComing(t), onDisk(t.Path)
 	}
 	return s
+}
+
+func (w *Workspace) gitReady() bool {
+	return w.git != nil && w.git.Ready()
 }
 
 func (w *Workspace) editorComing(t *layout.Tab) bool {

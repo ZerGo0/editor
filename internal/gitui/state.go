@@ -122,7 +122,9 @@ func loadSnapshot(ctx context.Context, r repo) snapshot {
 func (g *Git) applySnapshot(s snapshot) {
 	old := g.snap.Peek().status
 	g.snap.Set(s)
+	g.reblameChanged()
 	g.reloadGroupTabs()
+	g.reloadChangedDiffTabs(old, s.status)
 	if g.statusHook != nil {
 		var files []git.FileStatus
 		if s.status != nil {
@@ -154,6 +156,7 @@ func (g *Git) headChanged() {
 		g.headHook()
 	}
 	g.bases = map[string]*baseEntry{}
+	g.caret.entries = map[string]*blameEntry{}
 	g.reblameAll()
 	if g.log.started {
 		g.log.reload()

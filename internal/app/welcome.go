@@ -130,6 +130,7 @@ func (a *App) welcomeThemeSettings() design.Settings {
 
 func (a *App) welcomeView() {
 	c := ui.Current()
+	a.presentMenus(c)
 	ui.Watch(a.home.config.Get, func(int, int) { c.SetZoom(workspace.Zoom(a.settings.Int(settings.ZoomLevel))) })
 	design.Root(a.welcomeThemeSettings, a.welcomeContent)
 }

@@ -268,9 +268,10 @@ func TestGoToLineParsesLineAndColumn(t *testing.T) {
 		{"10:4", editor.Pos{Line: 9, Col: 3}},
 		{"10,4", editor.Pos{Line: 9, Col: 3}},
 		{"3:3", editor.Pos{Line: 2, Col: 3}},
-		{"10:99", editor.Pos{Line: 9, Col: 0}},
+		{"10:99", editor.Pos{Line: 9, Col: len("line 10")}},
 		{"-2", editor.Pos{Line: goToLineLines - 1}},
 		{"-1:2", editor.Pos{Line: goToLineLines, Col: 0}},
+		{"3:99", editor.Pos{Line: 2, Col: len(accentedText)}},
 		{"+5", editor.Pos{Line: 4}},
 	} {
 		b := newGoToLineBed(t)

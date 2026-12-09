@@ -22,10 +22,10 @@ func (s *sideState) everySection() []*section {
 func (s *sideState) memo() sideMemo {
 	m := sideMemo{Open: map[string]bool{}}
 	for _, sec := range s.everySection() {
-		m.Open[sec.id] = sec.open.Peek()
+		m.Open[sec.ID] = sec.Open.Peek()
 	}
 	if search := s.search.Peek(); search != nil {
-		m.Search = search.query
+		m.Search = search.Meta.query
 	}
 	return m
 }
@@ -36,8 +36,8 @@ func (s *sideState) restore(m sideMemo) {
 		s.search.Set(newSearchSection(m.Search))
 	}
 	for _, sec := range s.everySection() {
-		if open, ok := m.Open[sec.id]; ok {
-			sec.open.Set(open)
+		if open, ok := m.Open[sec.ID]; ok {
+			sec.Open.Set(open)
 		}
 	}
 }

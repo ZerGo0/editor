@@ -11,11 +11,11 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -29,6 +29,7 @@ const (
 	explorerSizesKey = "workbench.explorer.sizes"
 	githubSizesKey   = "workbench.github.sizes"
 	unsavedLabel     = "Unsaved changes"
+	noOpenEditor     = 0
 )
 
 func (w *Workspace) sidebar() {
@@ -51,13 +52,7 @@ func (w *Workspace) sidebar() {
 }
 
 func (w *Workspace) explorerView() {
-	ui.Watch(func() string {
-		w.trackLayout()
-		if t := w.active.ActiveTab(); t != nil {
-			return t.Path
-		}
-		return ""
-	}, func(path, _ string) { w.autoReveal(path) })
+	ui.Watch(func() string { return w.activeTabPath(w.active) }, func(path, _ string) { w.autoReveal(path) })
 	pane.Stack(&w.explorerPanes, []pane.Pane{
 		{ID: openEditorsPane, Title: openEditorsTitle, Actions: w.openEditorsActions, Body: w.openEditorsView},
 		{ID: foldersPane, Title: w.Name, Actions: w.explorerActions, Body: func() { w.tree.View(filetreeHandlers(w)) }},
@@ -104,22 +99,22 @@ func (w *Workspace) openEditorsActions() {
 
 func (w *Workspace) openEditorsView() {
 	selected := w.tools.openSel
-	var l *ui.ListElement[openEditor, *layout.Tab]
-	l = list.View(w.openEditors, func(e openEditor) *layout.Tab { return e.tab }, list.ViewOptions[openEditor, *layout.Tab]{
+	var l *ui.ListElement[openEditor, int]
+	l = list.View(w.openEditors, func(e openEditor) int { return e.tab.ID }, list.ViewOptions[openEditor, int]{
 		Label: openEditorsTitle, Select: selected,
 		RowLabel: func(e openEditor) string { return w.tabTitle(e.tab.Path) },
 		Empty: func() {
 			feedback.Empty(feedback.EmptyOptions{Message: watermarkLabel})
 		}}, w.openEditorItem)
-	ui.Watch(func() *layout.Tab {
+	ui.Watch(func() int {
 		w.trackLayout()
-		if l.FocusWithin() {
-			return nil
+		if t := w.active.ActiveTab(); t != nil && !l.FocusWithin() {
+			return t.ID
 		}
-		return w.active.ActiveTab()
-	}, func(t, _ *layout.Tab) {
-		if t != nil {
-			selected.Set(t)
+		return noOpenEditor
+	}, func(id, _ int) {
+		if id != noOpenEditor {
+			selected.Set(id)
 		}
 	})
 	l.OnActivate(func(e openEditor) { w.activate(e.group, e.tab) })
@@ -129,16 +124,16 @@ func (w *Workspace) openEditorsView() {
 			return false
 		}
 		entries := w.openEditors()
-		i := slices.IndexFunc(entries, func(e openEditor) bool { return e.tab == selected.Peek() })
+		i := slices.IndexFunc(entries, func(e openEditor) bool { return e.tab.ID == selected.Peek() })
 		if i < 0 {
 			return false
 		}
 		w.requestClose(entries[i].group, []*layout.Tab{entries[i].tab})
 		w.focusTab.Set(nil)
 		if next := i + 1; next < len(entries) {
-			selected.Set(entries[next].tab)
+			selected.Set(entries[next].tab.ID)
 		} else if i > 0 {
-			selected.Set(entries[i-1].tab)
+			selected.Set(entries[i-1].tab.ID)
 		}
 		return true
 	})
@@ -147,25 +142,28 @@ func (w *Workspace) openEditorsView() {
 func (w *Workspace) openEditorItem(e openEditor) list.Item {
 	labels := w.tabLabels()
 	name := w.tabTitle(e.tab.Path)
-	d := w.doc(e.tab.Path)
+	path := e.tab.Path
+	closeTab := func() { w.requestClose(e.group, []*layout.Tab{e.tab}) }
 	it := list.Item{
 		Label:       tablabel.LTR(name),
 		Description: labels[e.tab.Path],
 		Leading:     func() { w.tabIcon(e.tab.Path) },
 		Tooltip:     w.tabTooltip(e.tab.Path),
 		OnClick:     func() { w.activate(e.group, e.tab) },
-		OnAuxClick:  func() { w.requestClose(e.group, []*layout.Tab{e.tab}) },
+		OnAuxClick:  closeTab,
 		Menu:        func(m *ui.Menu) { w.tabMenu(m, e.group, e.tab) },
 		Actions: func() {
-			action.IconButton(icons.Close, "Close "+name, action.IconOptions{ID: "close-open-editor", Tooltip: "Close"}).OnClick(func() {
-				w.requestClose(e.group, []*layout.Tab{e.tab})
-			})
+			action.IconButton(icons.Close, "Close "+name, action.IconOptions{ID: "close-open-editor", Tooltip: "Close"}).OnClick(closeTab)
 		},
 	}
-	if d != nil && d.Modified() {
-		it.Trailing = func() {
+	it.Trailing = func() {
+		ui.Show(func() bool {
+			w.trackLayout()
+			d := w.doc(path)
+			return d != nil && d.Modified()
+		}, func() {
 			ui.Box().Style(s.Width(token.DirtyDotSize.Px()), s.Height(token.DirtyDotSize.Px()), s.Radius(token.RadiusPill.Px()), s.Background(token.Of().Text.Primary)).Label(unsavedLabel)
-		}
+		})
 	}
 	return it
 }
@@ -187,7 +185,7 @@ func (w *Workspace) copyPaths(paths []string, relative bool) {
 			out[i] = w.rel(p)
 		}
 	}
-	mygo.Clipboard.WriteText(strings.Join(out, "\n"))
+	desktop.WriteText(strings.Join(out, "\n"))
 }
 
 func (w *Workspace) RevealInExplorer(p string) {
@@ -199,7 +197,7 @@ func (w *Workspace) RevealInExplorer(p string) {
 }
 
 func (w *Workspace) revealInFinder(p string) {
-	mygo.Shell.ShowItemInFolder(p)
+	desktop.ShowItemInFolder(p)
 }
 
 func (w *Workspace) openInTerminal(dir string) {

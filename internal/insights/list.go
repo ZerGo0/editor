@@ -250,7 +250,7 @@ func (l *List) groupItem(n node, rel func(string) string, open func(path string,
 	return list.Item{
 		Label:       name,
 		Description: dir,
-		Leading:     func() { icons.FileIcon(name, false, false, token.IconSize.Px()) },
+		Leading:     icons.FileLeading(name, false, false),
 		Count:       n.count,
 		OnClick:     func() { l.activate(n, open) },
 		Menu: func(m *ui.Menu) {

@@ -63,7 +63,7 @@ func Stack(st *StackState, panes []Pane) ui.Element {
 				o := SectionOptions{Count: pn.Count, Actions: pn.Actions, ShowActions: pn.ShowActions, Busy: pn.Busy, Border: i > 0}
 				header(pn.Title, open, func() { k.toggle(pn.ID) }, o)
 				if pn.Body != nil {
-					ui.Show(open, func() { ui.Column().Key("body").Style(sectionBody).Children(pn.Body) })
+					showBody(open, pn.Body)
 				}
 			})
 			k.heights[pn.ID] = cols[i].Size()

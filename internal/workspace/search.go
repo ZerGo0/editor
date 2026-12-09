@@ -128,7 +128,7 @@ func (w *Workspace) reindex() {
 
 func (w *Workspace) indexChanged() bool {
 	w.search.dialog.IndexChanged()
-	return w.search.dialog.IsOpen()
+	return w.todosChanged() || w.search.dialog.IsOpen()
 }
 
 func (w *Workspace) scheduleReindex() {

@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-const indexChunk = 16 * blockSize
+const indexChunk = 1 << 20
 
 type lineIndex struct {
 	src      *source

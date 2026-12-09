@@ -8,7 +8,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
-	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -46,7 +45,7 @@ func fitGraph(t *testing.T, width int) *ui.Tester {
 }
 
 func TestGraphSubjectKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := testutil.NaturalTextWidth(fitSubject)
+	natural := token.TextBody.Width(fitSubject)
 	for _, width := range []int{sideWidth, tightSideWidth} {
 		tt := fitGraph(t, width)
 		subject, ok := tt.AccessByRole(ui.RoleText, fitSubject)
@@ -91,7 +90,7 @@ func TestGraphShowsTheCurrentBranchAsAnIconPill(t *testing.T) {
 func TestGraphKeepsAShortSubjectBesideItsAuthor(t *testing.T) {
 	tt := fitGraph(t, sideWidth)
 	author, ok := tt.AccessByRole(ui.RoleText, "Ada")
-	if natural := testutil.NaturalTextWidth("First change"); !ok || author.Bounds.W <= 0 || author.Bounds.X < natural {
+	if natural := token.TextBody.Width("First change"); !ok || author.Bounds.W <= 0 || author.Bounds.X < natural {
 		t.Errorf("author = %+v, want it shown after the %.0f px subject", author.Bounds, natural)
 	}
 }

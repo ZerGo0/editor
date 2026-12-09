@@ -14,6 +14,7 @@ const (
 	savedCommitDraft   = "feat: keep this draft"
 	changesTabLabel    = "Changes"
 	unifiedLayout      = "Unified"
+	openChangesLabel   = "Open Changes"
 )
 
 func changedStateProject(t *testing.T) string {
@@ -74,4 +75,17 @@ func TestGitDiffLayoutChoiceIsRemembered(t *testing.T) {
 	q = q.Restart()
 	q.WaitNode(q.Win, "stacked diff toolbar", Label("Diff Toolbar"))
 	q.WaitNode(q.Win, "unified still chosen", func(n Node) bool { return n.Label == unifiedLayout && n.Has("checked") })
+}
+
+func TestOpenChangesButtonFollowsTheGitStatus(t *testing.T) {
+	t.Parallel()
+	root := gitProject(t, map[string]string{gitStateFile: "old\n"})
+	app := Launch(t, root)
+	win := app.WaitWindow(filepath.Base(root))
+	app.Idle(win)
+	openInEditor(t, app, win, gitStateFile)
+	if err := os.WriteFile(filepath.Join(root, gitStateFile), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitNode(win, "open changes button", RoleLabel("button", openChangesLabel))
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design"
+	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
@@ -107,10 +108,10 @@ func (g *Git) conflictsDialog() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(token.GapControl.Px()), style.Wrap(true)).Children(func() {
 			button("Accept Yours", noFile, func() { g.acceptSelected(true) })
 			button("Accept Theirs", noFile, func() { g.acceptSelected(false) })
-			button("Resolve Simple Conflicts", func() bool { return len(s.items.Get()) == 0 || g.isBusy() }, func() { g.resolveSimple(s.items.Peek()) })
+			button("Resolve Simple Conflicts", s.emptyOr(g.isBusy), func() { g.resolveSimple(s.items.Peek()) })
 			design.Spacer()
 			button("Close", nil, func() { s.open.Set(false) })
-			primaryButton("Merge...", cannotMerge, func() {
+			action.Button("Merge...", action.ButtonOptions{Variant: action.Primary, Disabled: cannotMerge}).OnClick(func() {
 				if f, ok := s.selectedFile(); ok {
 					g.mergeConflict(f)
 				}

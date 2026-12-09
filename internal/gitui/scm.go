@@ -308,7 +308,7 @@ func (g *Git) changeItem(e changeEntry) list.Item {
 		it.OnClick = func() { s.toggle(e.key) }
 	case entryDir:
 		it.Branch, it.Open, it.Tooltip = true, e.open, e.path
-		it.Leading = func() { icons.FileIcon(path.Base(e.path), true, e.open, token.IconSize.Px()) }
+		it.Leading = icons.FileLeading(path.Base(e.path), true, e.open)
 		it.Actions = func() { g.rowActions(e) }
 		it.OnClick = func() { s.toggle(e.key) }
 	default:
@@ -316,7 +316,7 @@ func (g *Git) changeItem(e changeEntry) list.Item {
 		code := r.code()
 		it.Description, it.Git, it.Strike = e.path, gitStatus(code), code == codeDeleted
 		it.Tooltip = statusText(r)
-		it.Leading = func() { icons.FileIcon(e.label, false, false, token.IconSize.Px()) }
+		it.Leading = icons.FileLeading(e.label, false, false)
 		it.Actions = func() { g.rowActions(e) }
 		it.OnClick = func() { g.openRowDiffWith(r, true, false) }
 		it.OnDoubleClick = func() { g.openRowDiffWith(r, false, true) }

@@ -128,7 +128,7 @@ func reader[T any, V Items[T]](v V) func() []T {
 	case *ui.Memo[[]T]:
 		return x.Peek
 	}
-	items, _ := any(v).([]T)
+	items := any(v).([]T)
 	return func() []T { return items }
 }
 
@@ -141,7 +141,7 @@ func emptiness[T any, V Items[T]](v V) func() bool {
 	case *ui.Memo[[]T]:
 		return func() bool { return len(x.Get()) == 0 }
 	}
-	items, _ := any(v).([]T)
+	items := any(v).([]T)
 	return func() bool { return len(items) == 0 }
 }
 

@@ -330,12 +330,16 @@ func aside(p *token.Palette, it Item, active func() bool) {
 	if it.Aside == "" {
 		return
 	}
-	ui.Text(it.Aside).Style(asideShape, s.TextColor(func() s.Color {
+	ui.Text(it.Aside).Style(asideShape, s.TextColor(SecondaryColor(p, active)))
+}
+
+func SecondaryColor(p *token.Palette, active func() bool) func() s.Color {
+	return func() s.Color {
 		if active() {
 			return p.List.ActiveSelectionSecondary
 		}
 		return p.Text.Secondary
-	}))
+	}
 }
 
 func guides(row ui.Element, depth int, color s.Color, shown func() bool) {

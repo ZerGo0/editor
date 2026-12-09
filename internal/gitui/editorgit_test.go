@@ -138,7 +138,7 @@ func TestBlameStatus(t *testing.T) {
 	ui.TakeTurn(t)
 	when := time.Now().Add(-3 * 24 * time.Hour)
 	shows := map[string]string{"head1:a.go": "a\nb\nc\n", ":a.go": "a\nS\nc\n"}
-	g, h, r, abs := newEditorGit(t, nil, shows, "a\nS\nc\nW\n")
+	g, h, r, abs := newEditorGit(t, []git.FileStatus{{Path: "a.go", Index: 'M', WorkTree: 'M'}}, shows, "a\nS\nc\nW\n")
 	r.blame = []git.BlameLine{{Line: 1, OID: "0123456789abcdef", Author: "Ada", Time: when, Summary: "first"}, {Line: 3, OID: "fedcba9876543210", Author: "Bob", Time: when}}
 	h.drain(t, func() bool { _, ok := g.caretBlameAt(abs, h.editor); return ok })
 	cases := map[int]string{0: "Ada (3 days ago)", 1: notCommittedStagedText, 2: "Bob (3 days ago)", 3: notCommittedText}
@@ -156,6 +156,20 @@ func TestBlameStatus(t *testing.T) {
 	bl := r.blame[0]
 	if got := g.formatBlame("${hashShort} ${subject} ${unknown}", bl, time.Now()); got != "0123456 first ${unknown}" {
 		t.Errorf("tokens = %q", got)
+	}
+}
+
+func TestBlameStatusReusesTheBase(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	files := []git.FileStatus{{Path: "a.go", Index: '.', WorkTree: 'M'}}
+	g, h, r, abs := newEditorGit(t, files, map[string]string{":a.go": "a\nb\nc\n"}, "a\nB\nc\n")
+	r.blame = []git.BlameLine{{Line: 1, OID: "0123456789abcdef", Author: "Ada", Time: time.Now()}, {Line: 3, OID: "fedcba9876543210", Author: "Bob", Time: time.Now()}}
+	h.drain(t, func() bool { _, ok := g.caretBlameAt(abs, h.editor); return ok })
+	h.editor.GoTo(editor.Pos{Line: 2})
+	b, _ := g.caretBlameAt(abs, h.editor)
+	if !b.committed() || b.line.Author != "Bob" {
+		t.Errorf("line 2 = %+v, want the blame of Bob", b)
 	}
 }
 

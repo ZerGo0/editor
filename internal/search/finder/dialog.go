@@ -69,6 +69,7 @@ type Dialog struct {
 	resultsOf string
 	showBusy  *ui.Signal[bool]
 	moved     bool
+	deferred  deferredAccept
 	field     *ui.Signal[ui.Element]
 	withField ui.Element
 	preview   preview
@@ -136,6 +137,7 @@ func (d *Dialog) Close() {
 	}
 	d.stopSearch()
 	d.loading.Set(false)
+	d.deferred = deferredAccept{}
 	d.text.reset()
 	d.preview.clear()
 	d.quick, d.entries, d.rows, d.rowEntry = nil, nil, nil, nil
@@ -188,6 +190,10 @@ func (d *Dialog) queryChanged() {
 	d.moved = false
 	d.applyPrefix()
 	d.refresh()
+}
+
+type deferredAccept struct {
+	on, side bool
 }
 
 type searchInputs struct {
@@ -284,6 +290,11 @@ func (d *Dialog) refresh() {
 			d.quick = entries
 			d.loading.Set(false)
 			d.compose(true)
+			if d.deferred.on {
+				side := d.deferred.side
+				d.deferred = deferredAccept{}
+				d.accept(d.results.Selected.Peek(), side)
+			}
 		})
 	})
 }
@@ -362,7 +373,7 @@ fill:
 	case group == "":
 		out = append(out, entry{kind: kindHint, label: "Showing the first " + strconv.Itoa(len(out)) + " of " + strconv.Itoa(d.text.total) + " matches"})
 	default:
-		out = append(out, entry{kind: kindMore, group: group, tab: TabText, label: moreLabel(extra, "match", "matches")})
+		out = append(out, moreEntry(group, TabText, extra, "match", "matches"))
 	}
 	return out
 }
@@ -385,10 +396,10 @@ func (d *Dialog) rowsFull() bool {
 	return d.text.searching && !d.text.fresh && !d.text.renewed && d.matchRows >= limit
 }
 
-func moreLabel(n int, one, many string) string {
+func moreEntry(group string, tab Tab, n int, one, many string) entry {
 	noun := many
 	if n == 1 {
 		noun = one
 	}
-	return "Show " + strconv.Itoa(n) + " more " + noun
+	return entry{kind: kindMore, group: group, tab: tab, label: "Show " + strconv.Itoa(n) + " more " + noun, hidden: n}
 }

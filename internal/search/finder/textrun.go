@@ -150,7 +150,7 @@ func (r *textRun) start(req textRequest) {
 	}
 	m, err := r.compile(req)
 	if err != nil {
-		r.matcher = nil
+		r.clear()
 		r.err, r.pattern = patternMessage(err), req.Pattern
 		r.changed()
 		return

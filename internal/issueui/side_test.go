@@ -20,6 +20,11 @@ func sideTester(i *Issues) *ui.Tester {
 	return ghtest.SideTester(i.SideActions, i.SideView, nil)
 }
 
+func (hs *harness) sectionLoaded(t *testing.T, n int) {
+	t.Helper()
+	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[n].Data.Peek().Loaded })
+}
+
 func milestoneIssue(number int, title, milestone string) github.Issue {
 	issue := testIssue(number, title)
 	if milestone != "" {
@@ -85,7 +90,7 @@ func TestSideViewDefaultQueriesAndMilestoneGroups(t *testing.T) {
 	hs.seedSide()
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "My Issues", "Created Issues", "Recent Issues", "v1", "No Milestone", "Crash on start", "#5", "alice", "3h ago", "No milestone yet", "Second in v1")
 	for _, name := range []string{queryCreatedX, queryRecentX} {
@@ -96,7 +101,7 @@ func TestSideViewDefaultQueriesAndMilestoneGroups(t *testing.T) {
 		}
 	}
 	ghtest.MustClick(t, tt, "Created Issues")
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[1].data.Peek().loaded })
+	hs.sectionLoaded(t, 1)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Created by me")
 	tt.Advance(time.Second)
@@ -132,18 +137,18 @@ func TestLoadMoreAppendsNextPage(t *testing.T) {
 	hs.h.Pump(t, func() bool { return hs.i.Phase() == ghshared.PhaseReady })
 	hs.i.SetSettings(Settings{Queries: []Query{{Label: "Mine", Query: queryAssigned}}})
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Mine", "First", "Load more")
 	ghtest.MustClick(t, tt, "Load more")
-	hs.h.Pump(t, func() bool { return len(hs.i.side.Peek().sections[0].data.Peek().items) == 2 })
+	hs.h.Pump(t, func() bool { return len(hs.i.side.Peek().sections[0].Data.Peek().Items) == 2 })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Second")
 	if tt.HasText("Load more") {
 		t.Error("Load more stays after the last page")
 	}
-	if len(hs.i.side.Peek().sections[0].data.Peek().items) != 2 {
-		t.Errorf("items %d: duplicates were not removed", len(hs.i.side.Peek().sections[0].data.Peek().items))
+	if len(hs.i.side.Peek().sections[0].Data.Peek().Items) != 2 {
+		t.Errorf("items %d: duplicates were not removed", len(hs.i.side.Peek().sections[0].Data.Peek().Items))
 	}
 }
 
@@ -152,13 +157,13 @@ func TestSectionErrorOffersRetry(t *testing.T) {
 	hs.be.errs["Search"] = &github.RateLimitError{Status: 403, Message: "slow"}
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().err != nil })
+	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].Data.Peek().Err != nil })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "GitHub rate limit reached. Try again later.", "Retry")
 	hs.be.with(func() { delete(hs.be.errs, "Search") })
 	hs.be.with(hs.seedSide)
 	ghtest.MustClick(t, tt, "Retry")
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Crash on start")
 }
@@ -167,7 +172,7 @@ func TestEmptySectionSaysWhatToDo(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "No issues found. Refresh to check again.")
 }
@@ -180,16 +185,16 @@ func TestStaleSectionResultIsIgnored(t *testing.T) {
 	gate := make(chan struct{})
 	hs.be.with(func() { hs.be.gate["Search"] = gate })
 	hs.i.loadSection(s, false)
-	staleGen := s.gen
+	staleGen := s.Gen
 	hs.be.with(func() {
 		delete(hs.be.gate, "Search")
 		hs.be.pages[queryAssigned] = []github.IssuePage{{Total: 1, Issues: []github.Issue{testIssue(50, "Newer result")}}}
 	})
 	hs.i.loadSection(s, false)
-	hs.h.Pump(t, func() bool { return s.data.Peek().loaded })
+	hs.h.Pump(t, func() bool { return s.Data.Peek().Loaded })
 	close(gate)
 	hs.h.Drain()
-	if items := s.data.Peek().items; s.gen == staleGen || len(items) != 1 || items[0].Number != 50 {
+	if items := s.Data.Peek().Items; s.Gen == staleGen || len(items) != 1 || items[0].Number != 50 {
 		t.Errorf("items %+v", items)
 	}
 }
@@ -204,14 +209,12 @@ func TestSearchRunsRepositoryQuery(t *testing.T) {
 	ghtest.MustClick(t, tt, "Search issues")
 	tt.Type("crash")
 	tt.Key(0, ui.KeyEnter)
-	hs.h.Pump(t, func() bool {
-		return hs.i.side.Peek().search.Peek() != nil && hs.i.side.Peek().search.Peek().data.Peek().loaded
-	})
+	ghtest.PumpLoaded(t, hs.h, func() *section { return hs.i.side.Peek().search.Peek() })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Search Results", "Crash in parser")
 	hs.i.runSearch("repo:other/thing label:bug")
 	hs.h.Pump(t, func() bool {
-		return hs.i.side.Peek().search.Peek().data.Peek().loaded && len(hs.i.side.Peek().search.Peek().data.Peek().items) == 1 && hs.i.side.Peek().search.Peek().data.Peek().items[0].Number == 32
+		return hs.i.side.Peek().search.Peek().Data.Peek().Loaded && len(hs.i.side.Peek().search.Peek().Data.Peek().Items) == 1 && hs.i.side.Peek().search.Peek().Data.Peek().Items[0].Number == 32
 	})
 	hs.i.runSearch("  ")
 	if hs.i.side.Peek().search.Peek() != nil {
@@ -225,7 +228,7 @@ func TestClickingIssueOpensDetail(t *testing.T) {
 	hs.be.issues[5] = testIssue(5, "Crash on start")
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Crash on start, #5 by alice")
 	if len(hs.h.Opened) != 1 || hs.h.Opened[0] != "issue/acme/widgets/5" {
@@ -241,13 +244,13 @@ func TestRefreshReloadsOpenSections(t *testing.T) {
 	hs.seedSide()
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	before := hs.be.Count("Search")
 	ghtest.MustClick(t, tt, "Refresh Issues")
 	tt.Frame()
 	hs.h.Pump(t, func() bool {
-		return hs.be.Count("Search") > before && !hs.i.side.Peek().sections[0].data.Peek().loading
+		return hs.be.Count("Search") > before && !hs.i.side.Peek().sections[0].Data.Peek().Loading
 	})
 	if !hs.i.Run(ActionRefresh) {
 		t.Error("refresh action not handled")
@@ -259,7 +262,7 @@ func TestSideViewAccessibility(t *testing.T) {
 	hs.seedSide()
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	for _, a := range tt.AccessAll() {
 		if a.Role == ui.RoleButton && a.Name == "" {
@@ -282,21 +285,21 @@ func TestSideKeysToggleSectionsAndOpenIssues(t *testing.T) {
 	hs.ready(t)
 	tt := sideTester(hs.i)
 	first := hs.i.side.Peek().sections[0]
-	hs.h.Pump(t, func() bool { return first.data.Peek().loaded })
+	hs.h.Pump(t, func() bool { return first.Data.Peek().Loaded })
 	ghtest.MustClick(t, tt, "My Issues")
-	if first.open.Peek() {
+	if first.Open.Peek() {
 		t.Fatal("clicking the header kept the section open")
 	}
 	tt.Key(0, ui.KeyRight)
-	if !first.open.Peek() {
+	if !first.Open.Peek() {
 		t.Error("Right did not open the section")
 	}
 	tt.Key(0, ui.KeyLeft)
-	if first.open.Peek() {
+	if first.Open.Peek() {
 		t.Error("Left did not close the section")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !first.open.Peek() {
+	if !first.Open.Peek() {
 		t.Error("Enter did not open the section")
 	}
 	tt.Key(0, ui.KeyDown)
@@ -315,7 +318,7 @@ func TestTitleAndBadge(t *testing.T) {
 		t.Errorf("title %q badge %d before load", hs.i.Title(), hs.i.Badge())
 	}
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	if hs.i.Badge() != 3 {
 		t.Errorf("badge %d", hs.i.Badge())
@@ -331,7 +334,7 @@ func TestSetSettingsReplacesQueries(t *testing.T) {
 	if tt.HasText("My Issues") {
 		t.Error("old queries remain")
 	}
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	if got := hs.be.searches[len(hs.be.searches)-1]; got != "label:bug repo:acme/widgets" {
 		t.Errorf("query %q", got)
 	}

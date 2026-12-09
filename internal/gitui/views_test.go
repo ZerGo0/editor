@@ -205,6 +205,23 @@ func TestBranchesPopup(t *testing.T) {
 	}
 }
 
+func TestCheckoutDetachedAcceptsATypedCommitHash(t *testing.T) {
+	const hash = "3ef812d8f892b713724180d94aec15649a5937e6"
+	r := &fakeRepo{status: &git.Status{Branch: "main", OID: "a"}, branches: []git.Branch{{Name: "main", Current: true}}}
+	g, h := newFakeGit(t, r)
+	g.openCheckout(true)
+	tt := newTester(g, func() {})
+	tt.Frame()
+	tt.Type(hash)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if g.branches.open.Peek() {
+		t.Fatalf("Enter on a typed commit hash left the popup open: %v", tt.Texts())
+	}
+	h.drain(t, func() bool { return r.called("detach " + hash) })
+}
+
 func TestLogPanel(t *testing.T) {
 	now := time.Now()
 	r := &fakeRepo{

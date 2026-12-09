@@ -242,9 +242,14 @@ func (r tabRenderer) textColor(t Tab, active bool) s.Color {
 	return r.p.Tab.InactiveText
 }
 
+func releasedInside(tab ui.Element, ev ui.PointerEvent) bool {
+	b := tab.Bounds()
+	return ev.X >= 0 && ev.Y >= 0 && ev.X < b.W && ev.Y < b.H
+}
+
 func (r tabRenderer) clicks(tab ui.Element, i int) {
 	o := r.o
-	if o.OnAuxClick == nil && o.OnDoubleClick == nil {
+	if o.OnAuxClick == nil && o.OnDoubleClick == nil && o.OnSelect == nil {
 		return
 	}
 	aux := false
@@ -254,9 +259,10 @@ func (r tabRenderer) clicks(tab ui.Element, i int) {
 			o.OnDoubleClick(i)
 		case ev.Kind == ui.PointerPress && ev.Button == middleButton:
 			aux = true
+		case ev.Kind == ui.PointerRelease && ev.Button == primaryButton && o.OnSelect != nil && r.selected.Peek() == i && releasedInside(tab, ev):
+			o.OnSelect(i)
 		case ev.Kind == ui.PointerRelease && ev.Button == middleButton:
-			b := tab.Bounds()
-			if aux && o.OnAuxClick != nil && ev.X >= 0 && ev.Y >= 0 && ev.X < b.W && ev.Y < b.H {
+			if aux && o.OnAuxClick != nil && releasedInside(tab, ev) {
 				o.OnAuxClick(i)
 			}
 			aux = false

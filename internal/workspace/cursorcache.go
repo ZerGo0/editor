@@ -13,12 +13,18 @@ type cursorMemo struct {
 
 func (w *Workspace) trackCursor(tab *layout.Tab) {
 	st := tab.Editor
+	settleEditor(st)
 	if w.cursors == nil {
 		w.cursors = map[*layout.Tab]cursorMemo{}
 	}
 	ui.WatchFunc(func() cursorMemo { return cursorMemo{st.CursorPos(), st.Selections()} },
 		func(m, _ cursorMemo) { w.cursors[tab] = m }, nil)
 	ui.OnCleanup(func() { delete(w.cursors, tab) })
+}
+
+func settleEditor(st *editor.State) {
+	mounted := ui.NewSignal(true)
+	ui.Watch(mounted.Get, func(bool, bool) { st.Refresh() })
 }
 
 func (w *Workspace) cursorOf(tab *layout.Tab) (editor.Pos, []editor.Selection) {

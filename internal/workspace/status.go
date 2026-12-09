@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/chrome"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/document"
+	"github.com/ZerGo0/editor/internal/gotoline"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/plural"
@@ -29,6 +30,8 @@ const (
 	problemsID    = "workbench.actions.view.problems"
 	todoID        = "todo.show"
 
+	positionFormat   = "Ln %s, Col %s"
+	unknownLine      = "?"
 	statusProblems   = "Problems"
 	statusTODO       = "TODO"
 	statusPosition   = "Cursor Position"
@@ -132,18 +135,28 @@ func (w *Workspace) editorStatusOf() editorStatusKey {
 	w.activity.Get()
 	k := editorStatusKey{hidden: w.statusMask()}
 	tab := w.active.ActiveTab()
-	d := w.docOf(tab)
-	if d != nil && d.Large != nil {
+	if large := w.largeOf(tab); large != nil {
 		k.large = true
+		large.Revision()
+		p := large.Position()
+		line, column := unknownLine, unknownLine
+		if p.Numbered {
+			line = strconv.FormatInt(p.Line, 10)
+		}
+		if p.Column > 0 {
+			column = strconv.FormatInt(p.Column, 10)
+		}
+		k.position = fmt.Sprintf(positionFormat, line, column)
 		return k
 	}
+	d := w.docOf(tab)
 	if tab == nil || tab.Editor == nil {
 		return k
 	}
 	st := tab.Editor
 	pos := st.CursorPos()
 	k.tab = tab
-	k.position = fmt.Sprintf("Ln %d, Col %d", pos.Line+1, pos.Col+1)
+	k.position = fmt.Sprintf(positionFormat, strconv.Itoa(pos.Line+1), strconv.Itoa(gotoline.CharColumn(st.Buffer.Line(pos.Line), pos.Col)))
 	if n := len(st.Selections()); n > 1 {
 		k.position += fmt.Sprintf(" (%d selections)", n)
 	}
@@ -161,6 +174,7 @@ func (w *Workspace) editorStatusOf() editorStatusKey {
 
 func (w *Workspace) activeStatus(k editorStatusKey) {
 	if k.large {
+		w.positionStatus(k)
 		chrome.StatusItem(largeFileText, chrome.StatusOptions{ID: "large", Tooltip: largeFileTip})
 		return
 	}
@@ -211,7 +225,7 @@ func (w *Workspace) toggleProblems() {
 }
 
 func (w *Workspace) togglePanel(id string) {
-	if w.panelOpen() && w.tools.panel.Peek() == id {
+	if w.panelShows(id) {
 		w.TogglePanel()
 		return
 	}
@@ -231,11 +245,15 @@ func (w *Workspace) problemCounts() map[problems.Severity]int {
 	return out
 }
 
-func (w *Workspace) editorStatus(k editorStatusKey) {
-	tab := k.tab
+func (w *Workspace) positionStatus(k editorStatusKey) {
 	if !statusIsHidden(k.hidden, statusPosition) {
 		chrome.StatusItem(k.position, chrome.StatusOptions{ID: "position", Command: gotoLineID, Tooltip: "Go to Line/Column"})
 	}
+}
+
+func (w *Workspace) editorStatus(k editorStatusKey) {
+	tab := k.tab
+	w.positionStatus(k)
 	if !statusIsHidden(k.hidden, statusIndent) {
 		chrome.StatusItem(k.indent, chrome.StatusOptions{ID: "indent", Label: statusIndent + ": " + k.indent, Tooltip: "Select Indentation", Menu: func(m *ui.Menu) { w.indentMenu(m, tab) }})
 	}

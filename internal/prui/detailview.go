@@ -75,45 +75,23 @@ func (d *prData) busyNow() bool {
 	return d.busy.Get() != ""
 }
 
-type detailPhase int
-
-const (
-	detailFailed detailPhase = iota
-	detailLoading
-	detailShown
-)
-
-type detailKey struct {
-	phase detailPhase
-	err   error
-}
-
-func (p *PRs) detailKey(d *prData) detailKey {
+func (p *PRs) detailKey(d *prData) ghshared.DetailKey {
 	d.track()
 	switch {
 	case d.err != nil && !d.loaded:
-		return detailKey{phase: detailFailed, err: d.err}
+		return ghshared.DetailKey{Phase: ghshared.DetailPhaseFailed, Err: d.err}
 	case !d.loaded && d.pr.Title == "":
-		return detailKey{phase: detailLoading}
+		return ghshared.DetailKey{Phase: ghshared.DetailPhaseLoading}
 	}
-	return detailKey{phase: detailShown}
+	return ghshared.DetailKey{Phase: ghshared.DetailPhaseShown}
 }
 
 func (p *PRs) detailView(d *prData) {
 	ui.Show(func() bool { return !p.Closed() }, func() {
 		p.detailRefresh(d)
-		detail.Page(func() {
-			ui.DynamicOn(func() detailKey { return p.detailKey(d) }, func(k detailKey) {
-				switch k.phase {
-				case detailFailed:
-					ghshared.DetailLoadFailed(d.number, k.err, func() { p.loadDetail(d) })
-				case detailLoading:
-					ghshared.DetailLoading(d.number)
-				default:
-					p.detailHeader(d)
-					detail.Body("Pull request", token.PageMaxWidth, func() { p.detailBody(d) })
-				}
-			})
+		ghshared.DetailPage(d.number, func() ghshared.DetailKey { return p.detailKey(d) }, func() { p.loadDetail(d) }, func() {
+			p.detailHeader(d)
+			detail.Body("Pull request", token.PageMaxWidth, func() { p.detailBody(d) })
 		})
 	})
 }
@@ -146,8 +124,7 @@ func (p *PRs) detailHeader(d *prData) {
 					d.editingTitle.Set(true)
 				})
 			}
-			ui.Show(func() bool { return d.track().loading }, func() { feedback.Spinner("Refreshing") })
-			action.IconButton(icons.Refresh, "Refresh", action.IconOptions{ID: "refresh"}).OnClick(func() { p.loadDetail(d) })
+			ghshared.RefreshAction(func() bool { return d.track().loading }, func() { p.loadDetail(d) })
 		}
 		o.Meta = func() { p.detailMeta(d) }
 		o.Toolbar = func() { p.detailActions(d) }
@@ -270,12 +247,7 @@ func (p *PRs) detailActions(d *prData) {
 		ghshared.SmallButton("Comment", d.busyNow).OnClick(func() { p.openReviewDialog(d, 0) })
 	})
 	action.MenuButton(moreActionsLabel, action.ButtonOptions{Small: true, Disabled: d.busyNow, ID: "more"}, func(m *ui.Menu) { p.moreMenu(m, d) }).Label("More Actions")
-	ui.DynamicOn(d.busy.Get, func(status string) {
-		if status != "" {
-			feedback.Spinner(status)
-			ghshared.MutedText(status + "...")
-		}
-	})
+	ghshared.BusyStatus(d.busy.Get)
 }
 
 func (p *PRs) mergeButton(d *prData, k actionsKey) {

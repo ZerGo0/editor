@@ -30,6 +30,7 @@ type problemEntry struct {
 
 type insightState struct {
 	todos       *todo.Index
+	todosSeen   uint64
 	todoList    *insights.List
 	problemList *insights.List
 	problems    map[string]*problemEntry
@@ -84,6 +85,13 @@ func (w *Workspace) problemMarker(p string) (int, token.Tone) {
 		}
 	}
 	return len(e.items), tone
+}
+
+func (w *Workspace) todosChanged() bool {
+	generation := w.insights.todos.Generation()
+	changed := generation != w.insights.todosSeen
+	w.insights.todosSeen = generation
+	return changed
 }
 
 func (w *Workspace) todoCount() int {

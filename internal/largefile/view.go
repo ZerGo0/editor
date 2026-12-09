@@ -32,7 +32,7 @@ const (
 	editorLabel      = "Large file editor"
 	measureSample    = "0"
 	newlineMarkRatio = 0.5
-	indexReach       = 32 << 20
+	indexReach       = 256 << 20
 )
 
 type State struct {
@@ -59,6 +59,7 @@ type State struct {
 	win       *ui.Context
 	indexDue  atomic.Bool
 	rev       *ui.Signal[uint64]
+	counted   []func()
 	shapes    map[string]*shaped
 	frame     frame
 	find      finder
@@ -125,8 +126,8 @@ func View(s *State) ui.Element {
 }
 
 func (s *State) init() {
-	if s.rev == nil {
-		s.rev = ui.NewSignal[uint64](0)
+	s.revision()
+	if s.find.open == nil {
 		s.find.open = ui.NewSignal(false)
 		s.find.query = ui.NewSignal("")
 		s.find.matchCase = ui.NewSignal(false)
@@ -144,14 +145,22 @@ func (s *State) init() {
 	s.layout()
 }
 
-func (s *State) indexToTop() {
-	if done, _, _ := s.Doc.Indexing(); s.Top-done <= indexReach {
-		s.Doc.IndexTo(s.Top + 1)
+func (s *State) revision() *ui.Signal[uint64] {
+	if s.rev == nil {
+		s.rev = ui.NewSignal[uint64](0)
+	}
+	return s.rev
+}
+
+func (s *State) indexNear(off int64) {
+	if done, _, _ := s.Doc.Indexing(); off-done <= indexReach {
+		s.Doc.IndexTo(off + 1)
 	}
 }
 
 func (s *State) indexed() {
 	s.indexDue.Store(false)
+	s.runCounted()
 	if s.frame.numbered && s.frame.version == s.Doc.Version() && !slices.ContainsFunc(s.frame.lines, func(l viewLine) bool { return l.cut }) {
 		s.rev.Set(s.rev.Peek() + 1)
 		return
@@ -218,7 +227,7 @@ func (s *State) layout() {
 	fr := frame{version: d.Version(), top: s.Top}
 	fr.topLine, fr.numbered = d.LineOf(s.Top)
 	if !fr.numbered {
-		s.indexToTop()
+		s.indexNear(s.Top)
 	}
 	start := s.Top
 	for len(fr.lines) <= s.rows() {

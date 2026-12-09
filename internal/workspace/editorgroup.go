@@ -44,6 +44,7 @@ type wrapKey struct {
 
 type contentKey struct {
 	tab   *layout.Tab
+	path  string
 	state contentState
 	entry *docEntry
 	wrap  wrapKey
@@ -74,7 +75,7 @@ func (w *Workspace) contentOf(g *layout.Group) contentKey {
 	if t == nil {
 		return contentKey{}
 	}
-	k := contentKey{tab: t}
+	k := contentKey{tab: t, path: t.Path}
 	if _, ok := w.virtual[t.Path]; ok {
 		w.config.Get()
 		on, column := w.wrapping(true, t.Path)
@@ -149,12 +150,27 @@ func (w *Workspace) loadingContent(e *docEntry) {
 	ui.Show(shown, func() { detail.Loading(loadingLabel) })
 }
 
-func (w *Workspace) largeContent(g *layout.Group, tab *layout.Tab, e *docEntry) {
+func (w *Workspace) largeState(e *docEntry) *largefile.State {
 	if e.large == nil {
 		e.large = &largefile.State{Doc: e.doc.Large, Find: w.search.widget}
 	}
-	el := largefile.View(e.large).Style(s.Grow(1), s.Width(s.Fill)).Key(tab.ID)
-	w.focusContent(g, tab, e.large.Focus, el.FocusWithin)
+	return e.large
+}
+
+func (w *Workspace) largeOf(tab *layout.Tab) *largefile.State {
+	if tab == nil {
+		return nil
+	}
+	if e := w.docs[tab.Path]; e != nil && e.doc != nil && e.doc.Large != nil {
+		return w.largeState(e)
+	}
+	return nil
+}
+
+func (w *Workspace) largeContent(g *layout.Group, tab *layout.Tab, e *docEntry) {
+	large := w.largeState(e)
+	el := largefile.View(large).Style(s.Grow(1), s.Width(s.Fill)).Key(tab.ID)
+	w.focusContent(g, tab, large.Focus, el.FocusWithin)
 }
 
 func (w *Workspace) editorContent(g *layout.Group, tab *layout.Tab) {

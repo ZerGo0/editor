@@ -129,8 +129,8 @@ func actionFitsTitleRow(t ui.Toast, data toastData) bool {
 	if t.Action == "" || t.Description != "" || data.secondary != "" {
 		return false
 	}
-	titleWidth := ui.ShapeText(t.Title, token.TextBody.Attr(), 0).Width
-	actionWidth := ui.ShapeText(t.Action, token.TextBody.Attr(), 0).Width + 2*token.PadControlX.Px() + 2*token.BorderWidth.Px()
+	titleWidth := token.TextBody.Width(t.Title)
+	actionWidth := token.TextBody.Width(t.Action) + 2*token.PadControlX.Px() + 2*token.BorderWidth.Px()
 	room := token.ToastWidth.Px() - token.PadNoticeX.Px() - token.PadInputY.Px() - token.IconSize.Px() - token.IconButtonSize.Px() - 3*token.GapControl.Px()
 	return titleWidth+actionWidth <= room
 }

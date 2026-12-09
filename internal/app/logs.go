@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/egoist/mygo"
 )
 
@@ -13,5 +14,5 @@ func openLogsFolder() {
 		log.Printf("logs folder: %v", err)
 		return
 	}
-	mygo.Shell.ShowItemInFolder(applog.Path(dir))
+	desktop.ShowItemInFolder(applog.Path(dir))
 }

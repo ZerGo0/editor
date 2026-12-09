@@ -50,10 +50,10 @@ func TestEveryControlHasAnAccessibleName(t *testing.T) {
 	hs.be.localPRs = []github.PullRequest{testPR(61, "Local")}
 	d, detail := hs.openDetail(t)
 	hs.p.viewer = "me"
-	hs.side().local.open.Set(true)
+	hs.side().local.Open.Set(true)
 
 	side := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded && hs.side().local.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded && hs.side().local.Data.Peek().Loaded })
 	side.Frame()
 	requireNamedControls(t, "side view", side)
 
@@ -84,7 +84,7 @@ func TestEveryControlHasAnAccessibleName(t *testing.T) {
 	requireNamedControls(t, "review dialog", viewTester(hs, detailID(hs.p.repo, prNumber)))
 	hs.p.dialog.Peek().open.Set(false)
 	hs.p.openLabelPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	requireNamedControls(t, "picker", viewTester(hs, detailID(hs.p.repo, prNumber)))
 }
 

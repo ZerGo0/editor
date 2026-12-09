@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,12 +10,11 @@ import (
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/multidiff"
-	"github.com/ZerGo0/editor/internal/plural"
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -78,7 +76,7 @@ func (w *Workspace) CompareWithClipboard() {
 	if d == nil {
 		return
 	}
-	w.openCompare(compareClipboardPrefix+d.Path, "Clipboard"+compareArrow+w.tabTitle(d.Path), d.Path, mygo.Clipboard.ReadText(), false)
+	w.openCompare(compareClipboardPrefix+d.Path, "Clipboard"+compareArrow+w.tabTitle(d.Path), d.Path, desktop.ReadText(), false)
 }
 
 func (w *Workspace) openCompare(id, title, path, old string, saved bool) {
@@ -94,7 +92,7 @@ func (w *Workspace) openCompare(id, title, path, old string, saved bool) {
 	if prev := w.virtual[p]; prev != nil && prev.close != nil {
 		prev.close()
 	}
-	w.virtual[p] = &virtualTab{title: title, view: func() { w.compareView(ct) }, close: ct.engine.Close}
+	w.virtual[p] = &virtualTab{title: title, view: func() { w.compareView(ct) }, close: ct.engine.Close, edits: path}
 	w.OpenFile(p, false, true)
 }
 
@@ -170,15 +168,7 @@ func (w *Workspace) compareToolbar(ct *compareTab) {
 			design.Text(func() string {
 				ct.caret.Get()
 				ct.engine.Texts()
-				hunks := d.Hunks()
-				i, _ := d.CurrentHunk()
-				switch {
-				case i >= 0 && len(hunks) > 0:
-					return fmt.Sprintf("%d of %d", i+1, len(hunks))
-				case len(hunks) == 1:
-					return "1 change"
-				}
-				return plural.Count(len(hunks), "change", "changes")
+				return diffmode.ChangeSummary(d)
 			}, token.TextLabel).Style(s.SingleLine(true), s.Shrink(0))
 			action.IconButton(icons.ChevronUp, previousChangeLabel, action.IconOptions{Disabled: func() bool { return ct.step(-1) < 0 }}).OnClick(func() { ct.goTo(-1) })
 			action.IconButton(icons.ChevronDown, nextChangeLabel, action.IconOptions{Disabled: func() bool { return ct.step(1) < 0 }}).OnClick(func() { ct.goTo(1) })

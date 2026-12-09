@@ -1,7 +1,6 @@
 package largefile
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -10,7 +9,7 @@ import (
 )
 
 const (
-	findChunk  = 1 << 20
+	findChunk  = 1 << 18
 	maxPattern = 4096
 	asciiCase  = 'a' - 'A'
 
@@ -41,48 +40,12 @@ func (d *Doc) Find(ctx context.Context, from int64, pattern string, matchCase, b
 	if fold {
 		lowerASCII(pat)
 	}
-	var at int64
-	if backward {
-		at, found, err = snap.findBackward(ctx, from, pat, fold)
-	} else {
-		at, found, err = snap.findForward(ctx, from, pat, fold)
-	}
+	lo, hi := snap.starts(from, int64(len(pat)), backward)
+	at, found, err := snap.scan(ctx, lo, hi, pat, fold, backward)
 	if err != nil || !found {
 		return 0, 0, false, err
 	}
 	return at, at + int64(len(pat)), true, nil
-}
-
-func (s snapshot) findForward(ctx context.Context, from int64, pat []byte, fold bool) (int64, bool, error) {
-	size, m := s.t.len(), int64(len(pat))
-	buf := make([]byte, findChunk+m-1)
-	for lo := max(0, from); lo+m <= size; lo += findChunk {
-		w, err := s.window(ctx, buf, lo, min(size, lo+findChunk+m-1), fold)
-		if err != nil {
-			return 0, false, err
-		}
-		if i := bytes.Index(w, pat); i >= 0 {
-			return lo + int64(i), true, nil
-		}
-	}
-	return 0, false, nil
-}
-
-func (s snapshot) findBackward(ctx context.Context, from int64, pat []byte, fold bool) (int64, bool, error) {
-	size, m := s.t.len(), int64(len(pat))
-	buf := make([]byte, findChunk+m-1)
-	for top := min(from, size-m+1); top > 0; {
-		lo := max(0, top-findChunk)
-		w, err := s.window(ctx, buf, lo, top+m-1, fold)
-		if err != nil {
-			return 0, false, err
-		}
-		if i := bytes.LastIndex(w, pat); i >= 0 {
-			return lo + int64(i), true, nil
-		}
-		top = lo
-	}
-	return 0, false, nil
 }
 
 func (s snapshot) window(ctx context.Context, buf []byte, lo, hi int64, fold bool) ([]byte, error) {

@@ -14,9 +14,10 @@ import (
 	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/ZerGo0/editor/internal/jsonc"
 	"github.com/ZerGo0/editor/internal/keymap"
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -188,7 +189,7 @@ func (v *KeysView) View() {
 			})
 			openJSONButton(keysJSONOpen, v.width, v.OpenJSON)
 		})
-		problems(func() []string { return append(problemTexts(v.current().Errors), nonEmpty(v.err.Get())...) })
+		problems(func() []jsonc.Problem { return v.current().Errors }, v.err.Get)
 		v.header(cols.Get)
 		o := list.ViewOptions[keyRow, int]{Label: keysLabel, Select: v.row, Empty: v.empty}
 		v.list = list.View(rows, func(r keyRow) int { return r.index }, o, func(r keyRow) list.Item { return v.item(r, cols.Get) }).OnActivate(v.record)
@@ -349,7 +350,7 @@ func (v *KeysView) menu(m *ui.Menu, r keyRow) {
 	}
 	m.Item("Reset Keybinding").Disabled(!v.customized(r.cmd.ID)).OnClick(func() { v.reset(r.cmd.ID) })
 	m.Separator()
-	m.Item(copyCommandID).OnClick(func() { mygo.Clipboard.WriteText(r.cmd.ID) })
+	m.Item(copyCommandID).OnClick(func() { desktop.WriteText(r.cmd.ID) })
 }
 
 func (v *KeysView) record(r keyRow) {

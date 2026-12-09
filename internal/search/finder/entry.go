@@ -33,6 +33,7 @@ type entry struct {
 	tab       Tab
 	query     string
 	recent    bool
+	hidden    int
 }
 
 func fileEntry(r everywhere.Result, group string) entry {
@@ -55,9 +56,7 @@ func (e entry) location() (Location, bool) {
 	switch e.kind {
 	case kindMatch:
 		return e.file.location(e.match), true
-	case kindFile:
-		return Location{Path: e.path}, true
-	case kindSymbol, kindLine:
+	case kindFile, kindSymbol, kindLine:
 		pos := editor.Pos{Line: e.line, Col: e.col}
 		return Location{Path: e.path, Start: pos, End: pos, HasRange: e.hasPos}, true
 	}

@@ -51,6 +51,14 @@ func Count(n int, o CountOptions) ui.Element {
 	return el
 }
 
+func CountIfAny(n func() int) {
+	ui.DynamicOn(n, func(n int) {
+		if n > 0 {
+			Count(n, CountOptions{})
+		}
+	})
+}
+
 func Decoration(status token.GitStatus) ui.Element {
 	p := token.Of()
 	return token.TextLabel.Apply(ui.Text(status.Letter())).Style(s.FontWeight(s.Weight(token.WeightSemibold)), s.TextColor(p.GitColor(status)),

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/host"
 	"github.com/egoist/mygo"
@@ -61,7 +62,7 @@ func NewUI(h host.Host, s *Store) *UI {
 		pages:    map[string]*page{},
 		now:      time.Now,
 		confirm:  confirmRevert,
-		copyText: mygo.Clipboard.WriteText,
+		copyText: desktop.WriteText,
 	}
 	state := h.ProjectState()
 	split := float32(listWidth)
@@ -74,7 +75,7 @@ func NewUI(h host.Host, s *Store) *UI {
 }
 
 func confirmRevert(parent *mygo.Window, name string, at time.Time) bool {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := desktop.Message(mygo.MessageOptions{
 		Parent:             parent,
 		Type:               mygo.MessageWarning,
 		Message:            fmt.Sprintf("Revert %q to the version from %s?", name, at.Local().Format(absoluteFmt)),

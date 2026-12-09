@@ -143,9 +143,7 @@ func TestCommandButtons(t *testing.T) {
 }
 
 func TestSplitButtonParts(t *testing.T) {
-	tt := ui.NewTester(func() {
-		SplitButton("Commit", SplitOptions{Menu: func(m *ui.Menu) { Item(m, "Commit & Push", ItemOptions{}) }})
-	}, testWidth, testHeight)
+	tt := newSplitTester(SplitOptions{}, testWidth, testHeight)
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Commit"); !ok {
 		t.Fatal("split button has no main button")
 	}

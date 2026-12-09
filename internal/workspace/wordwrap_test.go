@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,18 @@ func TestAltZTogglesTheEditorAndStaysToggled(t *testing.T) {
 		if got := editorWraps(st); got != before {
 			t.Fatalf("a second Alt+Z left wrap at %v from %q", got, start)
 		}
+	}
+}
+
+func TestAltZKeepsTheSelection(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	w, tt, st := openWrapEditor(t, nil)
+	st.Select(2, 7)
+	want := st.Selections()
+	toggleWrap(w, tt)
+	if got := st.Selections(); !slices.Equal(got, want) {
+		t.Fatalf("Alt+Z changed the selections from %v to %v", want, got)
 	}
 }
 

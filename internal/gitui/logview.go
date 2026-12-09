@@ -14,6 +14,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/style"
@@ -52,13 +53,13 @@ func newLogFields(f logFilter) logFields {
 	return logFields{text: ui.NewSignal(f.text), branch: ui.NewSignal(f.branch), author: ui.NewSignal(f.author), path: ui.NewSignal(f.path)}
 }
 
-func (l logFields) value() logFilter {
-	return logFilter{text: l.text.Get(), branch: l.branch.Get(), author: l.author.Get(), path: l.path.Get()}
+func (l logFields) read(get func(*ui.Signal[string]) string) logFilter {
+	return logFilter{text: get(l.text), branch: get(l.branch), author: get(l.author), path: get(l.path)}
 }
 
-func (l logFields) peek() logFilter {
-	return logFilter{text: l.text.Peek(), branch: l.branch.Peek(), author: l.author.Peek(), path: l.path.Peek()}
-}
+func (l logFields) value() logFilter { return l.read((*ui.Signal[string]).Get) }
+
+func (l logFields) peek() logFilter { return l.read((*ui.Signal[string]).Peek) }
 
 func (l logFields) set(f logFilter) {
 	l.text.Set(f.text)
@@ -505,7 +506,7 @@ func (s *logState) commitList() {
 					}
 					return ""
 				}).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
-				smallButton("Retry", nil, func() {
+				ghshared.SmallButton("Retry", nil).OnClick(func() {
 					s.err.Set(nil)
 					s.loadPage()
 				})
@@ -615,12 +616,7 @@ func (s *logState) rowContent(e logEntry, active func() bool) {
 		}
 		return idle
 	}
-	muted := func() style.Color {
-		if active() {
-			return p.List.ActiveSelectionSecondary
-		}
-		return p.Text.Secondary
-	}
+	muted := list.SecondaryColor(p, active)
 	fit := func() logColumns {
 		cols := s.columns(e.width, e.refs)
 		cols.slack = 0

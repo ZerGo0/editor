@@ -11,7 +11,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/feedback"
-	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared"
@@ -33,37 +32,13 @@ const (
 	issueMetaSeparator = " · "
 )
 
-type section struct {
-	id    string
-	query Query
-	open  *ui.Signal[bool]
-	data  *ui.Signal[sectionData]
-	gen   int
-}
-
-type sectionData struct {
-	items   []github.Issue
-	page    int
-	more    bool
-	total   int
-	loading bool
-	loaded  bool
-	stale   bool
-	err     error
-}
+type (
+	section     = ghshared.Section[github.Issue, Query]
+	sectionData = ghshared.SectionData[github.Issue]
+)
 
 func newSection(id string, q Query, open bool) *section {
-	return &section{id: id, query: q, open: ui.NewSignal(open), data: ui.NewSignalFunc(sectionData{}, nil)}
-}
-
-func (s *section) update(fn func(d *sectionData)) {
-	d := s.data.Peek()
-	fn(&d)
-	s.data.Set(d)
-}
-
-func (s *section) toggle() {
-	s.open.Set(!s.open.Peek())
+	return ghshared.NewSection[github.Issue](id, open, q)
 }
 
 type sideState struct {
@@ -112,15 +87,15 @@ type sideRow struct {
 
 func (r sideRow) key() string {
 	if r.kind == rowIssue {
-		return fmt.Sprintf("issue:%s:%d", r.sec.id, r.issue.Number)
+		return fmt.Sprintf("issue:%s:%d", r.sec.ID, r.issue.Number)
 	}
-	return fmt.Sprintf("%d:%s:%s", r.kind, r.sec.id, r.text)
+	return fmt.Sprintf("%d:%s:%s", r.kind, r.sec.ID, r.text)
 }
 
 func (r sideRow) label() string {
 	switch r.kind {
 	case rowHeader:
-		return r.sec.query.Label
+		return r.sec.Meta.Label
 	case rowIssue:
 		return fmt.Sprintf("%s, #%d by %s", r.issue.Title, r.issue.Number, r.issue.Author)
 	case rowMore:
@@ -143,35 +118,27 @@ func appendUnique(items, more []github.Issue) []github.Issue {
 }
 
 func (i *Issues) loadSection(s *section, more bool) {
-	s.gen++
-	gen := s.gen
-	page := 1
-	s.update(func(d *sectionData) {
-		d.loading, d.stale = true, false
-		if more {
-			page = d.page + 1
-		}
-	})
-	query := i.expandQuery(s.query.Query)
+	gen, page := s.Begin(more)
+	query := i.expandQuery(s.Meta.Query)
 	be := i.be
 	applog.Go(func() {
 		result, err := be.SearchIssues(i.Ctx, query, page)
 		i.Post(func() {
-			if gen != s.gen {
+			if gen != s.Gen {
 				return
 			}
-			s.update(func(d *sectionData) {
-				d.loading = false
+			s.Update(func(d *sectionData) {
+				d.Loading = false
 				if err != nil {
-					d.err = err
+					d.Err = err
 					return
 				}
-				d.err, d.loaded, d.page, d.more, d.total = nil, true, page, result.HasMore, result.Total
+				d.Err, d.Loaded, d.Page, d.More, d.Total = nil, true, page, result.HasMore, result.Total
 				if more {
-					d.items = appendUnique(d.items, result.Issues)
+					d.Items = appendUnique(d.Items, result.Issues)
 					return
 				}
-				d.items = result.Issues
+				d.Items = result.Issues
 			})
 			i.AuthFailure(err)
 		})
@@ -194,18 +161,13 @@ func (i *Issues) runSearch(text string) {
 	i.loadSection(s, false)
 }
 
-func (s *section) needsLoad() bool {
-	d := s.data.Get()
-	return s.open.Get() && !d.loading && (d.stale || !d.loaded && d.err == nil)
-}
-
 func (s *sideState) needsLoad() bool {
-	return slices.ContainsFunc(s.all(), (*section).needsLoad)
+	return slices.ContainsFunc(s.all(), (*section).NeedsLoad)
 }
 
 func (i *Issues) ensureLoaded(side *sideState) {
 	for _, s := range ui.Untrack(side.all) {
-		if ui.Untrack(s.needsLoad) {
+		if ui.Untrack(s.NeedsLoad) {
 			i.loadSection(s, false)
 		}
 	}
@@ -240,58 +202,46 @@ func groupByMilestoneTitle(items []github.Issue) []issueGroup {
 }
 
 func sideRows(side *sideState) []sideRow {
-	var rows []sideRow
-	for _, s := range side.all() {
-		d := s.data.Get()
-		open := s.open.Get()
-		rows = append(rows, sideRow{kind: rowHeader, sec: s, open: open, count: len(d.items)})
-		if open {
-			rows = append(rows, sectionRows(s, d)...)
-		}
-	}
-	return rows
+	return ghshared.SectionRows(side.all(), func(s *section, open bool, count int) sideRow {
+		return sideRow{kind: rowHeader, sec: s, open: open, count: count}
+	}, sectionRows)
 }
 
 func sectionRows(s *section, d sectionData) []sideRow {
 	switch {
-	case d.err != nil && len(d.items) == 0:
-		return []sideRow{{kind: rowError, sec: s, err: d.err}}
-	case d.loading && len(d.items) == 0:
+	case d.Err != nil && len(d.Items) == 0:
+		return []sideRow{{kind: rowError, sec: s, err: d.Err}}
+	case d.Loading && len(d.Items) == 0:
 		return []sideRow{{kind: rowLoading, sec: s, text: "Loading..."}}
-	case d.loaded && len(d.items) == 0:
+	case d.Loaded && len(d.Items) == 0:
 		return []sideRow{{kind: rowNote, sec: s, text: "No issues found. Refresh to check again."}}
 	}
 	var rows []sideRow
-	if s.query.groupsByMilestone() {
-		for _, g := range groupByMilestoneTitle(d.items) {
+	if s.Meta.groupsByMilestone() {
+		for _, g := range groupByMilestoneTitle(d.Items) {
 			rows = append(rows, sideRow{kind: rowGroup, sec: s, text: g.title})
 			for _, n := range g.items {
-				rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: d.items[n]})
+				rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: d.Items[n]})
 			}
 		}
 	} else {
-		for _, issue := range d.items {
+		for _, issue := range d.Items {
 			rows = append(rows, sideRow{kind: rowIssue, sec: s, issue: issue})
 		}
 	}
 	switch {
-	case d.err != nil:
-		rows = append(rows, sideRow{kind: rowError, sec: s, err: d.err})
-	case d.loading:
+	case d.Err != nil:
+		rows = append(rows, sideRow{kind: rowError, sec: s, err: d.Err})
+	case d.Loading:
 		rows = append(rows, sideRow{kind: rowLoading, sec: s, text: "Loading..."})
-	case d.more:
+	case d.More:
 		rows = append(rows, sideRow{kind: rowMore, sec: s})
 	}
 	return rows
 }
 
 func (i *Issues) retrySection(s *section) {
-	more := false
-	s.update(func(d *sectionData) {
-		d.err = nil
-		more = d.loaded && len(d.items) > 0
-	})
-	i.loadSection(s, more)
+	i.loadSection(s, s.Retry())
 }
 
 func (i *Issues) selectedRow() (sideRow, bool) {
@@ -299,13 +249,7 @@ func (i *Issues) selectedRow() (sideRow, bool) {
 	if side == nil {
 		return sideRow{}, false
 	}
-	key := side.selected.Peek()
-	rows := ui.Untrack(func() []sideRow { return sideRows(side) })
-	at := slices.IndexFunc(rows, func(r sideRow) bool { return r.key() == key })
-	if at < 0 {
-		return sideRow{}, false
-	}
-	return rows[at], true
+	return ghshared.SelectedRow(func() []sideRow { return sideRows(side) }, sideRow.key, side.selected)
 }
 
 func (i *Issues) selectedIssue() *github.Issue {
@@ -334,7 +278,7 @@ func (i *Issues) SideView() {
 		switch {
 		case k.closed:
 		case k.side == nil:
-			ghshared.StateView(func() ghshared.StateMessage { return i.StateMessage(i.repo.Host) }, i.Connect)
+			i.ConnectionView(func() github.Remote { return i.repo })
 		default:
 			i.sideList(k.side)
 		}
@@ -348,18 +292,8 @@ func (i *Issues) sideList(side *sideState) {
 		}
 	})
 	ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
-		i.sideSearch(side)
-		list.View(func() []sideRow { return sideRows(side) }, sideRow.key, list.ViewOptions[sideRow, string]{Label: "Issues", Tree: true, RowLabel: sideRow.label, Select: side.selected}, i.sideItem).OnKey(func(k ui.KeyEvent) bool {
-			r, ok := i.selectedRow()
-			switch {
-			case !ok:
-				return false
-			case k.Mods == 0 && k.Key == ui.KeyEnter:
-				i.activate(r)
-				return true
-			}
-			return r.kind == rowHeader && ghshared.ToggleSectionWithArrows(r.sec.open, k)
-		})
+		ghshared.SideSearch("Search issues", searchPlaceholder, side.field, func() bool { return side.search.Peek() != nil }, i.runSearch)
+		ghshared.SideList(func() []sideRow { return sideRows(side) }, sideRow.key, list.ViewOptions[sideRow, string]{Label: "Issues", Tree: true, RowLabel: sideRow.label, Select: side.selected}, i.sideItem, i.activate, sideRow.headerOpen)
 	})
 }
 
@@ -370,23 +304,17 @@ func (i *Issues) SideActions() {
 	})
 }
 
-func (i *Issues) sideSearch(side *sideState) {
-	ui.Column().Style(style.Width(style.Fill), style.Padding(token.GapInline.Px(), token.PadRow.Px(), token.GapControl.Px(), token.PadRow.Px()), style.NoShrink(true)).Children(func() {
-		field.SearchInput("Search issues", side.field, field.SearchOptions{Placeholder: searchPlaceholder, ID: "search"}).OnSubmit(func() {
-			i.runSearch(side.field.Peek())
-		})
-	})
-	ui.Watch(side.field.Get, func(text, _ string) {
-		if text == "" && side.search.Peek() != nil {
-			i.runSearch("")
-		}
-	})
+func (r sideRow) headerOpen() *ui.Signal[bool] {
+	if r.kind == rowHeader {
+		return r.sec.Open
+	}
+	return nil
 }
 
 func (i *Issues) activate(r sideRow) {
 	switch r.kind {
 	case rowHeader:
-		r.sec.toggle()
+		r.sec.Toggle()
 	case rowIssue:
 		i.openIssue(r.issue.Number, &r.issue)
 	case rowMore:
@@ -399,7 +327,7 @@ func (i *Issues) activate(r sideRow) {
 func (i *Issues) sideItem(r sideRow) list.Item {
 	switch r.kind {
 	case rowHeader:
-		return list.Item{Label: r.sec.query.Label, Strong: true, Branch: true, Open: r.open, Count: r.count, OnClick: r.sec.toggle}
+		return list.Item{Label: r.sec.Meta.Label, Strong: true, Branch: true, Open: r.open, Count: r.count, OnClick: r.sec.Toggle}
 	case rowGroup:
 		return list.Item{Depth: 1, Label: r.text, Strong: true, Muted: true}
 	case rowIssue:
@@ -420,7 +348,7 @@ func (i *Issues) issueItem(r sideRow) list.Item {
 	pal := token.Of()
 	issue := r.issue
 	depth := 1
-	if r.sec.query.groupsByMilestone() {
+	if r.sec.Meta.groupsByMilestone() {
 		depth++
 	}
 	description := "#" + strconv.Itoa(issue.Number)

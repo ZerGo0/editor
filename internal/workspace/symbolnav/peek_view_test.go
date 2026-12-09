@@ -76,8 +76,7 @@ func TestPeekWaitsForItsDelayWhileLoading(t *testing.T) {
 	root := t.TempDir()
 	h := ghtest.NewFakeHost(root, t.TempDir())
 	p := New(Env{Host: h, Open: func(finder.Location, finder.OpenOptions) {}, Focus: func() {}})
-	area := ui.Rect{W: peekTestW, H: peekTestH}
-	tt := ui.NewTester(func() { p.View(func() Anchor { return Anchor{Area: area, Top: peekLineTop, Bottom: peekLineEnd} }) }, peekTestW, peekTestH)
+	tt := peekTester(p)
 	p.Begin(References, "foo", peekDelay)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleDialog, peekLabel); ok {

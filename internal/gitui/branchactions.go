@@ -146,22 +146,27 @@ func (g *Git) checkoutEntry(e branchEntry, detached bool) {
 	name := e.name
 	switch {
 	case detached && e.kind != kindTag:
-		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, e.oid()) }})
+		g.checkoutRef(e.oid(), true)
 	case detached:
-		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutDetached(ctx, name) }})
+		g.checkoutRef(name, true)
 	case e.kind == kindRemote:
 		if local := g.trackingBranch(name); local != "" {
-			g.checkoutRef(local)
+			g.checkoutRef(local, false)
 			return
 		}
 		g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.CheckoutNewTracking(ctx, name) }})
 	default:
-		g.checkoutRef(name)
+		g.checkoutRef(name, false)
 	}
 }
 
-func (g *Git) checkoutRef(ref string) {
-	g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error { return r.Checkout(ctx, ref, false) }})
+func (g *Git) checkoutRef(ref string, detached bool) {
+	g.runCheckout(checkoutTarget{run: func(ctx context.Context, r repo) error {
+		if detached {
+			return r.CheckoutDetached(ctx, ref)
+		}
+		return r.Checkout(ctx, ref, false)
+	}})
 }
 
 func (g *Git) runCheckout(t checkoutTarget) {
@@ -274,7 +279,7 @@ func (g *Git) checkoutRevision() {
 		if err := checkName(rev); err != nil {
 			return err
 		}
-		g.checkoutRef(rev)
+		g.checkoutRef(rev, false)
 		return nil
 	})
 }
@@ -338,6 +343,13 @@ func (g *Git) renameBranch(name string) {
 	})
 }
 
+func (g *Git) refsChanged() {
+	if g.log.started {
+		g.log.reload()
+	}
+	g.reloadGraphIfStarted()
+}
+
 func (g *Git) openDeleteBranch(remote bool) {
 	spec := refSpec{
 		title:       deleteBranchTitle,
@@ -367,6 +379,7 @@ func (g *Git) deleteBranch(name string) {
 		},
 		done: func(git.OpResult) {
 			if !unmerged {
+				g.refsChanged()
 				return
 			}
 			g.confirm(question{
@@ -374,7 +387,7 @@ func (g *Git) deleteBranch(name string) {
 				action:      deleteBranchLabel,
 				destructive: true,
 			}, func() {
-				g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) }, nil)
+				g.doSimple("Delete Branch", func(ctx context.Context, r repo) error { return r.DeleteBranch(ctx, name, true) }, g.refsChanged)
 			})
 		},
 	})

@@ -9,7 +9,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/pane"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
-	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -52,7 +51,7 @@ type toolState struct {
 	panelRight   *ui.Signal[bool]
 	sidePercent  *ui.Signal[float32]
 	hiddenViews  *ui.Signal[map[string]bool]
-	openSel      *ui.Signal[*layout.Tab]
+	openSel      *ui.Signal[int]
 	revealed     string
 	collapsed    map[string]bool
 }
@@ -103,7 +102,7 @@ func (w *Workspace) initTools(saved session.Project) {
 	t.panelHidden = ui.NewSignal(!saved.PanelOpen)
 	t.panel = ui.NewSignal(saved.Panel)
 	t.panelMax = ui.NewSignal(saved.PanelMax && saved.PanelOpen)
-	t.openSel = ui.NewSignal[*layout.Tab](nil)
+	t.openSel = ui.NewSignal(noOpenEditor)
 	w.setCollapsed(&w.explorerPanes, openEditorsPane, !saved.OpenEditors)
 }
 
@@ -183,8 +182,12 @@ func (w *Workspace) FocusPanel(id string) {
 	w.focusPart(partPanel)
 }
 
+func (w *Workspace) panelShows(id string) bool {
+	return w.panelOpen() && w.tools.panel.Peek() == id
+}
+
 func (w *Workspace) ShowPanel(id string) {
-	if w.panelOpen() && w.tools.panel.Peek() == id {
+	if w.panelShows(id) {
 		return
 	}
 	w.tools.panelHidden.Set(false)
@@ -274,7 +277,7 @@ func (w *Workspace) panelView(right bool) {
 	col.Children(func() {
 		header := ui.Row().Style(s.Height(token.ViewTitleHeight.Px()-token.BorderWidth.Px()), s.NoShrink(true), s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(0, token.PadRow.Px()), s.Gap(token.GapInline.Px()), s.Align(s.Center))
 		header.Children(func() {
-			selected := ui.NewSignal(w.panelIndex())
+			selected := ui.NewSignal(0)
 			ui.Watch(w.panelIndex, func(i, _ int) { selected.Set(i) })
 			ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 				viewTabs := chrome.ViewTabs(panelLabel, selected, w.panelTabs, func(i int) {

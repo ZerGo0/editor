@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/workspace"
 	"github.com/egoist/mygo"
 )
@@ -38,7 +39,7 @@ func (a *App) reloadAfterPanic(pw *projectWindow) {
 	pw.closing = true
 	pw.win.Close()
 	if a.panicReloads[root] >= maxPanicReloads {
-		go mygo.Dialog.Error(windowFailedTitle, windowFailedDetail)
+		go desktop.Error(windowFailedTitle, windowFailedDetail)
 		return
 	}
 	a.panicReloads[root]++

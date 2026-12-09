@@ -114,19 +114,27 @@ func (g *Git) remoteItem(rm git.Remote) list.Item {
 	}
 }
 
+func remoteInputs(name, url *ui.Signal[string], idPrefix string) (values func() (string, string), invalid func() bool) {
+	field.TextInput("Remote Name", name, field.InputOptions{Placeholder: "Name", ID: idPrefix + "-name"})
+	field.TextInput("Remote URL", url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: idPrefix + "-url"})
+	values = func() (string, string) { return strings.TrimSpace(name.Get()), strings.TrimSpace(url.Get()) }
+	invalid = func() bool {
+		n, u := values()
+		return checkName(n) != nil || checkURL(u) != nil
+	}
+	return values, invalid
+}
+
 func (g *Git) remoteForm() {
 	s := &g.remotes
-	field.TextInput("Remote Name", s.name, field.InputOptions{Placeholder: "Name", ID: "remote-form-name"})
-	field.TextInput("Remote URL", s.url, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-form-url"})
-	name := func() string { return strings.TrimSpace(s.name.Get()) }
-	url := func() string { return strings.TrimSpace(s.url.Get()) }
-	disabled := func() bool { return checkName(name()) != nil || checkURL(url()) != nil }
+	values, disabled := remoteInputs(s.name, s.url, "remote-form")
 	label := "Add"
 	if s.original.Peek() != "" {
 		label = "Save"
 	}
 	dialogButtons(func() { s.editing.Set(false) }, label, disabled, func() {
-		name, url, original := name(), url(), s.original.Peek()
+		name, url := values()
+		original := s.original.Peek()
 		s.editing.Set(false)
 		if original == "" {
 			g.addRemote(name, url)

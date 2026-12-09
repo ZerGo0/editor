@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 type activityState struct {
@@ -38,16 +40,27 @@ func (w *Workspace) setActive(g *layout.Group) {
 
 func (w *Workspace) activityVersion() activityState {
 	st := activityState{rev: w.rev.Get(), config: w.config.Get(), query: w.palette.Query()}
-	for _, g := range w.layout.Groups() {
-		if t := g.ActiveTab(); t != nil && t.Editor != nil {
+	counted := map[*editor.Buffer]bool{}
+	for _, g := range w.groupsActiveFirst() {
+		if t := g.ActiveTab(); t != nil && t.Editor != nil && !counted[t.Editor.Buffer] {
+			counted[t.Editor.Buffer] = true
 			st.versions = st.versions*versionMix + t.Editor.Version()
 		}
 	}
 	return st
 }
 
+func (w *Workspace) groupsActiveFirst() []*layout.Group {
+	groups := slices.Clone(w.layout.Groups())
+	if i := slices.Index(groups, w.active); i > 0 {
+		groups[0], groups[i] = groups[i], groups[0]
+	}
+	return groups
+}
+
 func (w *Workspace) watchActivity() {
 	ui.Watch(w.activity.Get, func(activityState, activityState) { w.afterChange() })
+	ui.Watch(w.gitReady, func(bool, bool) { w.publishViewState() })
 	ui.Watch(w.diffBases, func(string, string) {
 		for _, g := range w.layout.Groups() {
 			if t := g.ActiveTab(); t != nil && t.Editor != nil {

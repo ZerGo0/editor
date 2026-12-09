@@ -120,11 +120,16 @@ func TestDetailPreloadShowsListDataImmediately(t *testing.T) {
 	ghtest.MustHaveText(t, viewTester(hs, issueViewID), "From the list")
 }
 
+func (hs *harness) pumpIssueOpen(t *testing.T, d *issueData, open bool) {
+	t.Helper()
+	hs.h.Pump(t, func() bool { return isOpen(d.st.Peek().issue) == open && d.busy.Peek() == "" })
+}
+
 func TestCloseAndReopen(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Close Issue")
-	hs.h.Pump(t, func() bool { return !isOpen(d.st.Peek().issue) && d.busy.Peek() == "" })
+	hs.pumpIssueOpen(t, d, false)
 	tt.Frame()
 	if len(hs.be.edits) != 1 || hs.be.edits[0].State == nil || *hs.be.edits[0].State != github.StateClosed {
 		t.Fatalf("edits %+v", hs.be.edits)
@@ -134,7 +139,7 @@ func TestCloseAndReopen(t *testing.T) {
 		t.Error("linked pull requests were lost after the edit")
 	}
 	ghtest.MustClick(t, tt, "Reopen Issue")
-	hs.h.Pump(t, func() bool { return isOpen(d.st.Peek().issue) && d.busy.Peek() == "" })
+	hs.pumpIssueOpen(t, d, true)
 	if got := hs.h.LastNotice(); got != "Reopened #5" {
 		t.Errorf("notice %q", got)
 	}
@@ -145,7 +150,7 @@ func TestCloseFailureShowsError(t *testing.T) {
 	d, tt := hs.openDetail(t)
 	hs.be.with(func() { hs.be.errs["EditIssue"] = errBoom })
 	ghtest.MustClick(t, tt, "Close Issue")
-	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
+	hs.h.PumpFailure(t, d.busy)
 	if !isOpen(d.st.Peek().issue) {
 		t.Error("the issue changed although the edit failed")
 	}
@@ -204,12 +209,8 @@ func TestEditValidationAndCancel(t *testing.T) {
 func TestPostComment(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
-	if a, ok := tt.AccessByRole(ui.RoleButton, "Add Comment"); !ok || !a.Disabled {
-		t.Errorf("empty comment must disable the button: %+v %v", a, ok)
-	}
-	d.draft.Set("  Thanks!  ")
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
+	ghtest.MustBeDisabled(t, tt, "Add Comment")
+	ghtest.SubmitComment(t, tt, d.draft, "  Thanks!  ")
 	hs.h.Pump(t, func() bool { return len(d.st.Peek().comments) == 2 })
 	if hs.be.commented != "Thanks!" || d.draft.Peek() != "" || d.st.Peek().issue.Comments != 2 {
 		t.Errorf("commented %q draft %q count %d", hs.be.commented, d.draft, d.st.Peek().issue.Comments)
@@ -222,12 +223,9 @@ func TestPostCommentFailureKeepsDraft(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
 	hs.be.with(func() { hs.be.errs["AddIssueComment"] = errBoom })
-	d.draft.Set("Hello")
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
-	if d.draft.Peek() != "Hello" || len(d.st.Peek().comments) != 1 {
-		t.Errorf("draft %q comments %d", d.draft, len(d.st.Peek().comments))
+	ghtest.FailComment(t, hs.h, tt, d.draft, d.busy, "Hello")
+	if len(d.st.Peek().comments) != 1 {
+		t.Errorf("comments %d", len(d.st.Peek().comments))
 	}
 }
 

@@ -29,10 +29,14 @@ func peekBed(t *testing.T, h *ghtest.FakeHost) (*Peek, *ui.Tester) {
 func peekBedWith(t *testing.T, h *ghtest.FakeHost, env Env) (*Peek, *ui.Tester) {
 	t.Helper()
 	p := New(env)
-	area := ui.Rect{W: peekTestW, H: peekTestH}
-	tt := ui.NewTester(func() { p.View(func() Anchor { return Anchor{Area: area, Top: peekLineTop, Bottom: peekLineEnd} }) }, peekTestW, peekTestH)
+	tt := peekTester(p)
 	showPeek(t, h, p, tt)
 	return p, tt
+}
+
+func peekTester(p *Peek) *ui.Tester {
+	area := ui.Rect{W: peekTestW, H: peekTestH}
+	return ui.NewTester(func() { p.View(func() Anchor { return Anchor{Area: area, Top: peekLineTop, Bottom: peekLineEnd} }) }, peekTestW, peekTestH)
 }
 
 func showPeek(t *testing.T, h *ghtest.FakeHost, p *Peek, tt *ui.Tester) {

@@ -36,7 +36,10 @@ func (t TextStyle) WholeTextMax(s string, limit float32) (el ui.Element, cut boo
 	return t.ApplyLine(ui.Text(s)).Style(style.MinWidth(min(w, limit)), style.MaxWidth(limit), style.TextAlign(style.Center), style.SingleLine(true)), w > limit
 }
 
+func (t TextStyle) Width(s string) float32 {
+	return ui.ShapeText(s, t.Attr(), 0).Width
+}
+
 func (t TextStyle) wholeWidth(s string) float32 {
-	w := ui.ShapeText(s, t.Attr(), 0).Width
-	return float32(math.Ceil(float64(w)))
+	return float32(math.Ceil(float64(t.Width(s))))
 }

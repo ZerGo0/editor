@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/fsutil"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
@@ -125,7 +126,7 @@ func (w *Workspace) confirmDeleteRequest(r deleteRequest) (ok, dontAsk bool) {
 }
 
 func (w *Workspace) askDelete(kind mygo.MessageType, message, detail, button, checkbox string) (ok, checked bool) {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := desktop.Message(mygo.MessageOptions{
 		Parent:             w.win,
 		Type:               kind,
 		Message:            message,
@@ -195,7 +196,7 @@ func fileNamesMessage(paths []string) string {
 func trashAll(paths []string) (*filetree.Change, []string) {
 	ch := &filetree.Change{Label: trashLabel}
 	for i, p := range paths {
-		trashed, err := mygo.Shell.TrashItemResult(p)
+		trashed, err := desktop.TrashItemResult(p)
 		if err != nil {
 			return ch, paths[i:]
 		}

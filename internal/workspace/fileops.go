@@ -464,6 +464,7 @@ func (w *Workspace) moved(from, to string) {
 			w.dropViewer(t)
 		}
 	}
+	w.layoutChanged()
 }
 
 func (w *Workspace) removed(p string) {

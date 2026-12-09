@@ -41,6 +41,7 @@ func (a *App) viewWorkspace() *workspace.Workspace {
 func (a *App) projectView(ws *workspace.Workspace) func() {
 	return func() {
 		c := ui.Current()
+		a.presentMenus(c)
 		a.views[c] = ws
 		ui.OnCleanup(func() { delete(a.views, c) })
 		ws.View()

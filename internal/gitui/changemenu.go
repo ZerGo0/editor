@@ -38,7 +38,8 @@ func (g *Git) changeMenu(m *ui.Menu, e changeEntry) {
 			g.openFiles(rows)
 		})
 		if single && e.group != groupMerge {
-			m.Item("Open File (HEAD)").OnClick(func() {
+			_, _, hasHEAD := headSource(rows[0])
+			m.Item("Open File (HEAD)").Disabled(!hasHEAD).OnClick(func() {
 				g.openHEADFile(rows[0])
 			})
 		}

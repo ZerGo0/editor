@@ -55,11 +55,7 @@ func header(title string, open func() bool, toggle func(), o SectionOptions) ui.
 		})
 		sectionActions(title, o.Actions, o.ShowActions)
 		if o.Count != nil {
-			ui.DynamicOn(o.Count, func(n int) {
-				if n > 0 {
-					badge.Count(n, badge.CountOptions{})
-				}
-			})
+			badge.CountIfAny(o.Count)
 		}
 		busy(title, o.Busy)
 	})
@@ -87,7 +83,11 @@ func Section(title string, open *ui.Signal[bool], o SectionOptions, body func())
 	col := ui.Column().Key(title).Style(sectionColumn, s.When(open, sectionOpen))
 	col.Children(func() {
 		Header(title, open, o)
-		ui.Show(open, func() { ui.Column().Key("body").Style(sectionBody).Children(body) })
+		showBody(open, body)
 	})
 	return col
+}
+
+func showBody[V ui.BoolValue](open V, body func()) {
+	ui.Show(open, func() { ui.Column().Key("body").Style(sectionBody).Children(body) })
 }

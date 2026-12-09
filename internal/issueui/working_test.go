@@ -45,7 +45,7 @@ func TestStartWorkingUsesSelectedIssue(t *testing.T) {
 	issue := hs.be.issues[issueNumber]
 	side := hs.i.side.Peek()
 	first := side.sections[0]
-	first.update(func(d *sectionData) { d.items, d.loaded = []github.Issue{issue}, true })
+	first.Update(func(d *sectionData) { d.Items, d.Loaded = []github.Issue{issue}, true })
 	side.selected.Set(sideRow{kind: rowIssue, sec: first, issue: issue}.key())
 	hs.i.Run(ActionStartWorking)
 	if len(hs.h.Asks) != 0 {
@@ -334,6 +334,15 @@ func TestContinueWorking(t *testing.T) {
 	}
 }
 
+func TestRefreshReconnectsWhenRemoteIsRemoved(t *testing.T) {
+	t.Parallel()
+	hs := newHarness(t)
+	hs.ready(t)
+	hs.local.remotes = nil
+	hs.i.refresh()
+	hs.h.Pump(t, func() bool { return hs.i.Phase() == ghshared.PhaseNoRemote })
+}
+
 func TestBranchChangedStopsTracking(t *testing.T) {
 	hs := newHarness(t)
 	hs.readyWithIssue(t)
@@ -417,7 +426,7 @@ func TestIssueMenuStartsWorking(t *testing.T) {
 	hs.be.pages[queryAssigned] = []github.IssuePage{{Total: 1, Issues: []github.Issue{hs.be.issues[issueNumber]}}}
 	hs.ready(t)
 	tt := sideTester(hs.i)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	if err := tt.RightClick("Crash on start, #5 by alice"); err != nil {
 		t.Fatal(err)

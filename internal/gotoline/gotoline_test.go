@@ -57,6 +57,15 @@ func TestLabels(t *testing.T) {
 	}
 }
 
+func TestCharColumnCountsCharacters(t *testing.T) {
+	const text = "aé中z"
+	for offset, want := range map[int]int{0: 1, 1: 2, 3: 3, 6: 4, 7: 5, 99: 5} {
+		if got := CharColumn(text, offset); got != want {
+			t.Errorf("CharColumn(%d) = %d, want %d", offset, got, want)
+		}
+	}
+}
+
 func TestByteColumnCountsCharacters(t *testing.T) {
 	const text = "aé中z"
 	for column, want := range map[int]int{1: 0, 2: 1, 3: 3, 4: 6, 5: 7, 9: 7} {

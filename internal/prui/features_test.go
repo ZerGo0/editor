@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -44,7 +45,7 @@ func TestDetailShowsOverviewAndTimelineEvents(t *testing.T) {
 	_, tt := hs.openDetail(t)
 	ghtest.MustHaveText(t, tt, "a1", "v1", "#8 Crash on start", "Commits", "abcdef1", "Fix typo", "Ready to merge",
 		"zed", "added the bug label", "force-pushed the branch (1111111 to 2222222)", "carol", "Nice", "+1 2", "React")
-	mustBeTracked(t, tt)
+	testutil.MustBeTracked(t, tt)
 	tt.Advance(time.Second)
 	ghtest.MustClick(t, tt, "Open issue #8")
 	ghtest.MustClick(t, tt, "Open commit abcdef1")
@@ -202,7 +203,7 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.be.milestones = []github.Milestone{{Number: 3, Title: "v1"}, {Number: 4, Title: "v2"}}
 	d, tt := hs.openDetail(t)
 	ghtest.MustClick(t, tt, "Edit Labels")
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Labels", "bug", "docs", "Filter")
 	hs.p.picker.Peek().selected.Set("docs", true)
@@ -214,7 +215,7 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openAssigneePicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.picker.Peek().selected.Set("bob", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "EditIssue", 2, hs.pickerClosed)
@@ -224,7 +225,7 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openReviewerPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().busy.Peek() })
 	if hs.p.picker.Peek().err.Peek() == "" || !hs.pickerOpen() {
@@ -239,7 +240,7 @@ func TestPickersApplyChanges(t *testing.T) {
 	hs.h.Pump(t, func() bool { return !d.loading })
 
 	hs.p.openMilestonePicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.picker.Peek().selected.Set("v2", true)
 	hs.p.submitPicker()
 	hs.pumpCalled(t, "EditIssue", 3, hs.pickerClosed)
@@ -264,7 +265,7 @@ func TestPickerLoadFailureShowsError(t *testing.T) {
 	hs.be.errs["Labels"] = &github.APIError{Status: 500, Message: "boom"}
 	d, tt := hs.openDetail(t)
 	hs.p.openLabelPicker(d)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "GitHub is not responding right now. Try again later.")
 }
@@ -345,7 +346,7 @@ func TestViewedFailureRollsBack(t *testing.T) {
 	hs.be.errs["SetViewed"] = &github.APIError{Status: 500, Message: "x"}
 	d, _ := hs.openDetail(t)
 	hs.p.setViewed(d, "src/widget.go", true)
-	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
+	hs.h.PumpFailure(t, d.busy)
 	if d.viewed["src/widget.go"] {
 		t.Error("the failed change was kept")
 	}
@@ -741,10 +742,10 @@ func TestLocalBranchesSection(t *testing.T) {
 		t.Fatal("loaded while collapsed")
 	}
 	ghtest.MustClick(t, tt, "Local Pull Request Branches")
-	hs.h.Pump(t, func() bool { return hs.side().local.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().local.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Topic work", "#61")
-	if hs.side().local.get().more {
+	if hs.side().local.Data.Peek().More {
 		t.Error("the local section pages")
 	}
 	if len(hs.p.locals) != 1 || hs.p.locals[0] != "feature" {
@@ -756,7 +757,7 @@ func TestPRRowContextMenu(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	if err := tt.RightClick("Review me please"); err != nil {
 		t.Fatal(err)
@@ -823,12 +824,12 @@ func TestSavedQueriesPersistAndLoad(t *testing.T) {
 	second.h.UserData = dir
 	second.be.lists["search:label:bug"] = []github.PullRequest{testPR(9, "Bug hunt")}
 	second.ready(t)
-	if len(second.side().custom.Peek()) != 1 || second.side().custom.Peek()[0].title != "Bugs" {
+	if len(second.side().custom.Peek()) != 1 || second.side().custom.Peek()[0].Meta.title != "Bugs" {
 		t.Fatalf("custom %+v", second.side().custom.Peek())
 	}
 	tt2 := sideTester(second.p)
 	ghtest.MustClick(t, tt2, "Bugs")
-	second.h.Pump(t, func() bool { return second.side().custom.Peek()[0].get().loaded })
+	second.h.Pump(t, func() bool { return second.side().custom.Peek()[0].Data.Peek().Loaded })
 	tt2.Frame()
 	ghtest.MustHaveText(t, tt2, "Bug hunt")
 
@@ -839,7 +840,7 @@ func TestSavedQueriesPersistAndLoad(t *testing.T) {
 	if err := second.p.editQuery(sec, "label:docs"); err != nil {
 		t.Fatal(err)
 	}
-	if got := second.side().custom.Peek()[0]; got.query != "label:docs" || got.opts.Query != "label:docs" || got == sec {
+	if got := second.side().custom.Peek()[0]; got.Meta.query != "label:docs" || got.Meta.opts.Query != "label:docs" || got == sec {
 		t.Errorf("%+v", got)
 	}
 	second.p.removeQuery(second.side().custom.Peek()[0])
@@ -868,7 +869,7 @@ func TestSectionMenuOfSearch(t *testing.T) {
 	hs.ready(t)
 	hs.p.runSearch("is:open")
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { s := hs.side().search.Peek(); return s != nil && s.get().loaded })
+	hs.searchLoaded(t)
 	tt.Frame()
 	if err := tt.RightClick("Search Results"); err != nil {
 		t.Fatal(err)
@@ -891,7 +892,7 @@ func TestTitleAndBadge(t *testing.T) {
 		t.Error("badge before anything loaded")
 	}
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	if hs.p.Badge() != 1 {
 		t.Errorf("badge %d", hs.p.Badge())
@@ -955,17 +956,17 @@ func TestCreateExtras(t *testing.T) {
 	}
 
 	ghtest.MustClick(t, tt, "Choose Reviewers")
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.picker.Peek().selected.Set("bob", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormLabels(f)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.picker.Peek().selected.Set("bug", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })
 	hs.p.pickFormMilestone(f)
-	hs.h.Pump(t, func() bool { return !hs.p.picker.Peek().loading.Peek() })
+	hs.pickerLoaded(t)
 	hs.p.picker.Peek().selected.Set("v2", true)
 	hs.p.submitPicker()
 	hs.h.Pump(t, func() bool { return !hs.pickerOpen() })

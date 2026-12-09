@@ -7,6 +7,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func FileLeading(name string, dir, open bool) func() {
+	return func() { FileIcon(name, dir, open, token.IconSize.Px()) }
+}
+
 func FileIcon(name string, dir, open bool, size float32) ui.Element {
 	if token.Of().IsSkeleton() {
 		return Placeholder(size)

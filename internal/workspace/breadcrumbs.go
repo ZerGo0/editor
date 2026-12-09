@@ -31,6 +31,7 @@ type crumbFocus struct {
 
 type crumbKey struct {
 	tab    *layout.Tab
+	path   string
 	symbol string
 	active bool
 }
@@ -56,7 +57,7 @@ func (w *Workspace) crumbKeyOf(g *layout.Group) crumbKey {
 	if tab == nil {
 		return crumbKey{}
 	}
-	return crumbKey{tab: tab, symbol: w.symbolName(tab), active: g == w.active}
+	return crumbKey{tab: tab, path: tab.Path, symbol: w.symbolName(tab), active: g == w.active}
 }
 
 func (w *Workspace) crumbRow(g *layout.Group, k crumbKey) {

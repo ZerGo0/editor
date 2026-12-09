@@ -46,7 +46,7 @@ func (g *Git) commitActions(m *ui.Menu, cm git.Commit) {
 		g.cherryPick(cm.OID)
 	})
 	m.Item("Checkout Revision").Disabled(busy).OnClick(func() {
-		g.checkoutRef(cm.OID)
+		g.checkoutRef(cm.OID, false)
 	})
 	m.Submenu("Reset Current Branch to Here", func(m *ui.Menu) {
 		for _, mode := range resetModes {

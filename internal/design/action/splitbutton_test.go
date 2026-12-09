@@ -6,11 +6,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func newSplitTester(o SplitOptions, width, height float32) *ui.Tester {
+	o.Menu = func(m *ui.Menu) { Item(m, "Commit and Push", ItemOptions{}) }
+	return ui.NewTester(func() { SplitButton("Commit", o) }, width, height)
+}
+
 func TestWideSplitButtonFillsWidth(t *testing.T) {
 	const width, height = 400, 100
-	tt := ui.NewTester(func() {
-		SplitButton("Commit", SplitOptions{Variant: Primary, Wide: true, Menu: func(m *ui.Menu) { Item(m, "Commit and Push", ItemOptions{}) }})
-	}, width, height)
+	tt := newSplitTester(SplitOptions{Variant: Primary, Wide: true}, width, height)
 	info, ok := tt.AccessByRole(ui.RoleGroup, "Commit")
 	if !ok {
 		t.Fatal("no split button group")

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/backup"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/egoist/mygo"
 
 	"github.com/ZerGo0/editor/internal/fsutil"
@@ -133,7 +134,7 @@ func (w *Workspace) reviewUnsaved(root string) {
 	}
 	w.palette.Close()
 	applog.Go(func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := desktop.Message(mygo.MessageOptions{
 			Parent:       w.win,
 			Type:         mygo.MessageWarning,
 			Message:      reviewUnsavedMessage,

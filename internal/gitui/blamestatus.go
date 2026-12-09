@@ -30,14 +30,17 @@ const (
 
 var blameToken = regexp.MustCompile(`\$\{(.+?)\}`)
 
+type blameEntry struct {
+	key    string
+	loaded bool
+	failed bool
+	lines  map[int]git.BlameLine
+	head   *editor.Buffer
+}
+
 type caretBlame struct {
 	rev      *ui.Signal[int]
-	rel, oid string
-	gen      int
-	loaded   bool
-	failed   bool
-	lines    map[int]git.BlameLine
-	head     *editor.Buffer
+	entries  map[string]*blameEntry
 	headDiff *editor.DiffState
 	workDiff *editor.DiffState
 	deco     *editor.State
@@ -123,37 +126,56 @@ func (g *Git) caretBlameAt(path string, st *editor.State) (lineBlame, bool) {
 		return lineBlame{}, false
 	}
 	cb := &g.caret
-	if !g.loadCaretBlame(rel, g.status().OID) || cb.failed {
+	base := g.Base(path)
+	e := g.loadCaretBlame(rel)
+	if e == nil || !e.loaded || e.failed {
 		return lineBlame{}, false
 	}
 	buf, line := st.Buffer, st.CursorPos().Line
-	if base := g.Base(path); base != nil {
+	if base != nil {
 		cb.workDiff = sameDiff(cb.workDiff, base, buf)
 		if containsLine(cb.workDiff.Hunks(), line) {
 			return lineBlame{text: notCommittedText}, true
 		}
 	}
-	cb.headDiff = sameDiff(cb.headDiff, cb.head, buf)
+	cb.headDiff = sameDiff(cb.headDiff, e.head, buf)
 	hunks := cb.headDiff.Hunks()
 	if containsLine(hunks, line) {
 		return lineBlame{text: notCommittedStagedText}, true
 	}
-	bl, ok := cb.lines[originalLine(hunks, line)]
+	bl, ok := e.lines[originalLine(hunks, line)]
 	return lineBlame{line: bl}, ok
 }
 
-func (g *Git) loadCaretBlame(rel, oid string) bool {
+func (g *Git) loadCaretBlame(rel string) *blameEntry {
 	cb := &g.caret
 	cb.rev.Get()
-	if cb.rel == rel && cb.oid == oid {
-		return cb.loaded
+	facts := g.statusFacts()
+	oid, staged := g.status().OID, facts.staged[rel] || facts.conflicted[rel]
+	key := fmt.Sprintf("%s:%t", oid, staged)
+	if e := cb.entries[rel]; e != nil && e.key == key {
+		return e
 	}
-	cb.gen++
-	gen := cb.gen
-	cb.rel, cb.oid, cb.loaded, cb.failed, cb.lines, cb.head, cb.headDiff, cb.workDiff = rel, oid, false, false, nil, nil, nil, nil
+	var head *editor.Buffer
+	if !staged {
+		base := g.bases[rel]
+		if base == nil || base.loading && base.buf == nil {
+			return nil
+		}
+		head = base.buf
+	}
+	if _, ok := cb.entries[rel]; !ok {
+		evictOne(cb.entries, maxBases)
+	}
+	e := &blameEntry{key: key, head: head}
+	cb.entries[rel] = e
 	r := g.repo
 	applog.Go(func() {
-		data, err := r.Show(g.ctx, oid, rel)
+		var data []byte
+		var err error
+		if head == nil {
+			data, err = r.Show(g.ctx, oid, rel)
+		}
 		var lines []git.BlameLine
 		switch {
 		case errors.Is(err, git.ErrNotFound):
@@ -162,19 +184,21 @@ func (g *Git) loadCaretBlame(rel, oid string) bool {
 			lines, err = r.Blame(g.ctx, rel, oid, nil)
 		}
 		g.post(func() {
-			if gen != cb.gen {
+			if cb.entries[rel] != e {
 				return
 			}
 			defer cb.rev.Set(cb.rev.Peek() + 1)
-			cb.loaded, cb.failed = true, err != nil
-			cb.head = editor.NewBuffer(string(data))
-			cb.lines = make(map[int]git.BlameLine, len(lines))
+			e.loaded, e.failed = true, err != nil
+			if e.head == nil {
+				e.head = editor.NewBuffer(string(data))
+			}
+			e.lines = make(map[int]git.BlameLine, len(lines))
 			for _, bl := range lines {
-				cb.lines[bl.Line-1] = bl
+				e.lines[bl.Line-1] = bl
 			}
 		})
 	})
-	return false
+	return nil
 }
 
 func sameDiff(d *editor.DiffState, old, cur *editor.Buffer) *editor.DiffState {

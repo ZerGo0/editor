@@ -7,6 +7,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/github"
 	"github.com/ZerGo0/editor/internal/multidiff"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/ZerGo0/editor/internal/viewer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -60,7 +61,7 @@ func (hs *harness) diffError(id, path string) error { return hs.p.diffs[id].view
 func TestDiffTabLoadsBothVersionsAndThreads(t *testing.T) {
 	hs := newHarness(t)
 	d, tab, tt := hs.openDiffTab(t)
-	mustBeTracked(t, tt)
+	testutil.MustBeTracked(t, tt)
 	if err := hs.diffError(diffViewID, diffPath); err != nil {
 		t.Fatal(err)
 	}

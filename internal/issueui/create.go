@@ -121,7 +121,7 @@ func (i *Issues) createView() {
 				case k.form == nil:
 					ghshared.MutedText("Use Create Issue in the Issues view to start a new issue.")
 				case !k.ready:
-					ghshared.StateView(func() ghshared.StateMessage { return i.StateMessage(i.repo.Host) }, i.Connect)
+					i.ConnectionView(func() github.Remote { return i.repo })
 				default:
 					i.createFields(k.form)
 				}

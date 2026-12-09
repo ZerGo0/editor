@@ -36,7 +36,7 @@ func TestOpenEditorsKeys(t *testing.T) {
 	ui.TakeTurn(t)
 	b := openEditorsBed(t)
 	b.tt.Frame()
-	if got, want := b.w.tools.openSel.Peek(), b.w.active.ActiveTab(); got != want {
+	if got, want := b.w.tools.openSel.Peek(), b.w.active.ActiveTab().ID; got != want {
 		t.Fatalf("the Open Editors row is %v; want the active editor", got)
 	}
 	if err := b.tt.Focus("c.txt"); err != nil {

@@ -202,7 +202,7 @@ func (g *Git) shelfDialog() {
 			button("Delete", unselectedOrBusy, func() { g.deleteShelf(s.selectedEntry()) })
 			design.Spacer()
 			button("Close", nil, func() { s.open.Set(false) })
-			primaryButton("Unshelve", unselectedOrBusy, func() { g.unshelve(s.selectedEntry(), s.remove.Peek()) })
+			action.Button("Unshelve", action.ButtonOptions{Variant: action.Primary, Disabled: unselectedOrBusy}).OnClick(func() { g.unshelve(s.selectedEntry(), s.remove.Peek()) })
 		})
 	})
 }

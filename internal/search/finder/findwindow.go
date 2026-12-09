@@ -216,7 +216,7 @@ func (f *FindWindow) skeleton() {
 }
 
 func FileItem(file *FileNode) list.Item {
-	return list.Item{Label: file.Name, Description: file.Dir, Leading: fileIcon(file.Name), Count: len(file.Matches), Strong: true}
+	return list.Item{Label: file.Name, Description: file.Dir, Leading: icons.FileLeading(file.Name, false, false), Count: len(file.Matches), Strong: true}
 }
 
 func MatchItem(p *token.Palette, m textsearch.Match) list.Item {

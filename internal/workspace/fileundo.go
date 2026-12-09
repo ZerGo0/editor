@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/workspace/filetree"
 	"github.com/egoist/mygo"
 )
@@ -63,7 +64,7 @@ func (w *Workspace) confirmUndo(ch *filetree.Change) bool {
 	if n := len(ch.Created); n > 1 {
 		detail = fmt.Sprintf("This moves %d items to the Trash.", n)
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := desktop.Message(mygo.MessageOptions{
 		Parent:             w.win,
 		Type:               mygo.MessageWarning,
 		Message:            fmt.Sprintf("Undo %s?", ch.Label),
@@ -105,7 +106,7 @@ func applyFileChange(ch *filetree.Change, undo bool) ([]func(*Workspace), error)
 	}
 	for i := range trash {
 		e := &trash[i]
-		trashed, err := mygo.Shell.TrashItemResult(e.Path)
+		trashed, err := desktop.TrashItemResult(e.Path)
 		if err != nil {
 			return refresh, err
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
@@ -399,9 +400,9 @@ func (g *Git) operationCard(st git.RepoState) {
 		ui.DynamicOn(g.operationStep(st), func(step operationStep) {
 			switch step {
 			case stepResolve:
-				smallButton("Resolve Conflicts", nil, g.openConflicts)
+				ghshared.SmallButton("Resolve Conflicts", nil).OnClick(g.openConflicts)
 			case stepContinue:
-				smallButton("Continue", g.isBusy, g.continueOp)
+				ghshared.SmallButton("Continue", g.isBusy).OnClick(g.continueOp)
 			}
 		})
 	})

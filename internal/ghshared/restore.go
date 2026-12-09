@@ -6,7 +6,6 @@ import (
 
 	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/github"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,7 +55,7 @@ func (s *Session[C]) restoredDetail(repo func() github.Remote, ref DetailRef, ot
 			detail.Page(func() { DetailLoading(ref.Number) })
 		case restoredNotReady:
 			detail.Page(func() {
-				StateView(func() StateMessage { return s.StateMessage(repo().Host) }, s.Connect).Style(style.Grow(1))
+				s.ConnectionPane(repo)
 			})
 		case restoredOtherRepo:
 			detail.Page(func() { DetailLoadFailed(ref.Number, otherRepo, nil) })

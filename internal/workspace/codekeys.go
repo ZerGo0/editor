@@ -123,7 +123,11 @@ func (w *Workspace) modalStrokes(set modalShortcuts) []keymap.Stroke {
 		if ms, ok := set.keymap.MenuStroke(b.Command); ok && ms == b.Chord[0] && w.env.Commands.InMenu(b.Command) {
 			continue
 		}
-		for _, s := range b.Chord {
+		strokes := b.Chord[:1]
+		if set.pending {
+			strokes = b.Chord
+		}
+		for _, s := range strokes {
 			add(s)
 		}
 	}

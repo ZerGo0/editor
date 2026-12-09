@@ -6,7 +6,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/picker"
-	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/workspace/tablabel"
 	"github.com/egoist/mygo/ui"
@@ -33,16 +32,12 @@ func (d *Dialog) rowsOf(entries []entry) ([]picker.Row, []int) {
 	return rows, index
 }
 
-func fileIcon(name string) func() {
-	return func() { icons.FileIcon(name, false, false, token.IconSize.Px()) }
-}
-
 func (d *Dialog) row(e entry) picker.Row {
 	switch e.kind {
 	case kindMore:
-		return picker.Row{Kind: picker.RowMore, Title: e.label}
+		return picker.Row{Kind: picker.RowMore, Title: e.label, Hidden: e.hidden}
 	case kindFile:
-		it := list.Item{Label: e.label, Matches: e.positions, Aside: e.detail, Tooltip: relTo(d.env.Host.RootDir(), e.path), Leading: fileIcon(e.label)}
+		it := list.Item{Label: e.label, Matches: e.positions, Aside: e.detail, Tooltip: relTo(d.env.Host.RootDir(), e.path), Leading: icons.FileLeading(e.label, false, false)}
 		if e.recent && d.Tab() == TabFiles {
 			path := e.path
 			it.Actions = func() {

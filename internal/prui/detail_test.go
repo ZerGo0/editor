@@ -109,12 +109,8 @@ func TestDetailEmptyStates(t *testing.T) {
 func TestDetailAddComment(t *testing.T) {
 	hs := newHarness(t)
 	d, tt := hs.openDetail(t)
-	if a, ok := tt.AccessByRole(ui.RoleButton, "Add Comment"); !ok || !a.Disabled {
-		t.Fatalf("Add Comment must start disabled: %+v %v", a, ok)
-	}
-	d.draft.Set("  Thanks!  ")
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
+	ghtest.MustBeDisabled(t, tt, "Add Comment")
+	ghtest.SubmitComment(t, tt, d.draft, "  Thanks!  ")
 	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && len(d.timeline) == 2 })
 	tt.Frame()
 	if hs.be.body != "Thanks!" {
@@ -130,12 +126,9 @@ func TestDetailCommentFailureShowsError(t *testing.T) {
 	hs := newHarness(t)
 	hs.be.errs["AddComment"] = errors.New("github: nope")
 	d, tt := hs.openDetail(t)
-	d.draft.Set("hello")
-	tt.Frame()
-	ghtest.MustClick(t, tt, "Add Comment")
-	hs.h.Pump(t, func() bool { return d.busy.Peek() == "" && hs.h.LastError() != "" })
-	if !strings.Contains(hs.h.LastError(), "Cannot post comment") || d.draft.Peek() != "hello" {
-		t.Errorf("error %q draft %q", hs.h.LastError(), d.draft.Peek())
+	ghtest.FailComment(t, hs.h, tt, d.draft, d.busy, "hello")
+	if !strings.Contains(hs.h.LastError(), "Cannot post comment") {
+		t.Errorf("error %q", hs.h.LastError())
 	}
 }
 

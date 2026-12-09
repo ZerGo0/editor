@@ -142,7 +142,8 @@ func (d *Dialog) body() {
 	picker.Grip(d.st.layout, picker.Header(func() { picker.Tabs(scopeLabel, d.tab, pickerTabs[:]) }, d.headerActions))
 	d.queryRow()
 	ui.Show(d.onTextTab, d.optionsRow)
-	picker.Results(d.results, picker.ResultsOptions{Label: resultsLabel, Fill: true, Empty: d.emptyState, Input: d.field.Get, Busy: d.busy,
+	ui.Show(d.noRows, d.emptyState)
+	picker.Results(d.results, picker.ResultsOptions{Label: resultsLabel, Fill: true, Input: d.field.Get, Busy: d.busy,
 		OnSelect: d.selectRow, OnAccept: d.acceptRow})
 	ui.Show(d.previewShown, d.previewPane)
 }
@@ -155,8 +156,20 @@ func (d *Dialog) selectRow(row int) {
 }
 
 func (d *Dialog) acceptRow(row int) {
+	if d.loading.Peek() {
+		d.acceptSelected(false)
+		return
+	}
 	d.moved = true
 	d.accept(row, false)
+}
+
+func (d *Dialog) acceptSelected(side bool) {
+	if d.loading.Peek() {
+		d.deferred = deferredAccept{on: true, side: side}
+		return
+	}
+	d.accept(d.results.Selected.Peek(), side)
 }
 
 type previewAt struct {
@@ -186,9 +199,9 @@ func (d *Dialog) handleKeys(k picker.Keys) {
 	case k.PageUp:
 		d.move(-pageRows)
 	case k.Side:
-		d.accept(d.results.Selected.Peek(), true)
+		d.acceptSelected(true)
 	case k.Submitted:
-		d.accept(d.results.Selected.Peek(), false)
+		d.acceptSelected(false)
 	case k.Older:
 		d.recall(d.st.history.Prev)
 	case k.Newer:
@@ -261,6 +274,11 @@ type emptyShown struct {
 	title, err string
 }
 
+func (d *Dialog) noRows() bool {
+	d.composed.Get()
+	return len(d.rows) == 0
+}
+
 func (d *Dialog) emptyState() {
 	settled := ""
 	ui.DynamicOn(func() emptyShown {
@@ -284,7 +302,7 @@ func (d *Dialog) emptyState() {
 		case v.skeleton:
 			list.Skeleton(searchingText, list.SkeletonRows, func(i int) list.Item {
 				name := feedback.Placeholder(i, 1)
-				return list.Item{Label: name, Aside: feedback.Placeholder(i+1, placeholderAsideWords), Leading: fileIcon(name)}
+				return list.Item{Label: name, Aside: feedback.Placeholder(i+1, placeholderAsideWords), Leading: icons.FileLeading(name, false, false)}
 			})
 		case v.err != "":
 			feedback.Error("The pattern is not valid", errors.New(v.err), nil)

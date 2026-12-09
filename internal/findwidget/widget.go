@@ -166,14 +166,13 @@ func findRow(p *token.Palette, f *editor.FindBar, st *editor.State, sh *Shared, 
 }
 
 func replaceRow(f *editor.FindBar, sh *Shared, none func() bool) {
-	replaceOne := func() {
-		sh.rememberReplacement(f.Replacement().Peek())
-		f.Replace()
+	remembering := func(do func()) func() {
+		return func() {
+			sh.rememberReplacement(f.Replacement().Peek())
+			do()
+		}
 	}
-	replaceAll := func() {
-		sh.rememberReplacement(f.Replacement().Peek())
-		f.ReplaceAll()
-	}
+	replaceOne, replaceAll := remembering(f.Replace), remembering(f.ReplaceAll)
 	fieldRow(sh, func() {
 		Field(replaceLabel, f.Replacement(), FieldOptions{History: sh.replaceHistory(), OnSubmit: func(submit Submit) {
 			switch submit {

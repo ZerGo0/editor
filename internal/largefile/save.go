@@ -96,16 +96,16 @@ func (s snapshot) writeTo(ctx context.Context, w io.Writer, progress func(done, 
 	return nil
 }
 
-// TECHDEBT: Closing the old file fails a Find still reading it with an error; reference-count sources if searches must survive a save.
 func (d *Doc) rebase(target string, snap snapshot) error {
-	old, err := d.swapBase(target, snap)
-	for _, s := range old {
-		_ = s.close()
+	fail, err := d.swapBase(target, snap)
+	if fail != nil {
+		_ = fail.close()
 	}
 	return err
 }
 
-func (d *Doc) swapBase(target string, snap snapshot) ([]*source, error) {
+// TECHDEBT: Every save keeps the replaced file open so undo can reach older text; close sources that no undo or redo step uses once saves are frequent.
+func (d *Doc) swapBase(target string, snap snapshot) (*source, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -120,19 +120,19 @@ func (d *Doc) swapBase(target string, snap snapshot) ([]*source, error) {
 		return nil, fmt.Errorf("reopen after save: %w", err)
 	}
 	if src.size != snap.t.len() {
-		return []*source{src}, fmt.Errorf("reopen after save %s: size %d, want %d: %w", target, src.size, snap.t.len(), errChanged)
+		return src, fmt.Errorf("reopen after save %s: size %d, want %d: %w", target, src.size, snap.t.len(), errChanged)
 	}
 	t := d.settled()
 	p := piece{src: src, n: src.size, nl: t.lines[len(t.chunks)], counted: t.exact()}
-	old := d.sources
-	d.base, d.sources = src, []*source{src}
+	reached, _, _, _ := d.base.idx.progress()
+	d.base, d.sources = src, append(d.sources, src)
 	d.cur = newTree(t.id, rechunk([]piece{p}))
 	d.savedID = t.id
-	d.undo, d.redo, d.add = nil, nil, nil
 	d.lastKind = editOther
 	src.startIndex(d.notifyIndex)
 	if t.exact() {
-		src.idx.request(src.size)
+		reached = src.size
 	}
-	return old, nil
+	src.idx.request(max(reached, 1))
+	return nil, nil
 }

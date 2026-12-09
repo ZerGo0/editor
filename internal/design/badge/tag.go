@@ -66,7 +66,7 @@ func TagWidth(text string, o TagOptions) float32 {
 	if text == "" {
 		return chrome
 	}
-	w := ui.ShapeText(text, token.TextCaption.Attr(), 0).Width
+	w := token.TextCaption.Width(text)
 	return min(chrome+float32(math.Ceil(float64(w))), tagMax(o))
 }
 

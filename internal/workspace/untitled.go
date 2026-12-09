@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/editor"
@@ -88,7 +89,7 @@ func (w *Workspace) saveUntitled(docs []*document.Document, done func()) {
 func (w *Workspace) askSavePath(defaultPath string, then func(p string)) {
 	name := filepath.Base(defaultPath)
 	applog.Go(func() {
-		p, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		p, err := desktop.Save(mygo.SaveDialogOptions{
 			Parent:            w.win,
 			Title:             saveAsTitle,
 			DefaultPath:       defaultPath,

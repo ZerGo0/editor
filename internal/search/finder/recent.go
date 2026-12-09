@@ -67,7 +67,7 @@ func (r *RecentFiles) refresh() {
 	r.items, r.rows = nil, nil
 	var fileRows []picker.Row
 	for _, f := range filterFiles(files, q, active) {
-		item := list.Item{Label: f.Label, Matches: f.Positions, Description: f.Detail, Leading: fileIcon(f.Label)}
+		item := list.Item{Label: f.Label, Matches: f.Positions, Description: f.Detail, Leading: icons.FileLeading(f.Label, false, false)}
 		r.items = append(r.items, recentRow{file: f})
 		fileRows = append(fileRows, picker.Row{Item: item})
 	}

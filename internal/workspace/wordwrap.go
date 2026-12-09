@@ -67,6 +67,7 @@ func (w *Workspace) ToggleWordWrap() {
 	if t := w.active.ActiveTab(); t != nil && t.Editor != nil && !diff {
 		w.applyWrapping(t.Editor, path)
 		t.Editor.Refresh()
+		t.Editor.SetSelections(t.Editor.Selections()...)
 	} else {
 		w.configChanged()
 	}

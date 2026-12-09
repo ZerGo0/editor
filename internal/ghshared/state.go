@@ -56,6 +56,14 @@ func (s *Session[C]) StateMessage(host string) StateMessage {
 	return StateMessage{Title: "Connecting to GitHub...", Spin: true}
 }
 
+func (s *Session[C]) ConnectionView(repo func() github.Remote) ui.Element {
+	return StateView(func() StateMessage { return s.StateMessage(repo().Host) }, s.Connect)
+}
+
+func (s *Session[C]) ConnectionPane(repo func() github.Remote) ui.Element {
+	return s.ConnectionView(repo).Style(style.Grow(1))
+}
+
 func TrackState[C, T any](s *Session[C], key string, saved *T, current func() T) {
 	state := s.Host.ProjectState()
 	state.Load(key, saved)
@@ -64,13 +72,15 @@ func TrackState[C, T any](s *Session[C], key string, saved *T, current func() T)
 
 func StateView[M StateMessage | func() StateMessage](m M, connect func()) ui.Element {
 	c := ui.Current()
-	return ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		switch m := any(m).(type) {
-		case StateMessage:
-			stateBody(c, m, connect)
-		case func() StateMessage:
-			ui.DynamicOn(m, func(m StateMessage) { stateBody(c, m, connect) })
-		}
+	return ui.ScrollView().Style(style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			switch m := any(m).(type) {
+			case StateMessage:
+				stateBody(c, m, connect)
+			case func() StateMessage:
+				ui.DynamicOn(m, func(m StateMessage) { stateBody(c, m, connect) })
+			}
+		})
 	})
 }
 

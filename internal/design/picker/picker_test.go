@@ -33,7 +33,7 @@ func newHarness() *harness {
 		{Kind: RowHeader, Title: "Files"},
 		{Item: list.Item{Label: "a.go"}},
 		{Item: list.Item{Label: "b.go"}},
-		{Kind: RowMore, Title: "More files (3)"},
+		{Kind: RowMore, Title: "More files (3)", Hidden: 3},
 		{Kind: RowHeader, Title: "Actions"},
 		{Item: list.Item{Label: "Save"}, Keys: "⌘S"},
 	}
@@ -255,7 +255,7 @@ func TestResultsNameEachOptionAndCountThem(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "Files"); !ok {
 		t.Fatal("group headers have no heading role")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleStatus, "3 results"); !ok {
-		t.Fatal("the results have no status that counts them")
+	if _, ok := tt.AccessByRole(ui.RoleStatus, "6 results"); !ok {
+		t.Fatal("the status does not count the shown results and the results behind the more row")
 	}
 }

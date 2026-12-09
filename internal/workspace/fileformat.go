@@ -61,21 +61,17 @@ func indentLabel(o indentOverride) string {
 
 func (w *Workspace) indentMenu(m *ui.Menu, tab *layout.Tab) {
 	cur := effectiveIndent(tab.Editor)
-	set := func(o indentOverride) {
-		w.indents[tab.Path] = o
-		w.indentsChanged(tab)
+	pick := func(tabs bool, size int) func() {
+		return func() {
+			w.indents[tab.Path] = indentOverride{tabs: tabs, size: size}
+			w.indentsChanged(tab)
+		}
 	}
-	m.Item("Indent Using Spaces").Radio(!cur.tabs).OnClick(func() {
-		set(indentOverride{tabs: false, size: cur.size})
-	})
-	m.Item("Indent Using Tabs").Radio(cur.tabs).OnClick(func() {
-		set(indentOverride{tabs: true, size: cur.size})
-	})
+	m.Item("Indent Using Spaces").Radio(!cur.tabs).OnClick(pick(false, cur.size))
+	m.Item("Indent Using Tabs").Radio(cur.tabs).OnClick(pick(true, cur.size))
 	m.Separator()
 	for _, n := range tabSizes {
-		m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).OnClick(func() {
-			set(indentOverride{tabs: cur.tabs, size: n})
-		})
+		m.Item("Tab Size: " + strconv.Itoa(n)).Radio(cur.size == n).OnClick(pick(cur.tabs, n))
 	}
 	if _, ok := w.indents[tab.Path]; ok {
 		m.Separator()

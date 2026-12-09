@@ -25,6 +25,29 @@ func MustHaveText(t *testing.T, tt *ui.Tester, texts ...string) {
 	}
 }
 
+func MustBeDisabled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if a, ok := tt.AccessByRole(ui.RoleButton, label); !ok || !a.Disabled {
+		t.Fatalf("%s must start disabled: %+v %v", label, a, ok)
+	}
+}
+
+func SubmitComment(t *testing.T, tt *ui.Tester, draft *ui.Signal[string], text string) {
+	t.Helper()
+	draft.Set(text)
+	tt.Frame()
+	MustClick(t, tt, "Add Comment")
+}
+
+func FailComment(t *testing.T, h *FakeHost, tt *ui.Tester, draft *ui.Signal[string], busy *ui.Signal[string], text string) {
+	t.Helper()
+	SubmitComment(t, tt, draft, text)
+	h.PumpFailure(t, busy)
+	if draft.Peek() != text {
+		t.Errorf("a failed comment must keep the draft, got %q", draft.Peek())
+	}
+}
+
 func MustClick(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {

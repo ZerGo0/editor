@@ -334,13 +334,9 @@ func (g *Git) runPush(target string) {
 func (g *Git) defineRemote() {
 	s := &g.push
 	paragraph("This repository has no remote. Define one to push.")
-	field.TextInput("Remote Name", s.remoteName, field.InputOptions{Placeholder: "Name", ID: "remote-name"})
-	field.TextInput("Remote URL", s.remoteURL, field.InputOptions{Placeholder: "URL", AutoFocus: true, ID: "remote-url"})
-	name := func() string { return strings.TrimSpace(s.remoteName.Get()) }
-	url := func() string { return strings.TrimSpace(s.remoteURL.Get()) }
-	disabled := func() bool { return checkName(name()) != nil || checkURL(url()) != nil }
+	values, disabled := remoteInputs(s.remoteName, s.remoteURL, "remote")
 	dialogButtons(func() { s.open.Set(false) }, "Define Remote", disabled, func() {
-		name, url := name(), url()
+		name, url := values()
 		g.doSimple("Define Remote", func(ctx context.Context, r repo) error { return r.AddRemote(ctx, name, url) }, func() {
 			s.remote.Set(name)
 			g.loadOutgoing()

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/github"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,7 +36,7 @@ func TestNotificationsLoadAtConnectAndBadge(t *testing.T) {
 	}
 	tt := notificationsTester(hs.p)
 	ghtest.MustHaveText(t, tt, "Add caching", "acme/widgets #3 · 1h ago", "Fix flaky test", "acme/widgets #4 · 2h ago")
-	mustBeTracked(t, tt)
+	testutil.MustBeTracked(t, tt)
 	if _, ok := tt.AccessNamed("Unread"); !ok {
 		t.Error("the unread marker has no name")
 	}

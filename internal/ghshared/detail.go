@@ -14,6 +14,34 @@ import (
 
 const commentLines = 6
 
+type DetailPhase int
+
+const (
+	DetailPhaseFailed DetailPhase = iota
+	DetailPhaseLoading
+	DetailPhaseShown
+)
+
+type DetailKey struct {
+	Phase DetailPhase
+	Err   error
+}
+
+func DetailPage(number int, key func() DetailKey, retry, shown func()) {
+	detail.Page(func() {
+		ui.DynamicOn(key, func(k DetailKey) {
+			switch k.Phase {
+			case DetailPhaseFailed:
+				DetailLoadFailed(number, k.Err, retry)
+			case DetailPhaseLoading:
+				DetailLoading(number)
+			default:
+				shown()
+			}
+		})
+	})
+}
+
 func DetailLoading(number int) {
 	detail.Loading("Loading #" + strconv.Itoa(number) + "...")
 }

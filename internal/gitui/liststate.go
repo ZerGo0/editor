@@ -18,6 +18,10 @@ type listRow[T any] struct {
 
 func listRowKey[T any](r listRow[T]) int { return r.Index }
 
+func (s listState[T]) emptyOr(busy func() bool) func() bool {
+	return func() bool { return len(s.items.Get()) == 0 || busy() }
+}
+
 func newListState[T any](open bool) listState[T] {
 	return listState[T]{
 		open:     ui.NewSignal(open),

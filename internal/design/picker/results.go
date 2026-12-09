@@ -26,10 +26,11 @@ const (
 )
 
 type Row struct {
-	Kind  RowKind
-	Item  list.Item
-	Title string
-	Keys  string
+	Kind   RowKind
+	Item   list.Item
+	Title  string
+	Keys   string
+	Hidden int
 }
 
 type ResultsState struct {
@@ -255,8 +256,11 @@ func entries(rows []Row) []entry {
 func items(rows []Row) int {
 	n := 0
 	for _, r := range rows {
-		if r.Kind == RowItem {
+		switch r.Kind {
+		case RowItem:
 			n++
+		case RowMore:
+			n += r.Hidden
 		}
 	}
 	return n

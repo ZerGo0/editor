@@ -1,8 +1,7 @@
 package prui
 
 import (
-	"time"
-
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
@@ -15,22 +14,18 @@ const (
 )
 
 func defaultEnv() Env {
+	newBackend := func(host, token string) Backend {
+		return ghBackend{Client: github.New(host, token), restClient: newRESTClient(host, token)}
+	}
 	return Env{
-		Token: github.Token,
-		NewBackend: func(host, token string) Backend {
-			return ghBackend{Client: github.New(host, token), restClient: newRESTClient(host, token)}
-		},
-		OpenLocal: ghshared.LocalOpener(func(repo *git.Repo) Local { return repo }),
-		Checkout:  github.Checkout,
-		Confirm:   confirmDialog,
-		Now:       time.Now,
-		OpenURL:   mygo.Shell.OpenExternal,
-		CopyText:  mygo.Clipboard.WriteText,
+		Env:      ghshared.DefaultEnv(newBackend, func(repo *git.Repo) Local { return repo }),
+		Checkout: github.Checkout,
+		Confirm:  confirmDialog,
 	}
 }
 
 func confirmDialog(win *mygo.Window, opts ConfirmOptions) bool {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := desktop.Message(mygo.MessageOptions{
 		Parent:       win,
 		Type:         mygo.MessageWarning,
 		Message:      opts.Message,

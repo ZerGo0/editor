@@ -10,6 +10,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/egoist/mygo/style"
@@ -124,11 +125,7 @@ func (s *logState) detailsPane(cm git.Commit) {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			headerRow(changedFilesTitle).Style(style.Padding(0, token.PadRow.Px())).Children(func() {
 				columnTitle(changedFilesTitle).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
-				ui.DynamicOn(func() int { return len(d.data.Get().files) }, func(n int) {
-					if n > 0 {
-						badge.Count(n, badge.CountOptions{})
-					}
-				})
+				badge.CountIfAny(func() int { return len(d.data.Get().files) })
 			})
 			s.filesView(cm)
 		})
@@ -256,7 +253,7 @@ func (g *Git) commitInfo(cm git.Commit, contains func() []string, focus func(str
 			ui.Row().Style(style.Gap(token.GapInline.Px()), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				secondary("Parents:")
 				for _, parent := range cm.Parents {
-					smallButton(shortHash(parent), func() bool { return focus == nil }, func() {
+					ghshared.SmallButton(shortHash(parent), func() bool { return focus == nil }).OnClick(func() {
 						if focus != nil {
 							focus(parent)
 						}

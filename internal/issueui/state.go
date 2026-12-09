@@ -21,7 +21,7 @@ func (i *Issues) sideMemo() sideMemo {
 		i.saved.Open = map[string]bool{}
 	}
 	for _, s := range side.sections {
-		i.saved.Open[s.id] = s.open.Peek()
+		i.saved.Open[s.ID] = s.Open.Peek()
 	}
 	return i.saved
 }
@@ -30,8 +30,8 @@ func (i *Issues) resetSide() {
 	i.sideMemo()
 	side := newSideState(i.settings.Queries)
 	for _, s := range side.sections {
-		if open, ok := i.saved.Open[s.id]; ok {
-			s.open.Set(open)
+		if open, ok := i.saved.Open[s.ID]; ok {
+			s.Open.Set(open)
 		}
 	}
 	i.side.Set(side)

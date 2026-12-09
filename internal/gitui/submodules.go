@@ -96,7 +96,7 @@ func (g *Git) submodulesDialog() {
 			}
 		})
 		dialog.Actions(func() {
-			button("Update", func() bool { return len(s.items.Get()) == 0 || g.isBusy() }, g.updateSubmodules)
+			button("Update", s.emptyOr(g.isBusy), g.updateSubmodules)
 			design.Spacer()
 			button("Close", nil, func() { s.open.Set(false) })
 		})

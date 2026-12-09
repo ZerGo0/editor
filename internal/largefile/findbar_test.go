@@ -112,6 +112,30 @@ func TestFindBarMultilineQuery(t *testing.T) {
 	}
 }
 
+func TestFindBarWrapsAroundOverChunks(t *testing.T) {
+	data := scanData(3)
+	copy(data[findChunk+5:], "wrapNeedle")
+	d := openTemp(t, data)
+	waitIndexed(t, d)
+	s := &State{Doc: d}
+	tt := ui.NewTester(func() { View(s) }, testViewW, testViewH)
+	s.Anchor, s.Caret = d.Len(), d.Len()
+	s.openFind()
+	tt.Frame()
+	tt.Type("wrapneedle")
+	tt.Key(0, ui.KeyEnter)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != findChunk+5 || b != findChunk+15 {
+		t.Fatalf("forward wrap selection %d..%d, want %d..%d", a, b, findChunk+5, findChunk+15)
+	}
+	s.Anchor, s.Caret = 0, 0
+	tt.Key(ui.Shift, ui.KeyEnter)
+	waitFound(t, tt, s)
+	if a, b := s.selection(); a != findChunk+5 || b != findChunk+15 {
+		t.Fatalf("backward wrap selection %d..%d, want %d..%d", a, b, findChunk+5, findChunk+15)
+	}
+}
+
 func waitFound(t *testing.T, tt *ui.Tester, s *State) {
 	t.Helper()
 	deadline := time.Now().Add(indexWait)

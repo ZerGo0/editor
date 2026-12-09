@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,7 +30,7 @@ func TestCreateFormDefaults(t *testing.T) {
 		t.Errorf("bases %v", bases)
 	}
 	ghtest.MustHaveText(t, tt, "Create Pull Request", "feature", "into", "Title", "Description", "Create as draft", "Create")
-	mustBeTracked(t, tt)
+	testutil.MustBeTracked(t, tt)
 	if a, ok := tt.AccessByRole(ui.RoleButton, "Create"); !ok || a.Disabled {
 		t.Errorf("create button %+v %v", a, ok)
 	}
@@ -111,7 +112,7 @@ func TestCreateFailureShowsError(t *testing.T) {
 	hs.be.errs["Create"] = &github.APIError{Status: 422, Message: "A pull request already exists"}
 	f, _ := hs.openCreateView(t)
 	hs.p.submitCreate(f)
-	hs.h.Pump(t, func() bool { return f.busy.Peek() == "" && hs.h.LastError() != "" })
+	hs.h.PumpFailure(t, f.busy)
 	if hs.p.createForm.Peek() != f {
 		t.Error("form dropped after a failure")
 	}

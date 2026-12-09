@@ -24,7 +24,7 @@ func refLabel(name string) string {
 }
 
 func wholeTag(text string, o badge.TagOptions) ui.Element {
-	textW := ui.ShapeText(text, token.TextCaption.Attr(), 0).Width
+	textW := token.TextCaption.Width(text)
 	width := textW + tagSides*(token.PadChipX.Px()+token.BorderWidth.Px())
 	if o.Icon != nil {
 		width += token.IconSizeGlyph.Px() + token.GapInline.Px()

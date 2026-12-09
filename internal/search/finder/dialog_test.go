@@ -163,6 +163,17 @@ func TestWorkspaceSymbolsRefreshWhenIndexIsReady(t *testing.T) {
 	}
 }
 
+func TestEnterBeforeTheResultsArriveRunsTheTypedAction(t *testing.T) {
+	f := newFixture(t, demoProject)
+	f.open(TabActions, "")
+	f.tt.Type("build")
+	f.tt.Key(0, ui.KeyEnter)
+	f.settle()
+	if !slices.Equal(f.ran, []string{"build"}) || f.dialog.IsOpen() {
+		t.Fatalf("ran %v open %v", f.ran, f.dialog.IsOpen())
+	}
+}
+
 func TestActionsTabKeepsRecentlyUsedBehavior(t *testing.T) {
 	f := newFixture(t, demoProject)
 	f.open(TabActions, "")
@@ -249,6 +260,9 @@ func TestAllTabShowsSectionsWithMoreItems(t *testing.T) {
 	}
 	if !slices.Equal(more, []string{"Show 2 more files", "Show 2 more actions", "Show 9 more matches"}) {
 		t.Fatalf("more items %v", more)
+	}
+	if _, ok := f.tt.AccessByRole(ui.RoleStatus, "28 results"); !ok {
+		t.Fatal("the status does not count the results behind the more rows")
 	}
 	f.recents = nil
 	f.tt.Key(ui.Cmd, ui.KeyA)

@@ -15,7 +15,6 @@ import (
 	"github.com/ZerGo0/editor/internal/git/diffmode"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/multidiff"
-	"github.com/ZerGo0/editor/internal/plural"
 	"github.com/ZerGo0/editor/internal/viewer"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -94,16 +93,20 @@ func (g *Git) openSingleDiff(src diffSource, preview, focus bool) {
 	t := g.diffTabFor(src)
 	t.focus = t.focus || focus
 	t.load()
-	g.openView(src.id(), g.diffTitle(src), t.view, preview, focus)
+	edits := ""
+	if src.usesWorkTree() {
+		edits = t.abs()
+	}
+	g.openView(src.id(), g.diffTitle(src), t.view, preview, focus, edits)
 }
 
 type viewOpener interface {
-	OpenViewWith(id, title string, view func(), preview, focus bool)
+	OpenViewWith(id, title string, view func(), preview, focus bool, edits string)
 }
 
-func (g *Git) openView(id, title string, view func(), preview, focus bool) {
+func (g *Git) openView(id, title string, view func(), preview, focus bool, edits string) {
 	if o, ok := g.h.(viewOpener); ok {
-		o.OpenViewWith(id, title, view, preview, focus)
+		o.OpenViewWith(id, title, view, preview, focus, edits)
 		return
 	}
 	g.h.OpenView(id, title, view)
@@ -131,6 +134,26 @@ func (g *Git) diffTabFor(src diffSource) *diffTab {
 		g.tabOrder = g.tabOrder[1:]
 	}
 	return t
+}
+
+func fileStatusOf(st *git.Status, rel string) git.FileStatus {
+	for _, f := range st.Files {
+		if f.Path == rel {
+			return f
+		}
+	}
+	return git.FileStatus{}
+}
+
+func (g *Git) reloadChangedDiffTabs(old, cur *git.Status) {
+	if old == nil || cur == nil {
+		return
+	}
+	for _, t := range g.tabs {
+		if t.src.kind != diffCommit && fileStatusOf(old, t.src.path) != fileStatusOf(cur, t.src.path) {
+			t.load()
+		}
+	}
 }
 
 func (t *diffTab) abs() string {
@@ -296,7 +319,7 @@ func (t *diffTab) diff(sh diffShown) {
 		t.focus = false
 	}
 	t.diffWithBars(d)
-	ui.Watch(func() bool { return t.ops.enabled() && !eng.Filtered() }, func(on, _ bool) {
+	ui.Watch(func() bool { return !eng.Filtered() && t.ops.enabled() }, func(on, _ bool) {
 		d.HunkActions = on
 		d.Refresh()
 	})
@@ -346,12 +369,7 @@ func (t *diffTab) changeStats(d *editor.DiffState) {
 	}).Style(s.SingleLine(true), s.NoShrink(true))
 	secondary(func() string {
 		t.caret.Get()
-		hunks := d.Hunks()
-		i, _ := d.CurrentHunk()
-		if i >= 0 && len(hunks) > 0 {
-			return fmt.Sprintf("%d of %d", i+1, len(hunks))
-		}
-		return plural.Count(len(hunks), "change", "changes")
+		return diffmode.ChangeSummary(d)
 	}).Style(s.SingleLine(true), s.NoShrink(true))
 	t.changeButton(previousChangeCommand, "Previous Change", icons.ChevronUp, -1)
 	t.changeButton(nextChangeCommand, "Next Change", icons.ChevronDown, 1)

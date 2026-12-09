@@ -34,7 +34,7 @@ func (g *Git) openRevisionFile(rev, rel, title string, preview, focus bool) {
 	}
 	t := &revisionFile{g: g, rev: rev, rel: rel, state: ui.NewSignal[*editor.State](nil), err: ui.NewSignal[error](nil), loading: ui.NewSignal(false)}
 	t.load()
-	g.openView(revisionViewPrefix+rev+":"+rel, title, t.view, preview, focus)
+	g.openView(revisionViewPrefix+rev+":"+rel, title, t.view, preview, focus, "")
 }
 
 func (t *revisionFile) load() {

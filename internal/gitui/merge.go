@@ -14,6 +14,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/findwidget"
+	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/icons"
 	"github.com/ZerGo0/editor/internal/plural"
@@ -147,6 +148,13 @@ func (t *mergeTool) load() {
 }
 
 func (t *mergeTool) setup(base, ours, theirs string) {
+	t.build(base, ours, theirs)
+	t.current.Set(0)
+	t.rev.Set(t.rev.Peek() + 1)
+	t.built.Set(t.built.Peek() + 1)
+}
+
+func (t *mergeTool) build(base, ours, theirs string) {
 	lang := t.g.h.Language(t.g.paths.abs(t.rel), ours)
 	pane := func(text string, readOnly bool) *editor.State {
 		buf := editor.NewBuffer(text)
@@ -157,9 +165,6 @@ func (t *mergeTool) setup(base, ours, theirs string) {
 	t.ours, t.theirs = pane(ours, true), pane(theirs, true)
 	t.result = pane(t.model.result(), false)
 	t.version = t.result.Buffer.Version()
-	t.current.Set(0)
-	t.rev.Set(t.rev.Peek() + 1)
-	t.built.Set(t.built.Peek() + 1)
 }
 
 func (t *mergeTool) sideNames() (string, string) {
@@ -262,9 +267,9 @@ func (t *mergeTool) toolbar() {
 		iconButton("Previous Change", icons.ChevronUp, noChanges, func() { t.step(-1) }, keyPrevConflict)
 		iconButton("Next Change", icons.ChevronDown, noChanges, func() { t.step(1) }, keyNextConflict)
 		design.Spacer()
-		smallButton("Apply Non-Conflicting Changes", nil, func() { t.act(func() { m.applyNonConflicting(true, true) }) })
-		smallButton("Accept Left", nil, func() { t.act(func() { m.acceptAll(true) }) })
-		smallButton("Accept Right", nil, func() { t.act(func() { m.acceptAll(false) }) })
+		ghshared.SmallButton("Apply Non-Conflicting Changes", nil).OnClick(func() { t.act(func() { m.applyNonConflicting(true, true) }) })
+		ghshared.SmallButton("Accept Left", nil).OnClick(func() { t.act(func() { m.acceptAll(true) }) })
+		ghshared.SmallButton("Accept Right", nil).OnClick(func() { t.act(func() { m.acceptAll(false) }) })
 		action.Button("Apply", action.ButtonOptions{Variant: action.Primary, Small: true, Disabled: t.g.isBusy}).OnClick(t.apply)
 	})
 }
@@ -375,8 +380,9 @@ func (t *mergeTool) panes() {
 	ui.Watch(t.shade, t.applyShade)
 	t.watchScroll()
 	wake := func(ui.InputEvent) { t.scrollLoop.Start() }
+	awake := func(body func()) { ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(wake).Children(body) }
 	ui.SplitPercent(t.mergeSplit, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(wake).Children(func() {
+		awake(func() {
 			t.pane(left, t.ours)
 			t.arrows(t.ours, sideOurs, icons.ChevronRight, choiceOurs)
 		})
@@ -384,7 +390,7 @@ func (t *mergeTool) panes() {
 		ui.SplitPercent(t.rowSplit, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { t.pane("Result", t.result) })
 		}, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).ObserveInput(wake).Children(func() {
+			awake(func() {
 				t.arrows(t.theirs, sideTheirs, icons.ChevronLeft, choiceTheirs)
 				t.pane(right, t.theirs)
 			})

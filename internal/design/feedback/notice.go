@@ -24,7 +24,8 @@ var (
 	noticeShape = s.Of(s.Width(s.Fill), s.Padding(token.PadNoticeY.Px(), token.PadNoticeX.Px()), s.Gap(token.GapControl.Px()), s.Align(s.Center),
 		s.Radius(token.RadiusControl.Px()), s.BorderWidth(token.BorderWidth.Px()))
 	toneIconShape = s.Of(iconShape, s.NoShrink(true))
-	noticeText    = s.Of(token.TextLabel.Attr(), s.Grow(1), s.MinWidth(0))
+	noticeText    = s.Of(token.TextLabel.Attr(), s.Grow(1), s.Basis(s.MaxContent), s.MinWidth(0))
+	noticeBody    = s.Of(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Gap(token.GapControl.Px()), s.Align(s.Center))
 )
 
 type NoticeOptions struct {
@@ -44,10 +45,12 @@ func Notice(o NoticeOptions) ui.Element {
 	}
 	return ui.Row().Style(noticeShape, s.Background(bg), s.BorderColor(border)).Role(role).Label(o.Text).Children(func() {
 		ui.Icon(ToneIcon(o.Tone)).Style(toneIconShape, s.TextColor(p.Tone(o.Tone))).AccessHidden(true)
-		ui.Text(o.Text).Style(noticeText, s.TextColor(p.Text.Primary))
-		if o.Action != "" && o.OnAction != nil {
-			action.Button(o.Action, action.ButtonOptions{Small: true}).OnClick(o.OnAction)
-		}
+		ui.Row().Style(noticeBody).Children(func() {
+			ui.Text(o.Text).Style(noticeText, s.TextColor(p.Text.Primary))
+			if o.Action != "" && o.OnAction != nil {
+				action.Button(o.Action, action.ButtonOptions{Small: true}).OnClick(o.OnAction)
+			}
+		})
 		if o.OnDismiss != nil {
 			action.IconButton(icons.Close, dismissLabel, action.IconOptions{}).OnClick(o.OnDismiss)
 		}

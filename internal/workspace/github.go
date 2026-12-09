@@ -116,8 +116,12 @@ func (w *Workspace) githubView() {
 		detail.Loading(loadingLabel)
 		return
 	}
-	ui.Show(func() bool { return !w.prs.Closed() && !w.prs.Ready() }, w.prs.StateView, w.githubStack)
+	ui.Show(func() bool { return !w.prs.Closed() && !w.prs.Ready() }, func() { w.prs.StateView(w.connectGitHub) }, w.githubStack)
+}
 
+func (w *Workspace) connectGitHub() {
+	w.prs.Connect()
+	w.issues.Connect()
 }
 
 func (w *Workspace) githubStack() {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/review"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -44,11 +45,7 @@ func newRig(t *testing.T, req review.Request) *rig {
 		r.tab.View()
 	}, testWidth, testHeight)
 	r.until("the document", func() bool { _, ok := r.tt.AccessNamed(diffLabel(req)); return ok })
-	t.Cleanup(func() {
-		if got := r.tt.Untracked(); len(got) != 0 {
-			t.Errorf("untracked reads: %v", got)
-		}
-	})
+	t.Cleanup(func() { testutil.MustBeTracked(t, r.tt) })
 	return r
 }
 

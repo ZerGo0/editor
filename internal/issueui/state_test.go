@@ -19,20 +19,20 @@ func TestSideOpenStateRoundTripsThroughProjectState(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	first, second := hs.i.side.Peek().sections[0], hs.i.side.Peek().sections[1]
-	first.open.Set(false)
-	second.open.Set(true)
+	first.Open.Set(false)
+	second.Open.Set(true)
 	snapshot := hs.h.ProjectState().Snapshot()
 
 	next := newHarness(t)
 	next.h.Project = session.NewMemento(snapshot)
 	next.ready(t)
 	got := next.i.side.Peek().sections
-	if got[0].open.Peek() || !got[1].open.Peek() {
-		t.Fatalf("open states %v %v, want false true", got[0].open.Peek(), got[1].open.Peek())
+	if got[0].Open.Peek() || !got[1].Open.Peek() {
+		t.Fatalf("open states %v %v, want false true", got[0].Open.Peek(), got[1].Open.Peek())
 	}
 	next.i.SetSettings(DefaultSettings())
-	if got := next.i.side.Peek().sections; got[0].open.Peek() || !got[1].open.Peek() {
-		t.Fatalf("new settings lost the open states: %v %v", got[0].open.Peek(), got[1].open.Peek())
+	if got := next.i.side.Peek().sections; got[0].Open.Peek() || !got[1].Open.Peek() {
+		t.Fatalf("new settings lost the open states: %v %v", got[0].Open.Peek(), got[1].Open.Peek())
 	}
 }
 

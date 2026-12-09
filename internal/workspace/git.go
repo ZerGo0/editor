@@ -180,9 +180,9 @@ func (w *Workspace) SourceControlFocused() bool {
 	return !w.sidebarHidden.Peek() && w.focus.side && w.tools.side.Peek() == SourceControlView
 }
 
-func (w *Workspace) OpenViewWith(id, title string, view func(), preview, focus bool) {
+func (w *Workspace) OpenViewWith(id, title string, view func(), preview, focus bool, edits string) {
 	p := virtualPrefix + id
-	w.virtual[p] = &virtualTab{title: title, view: view}
+	w.virtual[p] = &virtualTab{title: title, view: view, edits: edits}
 	w.OpenFile(p, preview, focus)
 }
 

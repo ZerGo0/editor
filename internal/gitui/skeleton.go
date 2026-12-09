@@ -92,10 +92,6 @@ func placeholderEntries() []multidiff.Entry {
 }
 
 func (t *patchTab) skeleton() {
-	if t.placeholder == nil {
-		t.placeholder = t.g.newDiffView()
-		t.placeholder.SetEntries(placeholderEntries())
-	}
 	feedback.Skeleton("Loading changes", func() { t.placeholder.Render(t.options()) }).Style(style.Grow(1))
 }
 
@@ -112,7 +108,7 @@ func (t *mergeTool) skeleton() {
 	if t.placeholder == nil {
 		t.placeholder = newMergeTool(t.g, t.rel, "")
 		t.placeholder.rebasing = t.rebasing
-		t.placeholder.setup(placeholderMerge())
+		t.placeholder.build(placeholderMerge())
 	}
 	feedback.Skeleton("Loading conflict", func() {
 		t.placeholder.toolbar()

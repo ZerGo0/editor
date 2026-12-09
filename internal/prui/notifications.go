@@ -29,6 +29,10 @@ type notifState struct {
 	gen       int
 }
 
+func (ns *notifState) expire() {
+	ns.fetchedAt = time.Time{}
+}
+
 func (p *PRs) updateNotifs(fn func(ns *notifState)) {
 	ns := p.notifs.Peek()
 	fn(&ns)
@@ -169,7 +173,7 @@ func (p *PRs) openNotification(n Notification) {
 func (p *PRs) NotificationsActions() {
 	ui.Show(p.Ready, func() {
 		action.IconButton(icons.Refresh, "Refresh Notifications", action.IconOptions{ID: "refresh-notifications"}).OnClick(func() {
-			p.updateNotifs(func(ns *notifState) { ns.fetchedAt, ns.modified = time.Time{}, "" })
+			p.updateNotifs(func(ns *notifState) { ns.expire(); ns.modified = "" })
 		})
 	})
 }
@@ -237,7 +241,7 @@ func (p *PRs) notificationsBody() {
 			switch k.kind {
 			case notifError:
 				ui.Column().Style(s.Width(s.Fill), s.Padding(token.GapInline.Px(), token.PadRow.Px())).Children(func() {
-					ghshared.ErrorNotice(k.err, func() { p.updateNotifs(func(ns *notifState) { ns.fetchedAt = time.Time{} }) })
+					ghshared.ErrorNotice(k.err, func() { p.updateNotifs((*notifState).expire) })
 				})
 			case notifSkeleton:
 				list.Skeleton("Loading notifications", list.SkeletonRows, func(i int) list.Item {

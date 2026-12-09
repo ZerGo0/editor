@@ -3,6 +3,7 @@ package history
 import (
 	"testing"
 
+	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/egoist/mygo/ui"
 )
@@ -17,7 +18,7 @@ func TestSplitRoundTripsThroughProjectState(t *testing.T) {
 		t.Fatalf("default split %v, want %v", got, listWidth)
 	}
 	e.ui.split.Set(savedSplit)
-	h := newFakeHost(e.root)
+	h := ghtest.NewFakeHost(e.root, "")
 	h.Project = session.NewMemento(e.host.ProjectState().Snapshot())
 	if got := NewUI(h, e.store).split.Peek(); got != savedSplit {
 		t.Fatalf("restored split %v, want %v", got, savedSplit)

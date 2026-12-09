@@ -65,17 +65,28 @@ func TestSnapshotSavesTheActiveFileTabWhenToolTabsAreLeftOut(t *testing.T) {
 	}
 }
 
+func foldAndSelect(ed *editor.State, sels ...editor.Selection) {
+	ed.Fold(stateFoldLine - 1)
+	ed.SetSelections(sels...)
+}
+
+func requireFolded(t *testing.T, ed *editor.State) {
+	t.Helper()
+	if !slices.Contains(ed.Folded(), stateFoldLine-1) {
+		t.Fatalf("folds = %v, want line %d folded", ed.Folded(), stateFoldLine-1)
+	}
+}
+
 func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	p := filepath.Join(root, "a.go")
 	tab, e := openTab(t, w, p)
-	tab.Editor.Fold(stateFoldLine - 1)
 	buf := e.doc.Buffer
 	first := buf.Offset(editor.Pos{Line: stateLine, Col: 0})
 	second := buf.Offset(editor.Pos{Line: stateLine + 2, Col: 1})
-	tab.Editor.SetSelections(editor.Selection{Anchor: first, Head: first + 2}, editor.Selection{Anchor: second, Head: second})
+	foldAndSelect(tab.Editor, editor.Selection{Anchor: first, Head: first + 2}, editor.Selection{Anchor: second, Head: second})
 	w.CloseActiveTab()
 	if len(w.active.Tabs) != 0 {
 		t.Fatal("the tab did not close")
@@ -87,9 +98,7 @@ func TestReopenedFileKeepsItsCursorFoldsAndSelections(t *testing.T) {
 	if sels := again.Editor.Selections(); len(sels) != 2 || sels[0].Start() != first {
 		t.Fatalf("selections = %+v", sels)
 	}
-	if !slices.Contains(again.Editor.Folded(), stateFoldLine-1) {
-		t.Fatalf("folds = %v, want line %d folded", again.Editor.Folded(), stateFoldLine-1)
-	}
+	requireFolded(t, again.Editor)
 }
 
 func TestClosedViewStateSurvivesARestart(t *testing.T) {
@@ -113,17 +122,14 @@ func TestOpenTabsKeepFoldsAndSelectionsAcrossARestart(t *testing.T) {
 	ui.TakeTurn(t)
 	w, root := stateWorkspace(t, session.Project{})
 	tab, e := openTab(t, w, filepath.Join(root, "a.go"))
-	tab.Editor.Fold(stateFoldLine - 1)
 	at := e.doc.Buffer.Offset(editor.Pos{Line: stateLine})
-	tab.Editor.SetSelections(editor.Selection{Anchor: at, Head: at + 3})
+	foldAndSelect(tab.Editor, editor.Selection{Anchor: at, Head: at + 3})
 	back := newTestWorkspace(t, root, w.env, w.Snapshot())
 	got := back.ensureEditorFor(t, back.active.ActiveTab())
 	if sels := got.Selections(); len(sels) != 1 || sels[0].Start() != at || sels[0].End() != at+3 {
 		t.Fatalf("selections = %+v", sels)
 	}
-	if !slices.Contains(got.Folded(), stateFoldLine-1) {
-		t.Fatalf("folds = %v", got.Folded())
-	}
+	requireFolded(t, got)
 }
 
 func TestRestoredToolTabsComeBackThroughTheirRestorer(t *testing.T) {

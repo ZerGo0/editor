@@ -71,11 +71,11 @@ func (i *Issues) Badge() int {
 	if !i.ready() || side == nil || len(side.sections) == 0 {
 		return 0
 	}
-	first := side.sections[0].data.Get()
-	if !first.loaded {
+	first := side.sections[0].Data.Get()
+	if !first.Loaded {
 		return 0
 	}
-	return first.total
+	return first.Total
 }
 
 func (i *Issues) SetSettings(s Settings) {
@@ -151,6 +151,7 @@ func (i *Issues) refresh() {
 		i.Connect()
 		return
 	}
+	i.ReconnectIfRemoteChanged(i.local, i.repo)
 	i.markStale()
 }
 
@@ -170,7 +171,7 @@ func (i *Issues) allKnownIssues() []github.Issue {
 	}
 	if side := i.side.Peek(); side != nil {
 		for _, s := range side.all() {
-			for _, issue := range s.data.Peek().items {
+			for _, issue := range s.Data.Peek().Items {
 				add(issue)
 			}
 		}

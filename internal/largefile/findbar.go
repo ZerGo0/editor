@@ -29,17 +29,24 @@ type finder struct {
 	query     *ui.Signal[string]
 	input     ui.Element
 	status    string
+	miss      findKey
 	seq       uint64
 	cancel    context.CancelFunc
 }
 
+type findKey struct {
+	query     string
+	matchCase bool
+	version   uint64
+}
+
 type findResult struct {
-	seq     uint64
-	version uint64
-	start   int64
-	end     int64
-	found   bool
-	err     error
+	seq   uint64
+	key   findKey
+	start int64
+	end   int64
+	found bool
+	err   error
 }
 
 func (s *State) openFind() {
@@ -72,6 +79,7 @@ func (s *State) closeFind() {
 	s.stopSearch()
 	s.find.open.Set(false)
 	s.find.status = ""
+	s.find.miss = findKey{}
 	s.area.Focus()
 }
 
@@ -129,14 +137,20 @@ func (s *State) findBar() {
 			mounted = true
 		})
 		ui.Row().Style(style.Height(token.ControlHeight.Px()), style.Align(style.Center), style.Gap(token.GapTight.Px()), style.NoShrink(true)).Children(func() {
-			findwidget.PreviousMatch.Render(nil).OnClick(func() { s.searchNow(true) })
-			findwidget.NextMatch.Render(nil).OnClick(func() { s.searchNow(false) })
+			findwidget.PreviousMatch.Render(s.noMatches).OnClick(func() { s.searchNow(true) })
+			findwidget.NextMatch.Render(s.noMatches).OnClick(func() { s.searchNow(false) })
 			findwidget.Close.Render(nil).OnClick(func() {
 				s.closeFind()
 				s.changed()
 			})
 		})
 	})
+}
+
+func (s *State) noMatches() bool {
+	s.revision().Get()
+	query := s.find.query.Get()
+	return query == "" || s.find.miss == findKey{query: query, matchCase: s.matchCase().Get(), version: s.Doc.Version()}
 }
 
 func (s *State) search(backward bool) {
@@ -162,8 +176,8 @@ func (s *State) search(backward bool) {
 	if backward {
 		from = a
 	}
-	req := findResult{seq: s.find.seq, version: s.Doc.Version()}
 	doc, win, matchCase := s.Doc, s.win, s.matchCase().Peek()
+	req := findResult{seq: s.find.seq, key: findKey{query: s.find.query.Peek(), matchCase: matchCase, version: doc.Version()}}
 	applog.Go(func() {
 		r := req
 		r.start, r.end, r.found, r.err = doc.Find(ctx, from, query, matchCase, backward)
@@ -190,7 +204,8 @@ func (s *State) applyFound(r findResult) {
 		s.find.status = r.err.Error()
 	case !r.found:
 		s.find.status = statusNone
-	case r.version != s.Doc.Version():
+		s.find.miss = r.key
+	case r.key.version != s.Doc.Version():
 		s.find.status = statusChanged
 	default:
 		s.find.status = ""

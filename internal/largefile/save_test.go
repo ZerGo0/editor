@@ -64,9 +64,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	if d.Modified() {
 		t.Fatal("modified after save")
 	}
-	if _, _, ok := d.Undo(); ok {
-		t.Fatal("undo history kept across a rebase")
-	}
+	waitIndexed(t, d)
 	checkModel(t, rng, d, model)
 	d.Insert(0, "again\n")
 	model = append([]byte("again\n"), model...)

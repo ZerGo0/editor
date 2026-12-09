@@ -101,7 +101,7 @@ func TestSVGPreviewRendersAndReportsErrors(t *testing.T) {
 	fx.text.Set(svgSample)
 	fx.tt.Frame()
 	fx.tt.Advance(3 * previewDebounce)
-	settle(t, fx.h, fx.tt, func() bool { return p.pic.Peek() != nil && p.err.Peek() == nil })
+	settleDecoded(t, fx.h, fx.tt, p)
 }
 
 func TestSVGPreviewEmptyText(t *testing.T) {

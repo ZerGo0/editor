@@ -158,6 +158,51 @@ func TestInvalidInputStaysInlineAndKeepsTheDraft(t *testing.T) {
 	}
 }
 
+func TestClearedFieldDoesNotHintAValueThatIsNotSaved(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newSettingsBed(t, wideViewWidth)
+	v.apply(v.Store.Set(settings.FontSize, 20))
+	tt.Frame()
+	tt.Frame()
+	in, _ := controlFor(tt, "Font Size")
+	tt.ClickAt(in.Bounds.Center())
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Enter a whole number.") {
+		t.Fatalf("no inline error for the empty field: %v", tt.Texts())
+	}
+	in, _ = controlFor(tt, "Font Size")
+	if in.Placeholder != "20" {
+		t.Errorf("the empty field hints %q while 20 is saved", in.Placeholder)
+	}
+}
+
+func TestInvalidDraftDoesNotSurviveReopening(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	v, tt := newSettingsBed(t, wideViewWidth)
+	in, _ := controlFor(tt, "Line Height")
+	tt.ClickAt(in.Bounds.Center())
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("2,5")
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !tt.HasText("Enter a number.") {
+		t.Fatalf("no inline error: %v", tt.Texts())
+	}
+	tt.Close()
+	reopened := ui.NewTester(v.View, wideViewWidth, testViewHeight)
+	reopened.Frame()
+	reopened.Frame()
+	if reopened.HasText("Enter a number.") {
+		t.Errorf("the draft outlived the closed view: %v", v.drafts.Peek())
+	}
+}
+
 func TestEscapeClearsTheInlineError(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)

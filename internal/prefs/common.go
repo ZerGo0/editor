@@ -82,9 +82,9 @@ func openJSONButton(label string, width viewWidth, open func()) {
 	})
 }
 
-func problems(errs func() []string) {
+func problems(errs func() []jsonc.Problem, failure func() string) {
 	p := token.Of()
-	shown := ui.NewMemoFunc(errs, slices.Equal[[]string])
+	shown := ui.NewMemoFunc(func() []string { return append(problemTexts(errs()), nonEmpty(failure())...) }, slices.Equal[[]string])
 	ui.Dynamic(func() {
 		texts := shown.Get()
 		if len(texts) == 0 {

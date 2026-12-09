@@ -93,7 +93,7 @@ func (in quickInput) all(sess *everywhere.Session) []entry {
 			out = append(out, fileEntry(r, groupRecentFiles))
 		}
 		if extra := len(recents) - recentLimit; extra > 0 {
-			out = append(out, entry{kind: kindMore, group: groupRecentFiles, tab: TabFiles, label: moreLabel(extra, "recent file", "recent files")})
+			out = append(out, moreEntry(groupRecentFiles, TabFiles, extra, "recent file", "recent files"))
 		}
 		return out
 	}
@@ -102,14 +102,14 @@ func (in quickInput) all(sess *everywhere.Session) []entry {
 		out = append(out, fileEntry(r, groupFiles))
 	}
 	if extra := total - len(files); extra > 0 {
-		out = append(out, entry{kind: kindMore, group: groupFiles, tab: TabFiles, label: moreLabel(extra, "file", "files")})
+		out = append(out, moreEntry(groupFiles, TabFiles, extra, "file", "files"))
 	}
 	actions, total := sess.Actions(in.query, allSectionLimit)
 	for _, r := range actions {
 		out = append(out, actionEntry(r, groupActions))
 	}
 	if extra := total - len(actions); extra > 0 {
-		out = append(out, entry{kind: kindMore, group: groupActions, tab: TabActions, label: moreLabel(extra, "action", "actions")})
+		out = append(out, moreEntry(groupActions, TabActions, extra, "action", "actions"))
 	}
 	return out
 }
@@ -147,10 +147,31 @@ func (in quickInput) files(ctx context.Context, sess *everywhere.Session) []entr
 	return in.fileResults(sess, q)
 }
 
+func splitLineSuffix(q string) (name string, line int, ok bool) {
+	i := strings.LastIndex(q, prefixLine)
+	if i < 0 {
+		return q, 0, false
+	}
+	digits := q[i+len(prefixLine):]
+	name = strings.TrimSpace(q[:i])
+	if name == "" || strings.Trim(digits, "0123456789") != "" {
+		return q, 0, false
+	}
+	if digits == "" {
+		return name, 0, false
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return q, 0, false
+	}
+	return name, max(n-1, 0), true
+}
+
 func (in quickInput) fileResults(sess *everywhere.Session, q string) []entry {
 	if sess == nil {
 		return nil
 	}
+	q, line, hasLine := splitLineSuffix(q)
 	rs, _ := sess.Files(q, filesLimit+1)
 	rs = slices.DeleteFunc(rs, func(r everywhere.Result) bool { return in.current != "" && r.Path == in.current })
 	hasRecent := slices.ContainsFunc(rs, func(r everywhere.Result) bool { return r.Recent })
@@ -165,7 +186,9 @@ func (in quickInput) fileResults(sess *everywhere.Session, q string) []entry {
 		}
 		for _, r := range rs {
 			if r.Recent == wantRecent {
-				out = append(out, fileEntry(r, group))
+				e := fileEntry(r, group)
+				e.line, e.hasPos = line, hasLine
+				out = append(out, e)
 			}
 		}
 	}
@@ -207,10 +230,7 @@ func (in quickInput) line(q string) []entry {
 	if !t.LineOK {
 		return []entry{{kind: kindHint, label: "Type a line number between 1 and " + strconv.Itoa(in.active.lines), query: prefixLine}}
 	}
-	col := 0
-	if t.ColumnOK {
-		col = gotoline.ByteColumn(lines[t.Line-1], t.Column)
-	}
+	col := gotoline.ByteColumn(lines[t.Line-1], t.CaretColumn())
 	return []entry{{kind: kindLine, label: t.Label(0, 0, in.active.lines), path: in.active.path, line: t.Line - 1, col: col, hasPos: true}}
 }
 

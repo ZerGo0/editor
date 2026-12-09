@@ -91,10 +91,11 @@ type fakeHost struct {
 	setting  map[string]any
 	edited   []string
 	revealed []string
+	edits    map[string]string
 }
 
 func newFakeHost(root string) *fakeHost {
-	return &fakeHost{root: root, updates: make(chan func(), 256), views: map[string]string{}, buffers: map[string]*editor.Buffer{}}
+	return &fakeHost{root: root, updates: make(chan func(), 256), views: map[string]string{}, buffers: map[string]*editor.Buffer{}, edits: map[string]string{}}
 }
 
 func (h *fakeHost) RootDir() string      { return h.root }
@@ -113,6 +114,11 @@ func (h *fakeHost) UserDataDir() string            { return h.root }
 func (h *fakeHost) Buffer(p string) *editor.Buffer { return h.buffers[p] }
 
 func (h *fakeHost) OpenView(id, title string, _ func()) { h.views[id] = title }
+
+func (h *fakeHost) OpenViewWith(id, title string, view func(), _, _ bool, edits string) {
+	h.OpenView(id, title, view)
+	h.edits[id] = edits
+}
 
 func (h *fakeHost) Language(string, string) *editor.Language { return nil }
 func (h *fakeHost) ConfigureEditor(*editor.State, string)    {}

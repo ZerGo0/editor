@@ -18,8 +18,8 @@ const (
 func TestSideStateRoundTripsThroughProjectState(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
-	hs.side().all.open.Set(true)
-	hs.side().review.open.Set(false)
+	hs.side().all.Open.Set(true)
+	hs.side().review.Open.Set(false)
 	hs.p.runSearch(savedSearch)
 	snapshot := hs.h.ProjectState().Snapshot()
 
@@ -27,11 +27,11 @@ func TestSideStateRoundTripsThroughProjectState(t *testing.T) {
 	next.h.Project = session.NewMemento(snapshot)
 	next.ready(t)
 	s := next.side()
-	if !s.all.open.Peek() || s.review.open.Peek() {
-		t.Fatalf("all open %v, review open %v", s.all.open.Peek(), s.review.open.Peek())
+	if !s.all.Open.Peek() || s.review.Open.Peek() {
+		t.Fatalf("all open %v, review open %v", s.all.Open.Peek(), s.review.Open.Peek())
 	}
 	search := s.search.Peek()
-	if s.field.Peek() != savedSearch || search == nil || search.query != savedSearch {
+	if s.field.Peek() != savedSearch || search == nil || search.Meta.query != savedSearch {
 		t.Fatalf("search field %q, section %+v", s.field.Peek(), search)
 	}
 }

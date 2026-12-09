@@ -114,6 +114,18 @@ func (s *Session[C]) Connect() {
 	})
 }
 
+func (s *Session[C]) ReconnectIfRemoteChanged(local RemoteLister, repo github.Remote) {
+	applog.Go(func() {
+		remotes, err := local.Remotes(s.Ctx)
+		if err != nil {
+			return
+		}
+		if picked, _, ok := PickRemote(remotes); !ok || picked != repo {
+			s.Post(s.Connect)
+		}
+	})
+}
+
 func Latest[C, R any](s *Session[C], gen *int, fetch func(ctx context.Context) R, apply func(R)) {
 	*gen++
 	current := *gen

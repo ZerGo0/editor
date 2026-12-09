@@ -132,15 +132,16 @@ func (w *Workspace) closeAll(g *layout.Group) {
 }
 
 func (w *Workspace) UnpinActive() {
-	if t := w.active.ActiveTab(); t != nil {
-		w.active.SetPinned(t, false)
-		w.layoutChanged()
-	}
+	w.pinActive(func(*layout.Tab) bool { return false })
 }
 
 func (w *Workspace) TogglePinActive() {
+	w.pinActive(func(t *layout.Tab) bool { return !t.Pinned })
+}
+
+func (w *Workspace) pinActive(pinned func(*layout.Tab) bool) {
 	if t := w.active.ActiveTab(); t != nil {
-		w.active.SetPinned(t, !t.Pinned)
+		w.active.SetPinned(t, pinned(t))
 		w.layoutChanged()
 	}
 }

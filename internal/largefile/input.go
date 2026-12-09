@@ -352,6 +352,7 @@ func (s *State) caretX() float32 {
 
 func (s *State) reveal() {
 	d := s.Doc
+	s.indexNear(s.Caret)
 	ls := lineStartOf(d, s.Caret)
 	rows := s.rows()
 	if ls < s.Top {

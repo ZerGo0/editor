@@ -93,7 +93,7 @@ func TestCreateFailureKeepsForm(t *testing.T) {
 	hs.be.with(func() { hs.be.errs["CreateIssue"] = errBoom })
 	f.title.Set("x")
 	hs.i.submitCreate(f)
-	hs.h.Pump(t, func() bool { return f.busy.Peek() == "" && hs.h.LastError() != "" })
+	hs.h.PumpFailure(t, f.busy)
 	if hs.i.create.Peek() != f {
 		t.Error("form dropped after a failure")
 	}

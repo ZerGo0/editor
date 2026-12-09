@@ -64,7 +64,7 @@ func (p *PRs) Run(id string) bool {
 		p.closeReviewTabs()
 	case ActionCopyLink:
 		if p.requireCurrent() {
-			p.env.CopyText(p.current.Peek().pr.URL)
+			p.env.Copy(p.current.Peek().pr.URL)
 			p.Host.Notify("Copied the pull request link")
 		}
 	case ActionOpenOnGitHub:

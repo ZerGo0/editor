@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/egoist/mygo"
 )
@@ -193,7 +194,7 @@ func askNative(win *mygo.Window, q question) int {
 	if q.destructive {
 		opts.DestructiveButtons = []int{0}
 	}
-	res, err := mygo.Dialog.Message(opts)
+	res, err := desktop.Message(opts)
 	if err != nil || res.Button < 0 || res.Button >= len(buttons) {
 		return noChoice
 	}

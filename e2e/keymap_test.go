@@ -40,7 +40,7 @@ func TestStatusBarPositionOpensGoToLineAndTypingStaysOutOfTheDocument(t *testing
 	t.Parallel()
 	app, win, _ := openProject(t, map[string]string{"a.txt": "alpha\nbeta\ngamma\n"})
 	field := openInEditor(t, app, win, "a.txt")
-	app.Click(win, app.WaitNode(win, "position item", func(n Node) bool { return n.Role == "button" && strings.HasPrefix(n.Label, "Ln 1, Col 1") }), 1)
+	app.Click(win, app.WaitNode(win, "position item", RolePrefix("button", "Ln 1, Col 1")), 1)
 	app.WaitNode(win, "go to line", RoleLabel("dialog", goToLineTitle))
 	app.Type(win, "3")
 	app.Key(win, "Escape")

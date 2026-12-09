@@ -24,16 +24,23 @@ func (h history) Lookup(id string) (action.CommandInfo, bool) {
 
 func (h history) Run(string) {}
 
-func TestNavButtons(t *testing.T) {
-	action.SetCommands(history{"back": {Title: "Go Back", Keys: "⌃-"}, "forward": {Title: "Go Forward", Disabled: true}})
-	t.Cleanup(func() { action.SetCommands(nil) })
+func navBar(after func()) func() {
 	menu := func(m *ui.Menu) { action.Item(m, "main.go", action.ItemOptions{}) }
-	tt := ui.NewTester(func() {
+	return func() {
 		ui.Row().Children(func() {
 			NavButton(icons.ArrowLeft, "back", menu)
 			NavButton(icons.ArrowRight, "forward", menu)
+			if after != nil {
+				after()
+			}
 		})
-	}, testWidth, testHeight)
+	}
+}
+
+func TestNavButtons(t *testing.T) {
+	action.SetCommands(history{"back": {Title: "Go Back", Keys: "⌃-"}, "forward": {Title: "Go Forward", Disabled: true}})
+	t.Cleanup(func() { action.SetCommands(nil) })
+	tt := ui.NewTester(navBar(nil), testWidth, testHeight)
 	back, ok := tt.AccessByRole(ui.RoleButton, "Go Back")
 	if !ok || back.Disabled || back.Description != "Go Back (⌃-)" {
 		t.Fatalf("back = %+v", back)
@@ -46,14 +53,7 @@ func TestNavButtons(t *testing.T) {
 func TestNavButtonsSkipHistoryAnchor(t *testing.T) {
 	action.SetCommands(history{"back": {Title: "Go Back", Disabled: true}, "forward": {Title: "Go Forward", Disabled: true}})
 	t.Cleanup(func() { action.SetCommands(nil) })
-	menu := func(m *ui.Menu) { action.Item(m, "main.go", action.ItemOptions{}) }
-	tt := ui.NewTester(func() {
-		ui.Row().Children(func() {
-			NavButton(icons.ArrowLeft, "back", menu)
-			NavButton(icons.ArrowRight, "forward", menu)
-			ui.Button("Next")
-		})
-	}, testWidth, testHeight)
+	tt := ui.NewTester(navBar(func() { ui.Button("Next") }), testWidth, testHeight)
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Next") {
 		t.Fatal("Tab stops at a hidden history anchor")

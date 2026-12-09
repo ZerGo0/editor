@@ -22,6 +22,7 @@ type virtualTab struct {
 	icon       *ui.SVG
 	close      func()
 	focus      func()
+	edits      string
 }
 
 func isVirtual(p string) bool {

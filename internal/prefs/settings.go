@@ -16,9 +16,10 @@ import (
 	"github.com/ZerGo0/editor/internal/design/field"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/icons"
+	"github.com/ZerGo0/editor/internal/jsonc"
 	"github.com/ZerGo0/editor/internal/settings"
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -144,7 +145,13 @@ func (v *SettingsView) dropDraft(key string) {
 	v.drafts.Set(drafts)
 }
 
+func (v *SettingsView) clearDrafts() {
+	v.drafts.Set(nil)
+	v.err.Set("")
+}
+
 func (v *SettingsView) View() {
+	ui.OnCleanup(v.clearDrafts)
 	root := ui.Column().Style(viewShape)
 	v.width = viewWidth(list.ObserveWidth(root))
 	defs := ui.NewMemoFunc(func() []*settings.Def { return v.visible(v.filter()) }, slices.Equal[[]*settings.Def])
@@ -152,10 +159,7 @@ func (v *SettingsView) View() {
 	root.Children(func() {
 		toolbar(settingsLabel, func() {
 			if v.Folder != nil {
-				action.Segmented("Settings scope", v.scope, []string{"User", "Folder"}, action.SegmentedOptions{}).OnChange(func() {
-					v.drafts.Set(nil)
-					v.err.Set("")
-				})
+				action.Segmented("Settings scope", v.scope, []string{"User", "Folder"}, action.SegmentedOptions{}).OnChange(v.clearDrafts)
 			}
 			ui.Box().Style(growShape).Children(func() {
 				v.search.bind(field.SearchInput(searchLabel, v.query, field.SearchOptions{
@@ -167,7 +171,7 @@ func (v *SettingsView) View() {
 			openJSONButton(settingsJSONOpen, v.width, v.openJSON)
 		})
 		ui.Show(func() bool { return v.store().Broken }, v.brokenBanner, func() {
-			problems(func() []string { return append(problemTexts(v.store().Errors), nonEmpty(v.err.Get())...) })
+			problems(func() []jsonc.Problem { return v.store().Errors }, v.err.Get)
 		})
 		ui.Show(func() bool { return v.width.narrow() && !active() }, v.categoryPicker)
 		ui.Row().Style(bodyShape).Children(func() {
@@ -314,7 +318,7 @@ func (v *SettingsView) row(d *settings.Def) {
 func (v *SettingsView) menu(m *ui.Menu, d *settings.Def, modified bool) {
 	m.Item(resetSetting).Disabled(!modified).OnClick(func() { v.reset(d) })
 	m.Separator()
-	m.Item(copySettingID).OnClick(func() { mygo.Clipboard.WriteText(d.Key) })
+	m.Item(copySettingID).OnClick(func() { desktop.WriteText(d.Key) })
 	m.Item(copySettingJSON).OnClick(func() { v.copyJSON(d) })
 	m.Separator()
 	m.Item(editInJSONLabel).OnClick(v.openJSON)
@@ -326,7 +330,7 @@ func (v *SettingsView) copyJSON(d *settings.Def) {
 		v.err.Set(err.Error())
 		return
 	}
-	mygo.Clipboard.WriteText(strconv.Quote(d.Key) + ": " + string(data))
+	desktop.WriteText(strconv.Quote(d.Key) + ": " + string(data))
 }
 
 func (v *SettingsView) reset(d *settings.Def) {
@@ -390,7 +394,8 @@ func (v *SettingsView) textControl(d *settings.Def, off func() bool) {
 		}
 	}
 	ui.Box().Style(controlShape).Children(func() {
-		in := field.TextInput(d.Title, text, field.InputOptions{ID: "control", Placeholder: defaultHint(d), Error: problem, Disabled: off})
+		in := field.TextInput(d.Title, text, field.InputOptions{ID: "control", Error: problem, Disabled: off})
+		in.Placeholder(func() string { return v.placeholder(d) })
 		in.OnChange(func() { v.setDraft(d.Key, text.Peek()) }).OnSubmit(commit)
 		ui.Watch(in.Focused, func(on, was bool) {
 			switch {
@@ -411,6 +416,13 @@ func (v *SettingsView) apply(err error) {
 	}
 	v.err.Set(msg)
 	v.Refresh()
+}
+
+func (v *SettingsView) placeholder(d *settings.Def) string {
+	if st := v.store(); st.IsSet(d.Key) {
+		return format(st.Value(d.Key))
+	}
+	return defaultHint(d)
 }
 
 func defaultHint(d *settings.Def) string {

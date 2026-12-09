@@ -2,6 +2,7 @@ package prui
 
 import (
 	"github.com/ZerGo0/editor/internal/ghshared"
+	"github.com/ZerGo0/editor/internal/github"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -19,14 +20,14 @@ func (p *PRs) Ready() bool {
 	return !p.Closed() && p.ready()
 }
 
-func (p *PRs) StateView() {
+func (p *PRs) StateView(retry func()) {
 	ui.DynamicOn(func() bool { return !p.Closed() && !p.ready() }, func(show bool) {
 		if show {
-			p.stateView()
+			ghshared.StateView(func() ghshared.StateMessage { return p.StateMessage(p.repo.Host) }, retry).Style(style.Grow(1))
 		}
 	})
 }
 
 func (p *PRs) stateView() {
-	ghshared.StateView(func() ghshared.StateMessage { return p.StateMessage(p.repo.Host) }, p.Connect).Style(style.Grow(1))
+	p.ConnectionPane(func() github.Remote { return p.repo })
 }

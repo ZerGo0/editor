@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/ZerGo0/editor/internal/design/list"
+	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
-	"github.com/ZerGo0/editor/internal/testutil"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -18,7 +18,7 @@ const (
 )
 
 func TestNotificationTitleKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := testutil.NaturalTextWidth(fitTitle)
+	natural := token.TextBody.Width(fitTitle)
 	for _, width := range []int{narrowSideWidth, tightSideWidth} {
 		hs := newHarness(t)
 		hs.be.notifs = NotificationPage{Items: []Notification{{ID: "n1", Title: fitTitle, Number: 3, Reason: "review_requested", Updated: testNow}}}

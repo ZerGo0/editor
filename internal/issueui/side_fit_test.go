@@ -7,7 +7,6 @@ import (
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/github"
-	"github.com/ZerGo0/editor/internal/testutil"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -38,7 +37,7 @@ func fitSide(t *testing.T, width int) *ui.Tester {
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { hs.i.SideView() })
 	}, float32(width), ghtest.SideHeight)
-	hs.h.Pump(t, func() bool { return hs.i.side.Peek().sections[0].data.Peek().loaded })
+	hs.sectionLoaded(t, 0)
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
@@ -46,7 +45,7 @@ func fitSide(t *testing.T, width int) *ui.Tester {
 }
 
 func TestIssueTitleKeepsItsShareInNarrowSideBars(t *testing.T) {
-	natural := testutil.NaturalTextWidth(fitTitle)
+	natural := token.TextBody.Width(fitTitle)
 	for _, width := range []int{narrowSideWidth, tightSideWidth} {
 		tt := fitSide(t, width)
 		title, ok := tt.Find(fitTitle)

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZerGo0/editor/internal/design/action"
 	"github.com/ZerGo0/editor/internal/design/badge"
 	"github.com/ZerGo0/editor/internal/design/detail"
 	"github.com/ZerGo0/editor/internal/design/feedback"
@@ -22,20 +21,6 @@ import (
 )
 
 const editBodyLines = 8
-
-type detailPhase int
-
-const (
-	detailClosed detailPhase = iota
-	detailFailed
-	detailLoading
-	detailShown
-)
-
-type detailKey struct {
-	phase detailPhase
-	err   error
-}
 
 type headerKey struct {
 	title   string
@@ -55,39 +40,27 @@ type workKey struct {
 	item   workItem
 }
 
-func (i *Issues) detailKey(d *issueData) detailKey {
+func (i *Issues) detailKey(d *issueData) ghshared.DetailKey {
 	st := d.st.Get()
 	switch {
-	case i.Closed():
-		return detailKey{phase: detailClosed}
 	case st.err != nil && !st.loaded && st.issue.Number == 0:
-		return detailKey{phase: detailFailed, err: st.err}
+		return ghshared.DetailKey{Phase: ghshared.DetailPhaseFailed, Err: st.err}
 	case st.issue.Number == 0:
-		return detailKey{phase: detailLoading}
+		return ghshared.DetailKey{Phase: ghshared.DetailPhaseLoading}
 	}
-	return detailKey{phase: detailShown}
+	return ghshared.DetailKey{Phase: ghshared.DetailPhaseShown}
 }
 
 func (i *Issues) detailView(d *issueData) {
-	ui.DynamicOn(func() detailKey { return i.detailKey(d) }, func(k detailKey) {
-		if k.phase == detailClosed {
-			return
-		}
-		detail.Page(func() {
-			switch k.phase {
-			case detailFailed:
-				ghshared.DetailLoadFailed(d.number, k.err, func() { i.loadDetail(d) })
-			case detailLoading:
-				ghshared.DetailLoading(d.number)
-			default:
-				ui.Watch(func() bool { st := d.st.Get(); return st.stale && !st.loading }, func(reload, _ bool) {
-					if reload {
-						i.loadDetail(d)
-					}
-				})
-				i.detailHeader(d)
-				detail.Body("Issue", token.PageMaxWidth, func() { i.detailBody(d) })
-			}
+	ui.Show(func() bool { return !i.Closed() }, func() {
+		ghshared.DetailPage(d.number, func() ghshared.DetailKey { return i.detailKey(d) }, func() { i.loadDetail(d) }, func() {
+			ui.Watch(func() bool { st := d.st.Get(); return st.stale && !st.loading }, func(reload, _ bool) {
+				if reload {
+					i.loadDetail(d)
+				}
+			})
+			i.detailHeader(d)
+			detail.Body("Issue", token.PageMaxWidth, func() { i.detailBody(d) })
 		})
 	})
 }
@@ -104,8 +77,7 @@ func (i *Issues) detailHeader(d *issueData) {
 			}
 		}
 		o.Actions = func() {
-			ui.Show(func() bool { return d.st.Get().loading }, func() { feedback.Spinner("Refreshing") })
-			action.IconButton(icons.Refresh, "Refresh", action.IconOptions{ID: "refresh"}).OnClick(func() { i.loadDetail(d) })
+			ghshared.RefreshAction(func() bool { return d.st.Get().loading }, func() { i.loadDetail(d) })
 		}
 		o.Meta = func() { i.detailMeta(d) }
 		o.Toolbar = func() { i.detailActions(d, k.editing) }
@@ -150,12 +122,7 @@ func (i *Issues) detailActions(d *issueData, editing bool) {
 	}
 	i.workingButton(d)
 	ghshared.SmallButton("Open on GitHub", func() bool { return d.st.Get().issue.URL == "" }).OnClick(func() { openExternal(d.st.Peek().issue.URL) })
-	ui.DynamicOn(d.busy.Get, func(status string) {
-		if status != "" {
-			feedback.Spinner(status)
-			ghshared.MutedText(status + "...")
-		}
-	})
+	ghshared.BusyStatus(d.busy.Get)
 }
 
 func (i *Issues) workingButton(d *issueData) {

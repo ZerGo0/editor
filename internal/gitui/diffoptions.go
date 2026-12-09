@@ -2,7 +2,6 @@ package gitui
 
 import (
 	"github.com/ZerGo0/editor/internal/design/action"
-	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/token"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/git/diffmode"
@@ -37,6 +36,7 @@ var inlineModes = []struct {
 func (g *Git) initDiffViews() {
 	g.diffOpts.version = ui.NewSignal(0)
 	g.caret.rev = ui.NewSignal(0)
+	g.caret.entries = map[string]*blameEntry{}
 	g.baseRev = ui.NewSignal(0)
 	g.change = newChangeState()
 	g.rebase = newRebaseState()
@@ -132,13 +132,8 @@ func diffModeControls(engine func() *diffmode.Engine) {
 	action.Select("Ignore Whitespace", diffmode.Session.Whitespace, options, action.SelectOptions{ID: "diff-whitespace"})
 	action.Checkbox("Show Moved Code", diffmode.Session.ShowMoves, action.ChoiceOptions{ID: "diff-show-moves"}).Style(s.MinHeight(token.HitTargetMin.Px()))
 	ui.DynamicOn(engine, func(e *diffmode.Engine) {
-		if e == nil {
-			return
+		if e != nil {
+			diffmode.Status(e)
 		}
-		p := token.Of()
-		ui.Show(e.Busy, func() { feedback.Spinner("Comparing") })
-		ui.Show(func() bool { return e.Notice() != "" }, func() {
-			token.TextLabel.Apply(ui.Text(e.Notice)).Style(s.TextColor(p.Severity.Warning), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		})
 	})
 }

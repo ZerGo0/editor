@@ -428,6 +428,10 @@ func RoleLabel(role, label string) func(Node) bool {
 	return func(n Node) bool { return n.Role == role && n.Label == label }
 }
 
+func RolePrefix(role, prefix string) func(Node) bool {
+	return func(n Node) bool { return n.Role == role && strings.HasPrefix(n.Label, prefix) }
+}
+
 func FieldValue(label, value string) func(Node) bool {
 	return func(n Node) bool { return n.Role == "textField" && n.Label == label && n.Value == value }
 }

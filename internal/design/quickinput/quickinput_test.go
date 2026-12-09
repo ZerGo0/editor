@@ -20,6 +20,10 @@ func static(items []Item) func() []Item {
 	return func() []Item { return items }
 }
 
+func viewSingleFile(onClose func()) {
+	View("Go to File", NewState(), static([]Item{{Label: "a.go"}}), Options{OnClose: onClose})
+}
+
 func TestKeyboard(t *testing.T) {
 	items := []Item{{Label: "a.go"}, {Label: "b.go"}, {Label: "c.go"}}
 	accepted, alt, closed := none, false, false
@@ -177,9 +181,7 @@ func TestLongLabelWithoutDescriptionIsNotCappedAtHalfThePanel(t *testing.T) {
 
 func TestClosesWhenTheWindowDeactivates(t *testing.T) {
 	closed := false
-	tt := ui.NewTester(func() {
-		View("Go to File", NewState(), static([]Item{{Label: "a.go"}}), Options{OnClose: func() { closed = true }})
-	}, testWidth, testHeight)
+	tt := ui.NewTester(func() { viewSingleFile(func() { closed = true }) }, testWidth, testHeight)
 	tt.Frame()
 	tt.SetWindowActive(false)
 	tt.Frame()
@@ -194,9 +196,7 @@ func TestFocusMovesInAtOnceAndReturnsToTheOpener(t *testing.T) {
 	open := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
 		ui.TextInputBase(text).Label(fieldLabel)
-		ui.Show(open, func() {
-			View("Go to File", NewState(), static([]Item{{Label: "a.go"}}), Options{OnClose: func() { open.Set(false) }})
-		})
+		ui.Show(open, func() { viewSingleFile(func() { open.Set(false) }) })
 	}, testWidth, testHeight)
 	tt.Frame()
 	notes, _ := tt.AccessNamed(fieldLabel)

@@ -37,14 +37,6 @@ func button(label string, disabled func() bool, onClick func()) ui.Element {
 	return action.Button(label, action.ButtonOptions{Disabled: disabled}).OnClick(onClick)
 }
 
-func primaryButton(label string, disabled func() bool, onClick func()) ui.Element {
-	return action.Button(label, action.ButtonOptions{Variant: action.Primary, Disabled: disabled}).OnClick(onClick)
-}
-
-func smallButton(label string, disabled func() bool, onClick func()) ui.Element {
-	return action.Button(label, action.ButtonOptions{Small: true, Disabled: disabled}).OnClick(onClick)
-}
-
 func iconButton(label string, svg *ui.SVG, disabled func() bool, onClick func(), keys ...string) ui.Element {
 	opts := action.IconOptions{Disabled: disabled}
 	if len(keys) > 0 {
@@ -56,7 +48,7 @@ func iconButton(label string, svg *ui.SVG, disabled func() bool, onClick func(),
 func dialogButtons(cancel func(), label string, disabled func() bool, ok func()) {
 	dialog.Actions(func() {
 		button(cancelLabel, nil, cancel)
-		primaryButton(label, disabled, ok)
+		action.Button(label, action.ButtonOptions{Variant: action.Primary, Disabled: disabled}).OnClick(ok)
 	})
 }
 
@@ -86,7 +78,7 @@ func changedFileItem(rel string, code byte, open func(preview, focus bool)) list
 		Git:           gitStatus(code),
 		Strike:        code == codeDeleted,
 		Tooltip:       rel + " \u2022 " + statusName(code),
-		Leading:       func() { icons.FileIcon(name, false, false, token.IconSize.Px()) },
+		Leading:       icons.FileLeading(name, false, false),
 		OnClick:       func() { open(true, false) },
 		OnDoubleClick: func() { open(false, true) },
 	}

@@ -32,6 +32,7 @@ type blameState struct {
 	loading    bool
 	err        error
 	gen        int
+	version    uint64
 	prevMenu   func(m *ui.Menu)
 	prevGutter func(line int)
 }
@@ -92,11 +93,20 @@ func (g *Git) reblameAll() {
 	}
 }
 
+func (g *Git) reblameChanged() {
+	for _, b := range g.blames {
+		if b.st.Buffer.Version() != b.version {
+			g.runBlame(b)
+		}
+	}
+}
+
 func (g *Git) runBlame(b *blameState) {
 	if !g.ready() {
 		return
 	}
 	b.gen++
+	b.version = b.st.Buffer.Version()
 	gen, r, rel := b.gen, g.repo, b.rel
 	contents := []byte(b.st.Buffer.String())
 	b.loading, b.err = true, nil

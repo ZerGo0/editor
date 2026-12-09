@@ -218,13 +218,13 @@ func (v *View) treeItem(r treeRow) list.Item {
 			return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: r.open, Strong: true, Tooltip: r.name, OnClick: toggle}
 		}
 		return list.Item{Label: r.name, Depth: r.depth, Branch: true, Open: r.open, Tooltip: r.path,
-			Leading: func() { icons.FileIcon(path.Base(r.path), true, r.open, token.IconSize.Px()) },
+			Leading: icons.FileLeading(path.Base(r.path), true, r.open),
 			OnClick: toggle}
 	}
 	e := &v.entries[r.entry]
 	it := list.Item{
 		Label: r.name, Depth: r.depth, Git: e.Status, Tooltip: e.Path, Muted: r.muted,
-		Leading: func() { icons.FileIcon(r.name, false, false, token.IconSize.Px()) }, LeadingWidth: token.IconSize.Px(),
+		Leading: icons.FileLeading(r.name, false, false), LeadingWidth: token.IconSize.Px(),
 		OnClick: func() { v.Reveal(e.Key) },
 	}
 	if e.Adds != CountUnknown {

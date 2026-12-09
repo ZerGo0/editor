@@ -24,13 +24,15 @@ func sashAnchor(rows bool, before func() float32) ui.Element {
 	size := token.SashSize.Px()
 	anchor := ui.Box().Style(sashLayer)
 	if rows {
-		return anchor.Style(s.Height(size), s.Width(s.Fill), s.Margin(func() s.Edges {
-			b := before()
-			return s.Pad(-b, 0, b-size, 0)
-		}))
+		anchor.Style(s.Height(size), s.Width(s.Fill))
+	} else {
+		anchor.Style(s.Width(size), s.Height(s.Fill))
 	}
-	return anchor.Style(s.Width(size), s.Height(s.Fill), s.Margin(func() s.Edges {
+	return anchor.Style(s.Margin(func() s.Edges {
 		b := before()
+		if rows {
+			return s.Pad(-b, 0, b-size, 0)
+		}
 		return s.Pad(0, b-size, 0, -b)
 	}))
 }

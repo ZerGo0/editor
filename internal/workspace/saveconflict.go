@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/ZerGo0/editor/internal/applog"
+	"github.com/ZerGo0/editor/internal/desktop"
 	"github.com/ZerGo0/editor/internal/document"
 	"github.com/egoist/mygo"
 )
@@ -62,7 +63,7 @@ func (w *Workspace) confirmRecreate(docs []*document.Document, next func()) {
 		message = fmt.Sprintf("%d files were deleted from disk.", len(gone))
 	}
 	applog.Go(func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := desktop.Message(mygo.MessageOptions{
 			Parent:       w.win,
 			Type:         mygo.MessageWarning,
 			Message:      message,
@@ -89,7 +90,7 @@ func (w *Workspace) confirmChanged(docs []*document.Document, save func()) {
 	}
 	first := conflicts[0]
 	applog.Go(func() {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		res, err := desktop.Message(mygo.MessageOptions{
 			Parent:             w.win,
 			Type:               mygo.MessageWarning,
 			Message:            message,

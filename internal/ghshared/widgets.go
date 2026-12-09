@@ -6,6 +6,7 @@ import (
 	"github.com/ZerGo0/editor/internal/design/feedback"
 	"github.com/ZerGo0/editor/internal/design/list"
 	"github.com/ZerGo0/editor/internal/design/token"
+	"github.com/ZerGo0/editor/internal/icons"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -61,13 +62,22 @@ func ToggleSectionWithArrows(open *ui.Signal[bool], k ui.KeyEvent) bool {
 	return true
 }
 
-func CreateFooter(busy, blocked func() string) ui.Element {
+func RefreshAction(loading func() bool, reload func()) {
+	ui.Show(loading, func() { feedback.Spinner("Refreshing") })
+	action.IconButton(icons.Refresh, "Refresh", action.IconOptions{ID: "refresh"}).OnClick(reload)
+}
+
+func BusyStatus(busy func() string) {
 	ui.DynamicOn(busy, func(status string) {
 		if status != "" {
 			feedback.Spinner(status)
 			MutedText(status + "...")
 		}
 	})
+}
+
+func CreateFooter(busy, blocked func() string) ui.Element {
+	BusyStatus(busy)
 	ui.Show(func() bool { return blocked() != "" }, func() { MutedText(blocked) })
 	return action.Button("Create", action.ButtonOptions{Variant: action.Primary, Disabled: func() bool { return blocked() != "" || busy() != "" }})
 }

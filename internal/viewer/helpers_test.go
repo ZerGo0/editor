@@ -82,6 +82,16 @@ func (f *fakeHost) drain() {
 	}
 }
 
+func settleSized(t *testing.T, h *fakeHost, tt *ui.Tester, p *imagePane) {
+	t.Helper()
+	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.view.Peek().Width > 0 })
+}
+
+func settleDecoded(t *testing.T, h *fakeHost, tt *ui.Tester, p *imagePane) {
+	t.Helper()
+	settle(t, h, tt, func() bool { return p.pic.Peek() != nil && p.err.Peek() == nil })
+}
+
 func settle(t *testing.T, h *fakeHost, tt *ui.Tester, done func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(settleTimeout)

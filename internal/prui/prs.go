@@ -158,15 +158,16 @@ func (p *PRs) refresh() {
 		p.Connect()
 		return
 	}
+	p.ReconnectIfRemoteChanged(p.local, p.repo)
 	p.refreshed.Set(p.env.Now())
 	for _, s := range p.side.Peek().sections() {
-		s.update(func(d *sectionData) { d.stale = true })
+		s.Update(func(d *sectionData) { d.Stale = true })
 	}
 	for _, d := range p.details {
 		d.stale = true
 		d.touch()
 	}
-	p.updateNotifs(func(ns *notifState) { ns.fetchedAt = time.Time{} })
+	p.updateNotifs((*notifState).expire)
 	p.readBranch(p.refreshCurrent)
 }
 

@@ -11,11 +11,18 @@ import (
 	"github.com/ZerGo0/editor/internal/ghshared/ghtest"
 	"github.com/ZerGo0/editor/internal/git"
 	"github.com/ZerGo0/editor/internal/github"
+	"github.com/ZerGo0/editor/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
 func sideTester(p *PRs) *ui.Tester {
 	return ghtest.SideTester(p.SideActions, p.SideView, p.Overlay)
+}
+
+func stateGateTester(p *PRs) *ui.Tester {
+	return ui.NewTester(func() {
+		ui.Show(p.Ready, func() { ui.Text("sections") }, func() { p.StateView(p.Connect) })
+	}, ghtest.SideWidth, ghtest.SideHeight)
 }
 
 func TestConnectionErrorShowsRetry(t *testing.T) {
@@ -51,14 +58,14 @@ func TestSideViewSections(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Current Branch", "feature", "Waiting for My Review", "Assigned to Me", "Created by Me", "All Open", "Fix the widget", "#12", "alice", "3h ago", "Review me please", "#31")
 	if got := hs.be.Count("List:assigned") + hs.be.Count("List:created") + hs.be.Count("List:all"); got != 0 {
 		t.Errorf("collapsed sections loaded %d times", got)
 	}
 	ghtest.MustClick(t, tt, "All Open")
-	hs.h.Pump(t, func() bool { return hs.side().all.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().all.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Everything open")
 	if hs.be.Count("List:all") != 1 {
@@ -91,10 +98,10 @@ func TestPRRowShowsDraftAndChecks(t *testing.T) {
 	hs.ready(t)
 	hs.p.setCheck(31, checkFailure)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Draft", "Draft work")
-	mustBeTracked(t, tt)
+	testutil.MustBeTracked(t, tt)
 	if _, ok := tt.AccessNamed("Draft work, #31 by alice, Checks failed"); !ok {
 		t.Error("the check state is not part of the row name")
 	}
@@ -110,18 +117,18 @@ func TestLoadMorePagesSection(t *testing.T) {
 	hs.be.listPages = map[int][]github.PullRequest{2: {testPR(500, "Second page row")}}
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
-	if !hs.side().review.get().more {
+	if !hs.side().review.Data.Peek().More {
 		t.Fatal("a full page must offer more")
 	}
-	hs.side().review.update(func(d *sectionData) { d.items = d.items[:3] })
-	hs.side().current.open.Set(false)
+	hs.side().review.Update(func(d *sectionData) { d.Items = d.Items[:3] })
+	hs.side().current.Open.Set(false)
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Load more")
-	hs.h.Pump(t, func() bool { return !hs.side().review.get().loading })
+	hs.h.Pump(t, func() bool { return !hs.side().review.Data.Peek().Loading })
 	tt.Frame()
-	if n := len(hs.side().review.get().items); n != 4 {
+	if n := len(hs.side().review.Data.Peek().Items); n != 4 {
 		t.Errorf("items after paging: %d", n)
 	}
 }
@@ -131,12 +138,12 @@ func TestSectionErrorHasRetry(t *testing.T) {
 	hs.be.errs["List:review"] = errors.New("github: connection reset")
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().err != nil })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Err != nil })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Connection reset.", "Retry")
 	hs.be.clearErr("List:review")
 	ghtest.MustClick(t, tt, "Retry")
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Review me please")
 }
@@ -146,7 +153,7 @@ func TestEmptySectionSaysWhatToDo(t *testing.T) {
 	hs.be.lists["review"] = nil
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "No pull requests")
 }
@@ -183,7 +190,7 @@ func TestSearchSection(t *testing.T) {
 	ghtest.MustClick(t, tt, "Search pull requests")
 	tt.Type("is:open label:bug")
 	tt.Key(0, ui.KeyEnter)
-	hs.h.Pump(t, func() bool { return hs.side().search.Peek() != nil && hs.side().search.Peek().get().loaded })
+	hs.searchLoaded(t)
 	tt.Frame()
 	ghtest.MustHaveText(t, tt, "Search Results", "Bug hunt")
 	hs.p.runSearch("")
@@ -197,11 +204,32 @@ func TestRefreshMarksStaleAndReloadsOpenSections(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	ghtest.MustClick(t, tt, "Refresh")
-	hs.h.Pump(t, func() bool { return hs.be.Count("List:review") == 2 && !hs.side().review.get().loading })
+	hs.h.Pump(t, func() bool { return hs.be.Count("List:review") == 2 && !hs.side().review.Data.Peek().Loading })
 	if hs.be.Count("List:assigned") != 0 {
 		t.Error("refresh loaded a collapsed section")
+	}
+}
+
+func TestRefreshReconnectsWhenRemoteIsRemoved(t *testing.T) {
+	t.Parallel()
+	hs := newHarness(t)
+	hs.ready(t)
+	hs.local.remotes = nil
+	hs.p.refresh()
+	hs.h.Pump(t, func() bool { return hs.p.Phase() == ghshared.PhaseNoRemote })
+}
+
+func TestRefreshKeepsConnectionWhenRemoteIsUnchanged(t *testing.T) {
+	t.Parallel()
+	hs := newHarness(t)
+	hs.ready(t)
+	gen := hs.p.ConnGen
+	hs.p.refresh()
+	hs.h.Drain()
+	if hs.p.ConnGen != gen {
+		t.Error("refresh reconnected with an unchanged remote")
 	}
 }
 
@@ -337,7 +365,7 @@ func TestSideListEnterActivatesSelectedRow(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Review me please")
 	before := len(hs.h.Opened)
@@ -353,12 +381,12 @@ func TestHeaderDoubleClickTogglesOnceAndEnterToggles(t *testing.T) {
 	tt := sideTester(hs.p)
 	ghtest.MustClick(t, tt, "Assigned to Me")
 	ghtest.MustClick(t, tt, "Assigned to Me")
-	if !hs.side().assigned.open.Peek() {
+	if !hs.side().assigned.Open.Peek() {
 		t.Error("a double click toggled the section twice")
 	}
 	tt.Advance(2 * time.Second)
 	tt.Key(0, ui.KeyEnter)
-	if hs.side().assigned.open.Peek() {
+	if hs.side().assigned.Open.Peek() {
 		t.Error("Enter did not toggle the selected header")
 	}
 }
@@ -367,18 +395,14 @@ func TestStateViewGatesTheWholeGitHubView(t *testing.T) {
 	hs := newHarness(t)
 	hs.token = github.ErrNotLoggedIn
 	hs.start(t)
-	tt := ui.NewTester(func() {
-		ui.Show(hs.p.Ready, func() { ui.Text("sections") }, hs.p.StateView)
-	}, ghtest.SideWidth, ghtest.SideHeight)
+	tt := stateGateTester(hs.p)
 	ghtest.MustHaveText(t, tt, "Sign in to GitHub", "Copy Command")
 	if tt.HasText("sections") {
 		t.Error("sections drawn behind the view-level state")
 	}
 	ready := newHarness(t)
 	ready.ready(t)
-	rt := ui.NewTester(func() {
-		ui.Show(ready.p.Ready, func() { ui.Text("sections") }, ready.p.StateView)
-	}, ghtest.SideWidth, ghtest.SideHeight)
+	rt := stateGateTester(ready.p)
 	ghtest.MustHaveText(t, rt, "sections")
 }
 
@@ -386,18 +410,18 @@ func TestHeaderRowsOpenAndCloseWithArrowKeys(t *testing.T) {
 	hs := newHarness(t)
 	hs.ready(t)
 	tt := sideTester(hs.p)
-	hs.h.Pump(t, func() bool { return hs.side().review.get().loaded })
+	hs.h.Pump(t, func() bool { return hs.side().review.Data.Peek().Loaded })
 	tt.Frame()
 	ghtest.MustClick(t, tt, "Assigned to Me")
-	if !hs.side().assigned.open.Peek() {
+	if !hs.side().assigned.Open.Peek() {
 		t.Fatal("click did not open the section")
 	}
 	tt.Key(0, ui.KeyLeft)
-	if hs.side().assigned.open.Peek() {
+	if hs.side().assigned.Open.Peek() {
 		t.Error("Left did not close the section")
 	}
 	tt.Key(0, ui.KeyRight)
-	if !hs.side().assigned.open.Peek() {
+	if !hs.side().assigned.Open.Peek() {
 		t.Error("Right did not open the section")
 	}
 }

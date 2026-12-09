@@ -62,8 +62,10 @@ type patchTab struct {
 }
 
 func newPatchTab(g *Git, id, title string, view *multidiff.View) *patchTab {
+	placeholder := g.newDiffView()
+	placeholder.SetEntries(placeholderEntries())
 	return &patchTab{
-		g: g, id: id, view: view,
+		g: g, id: id, view: view, placeholder: placeholder,
 		title:   ui.NewSignal(title),
 		items:   ui.NewSignalFunc[[]patchItem](nil, nil),
 		loaded:  ui.NewSignal(false),
@@ -92,7 +94,7 @@ func (g *Git) openPatchTabWith(id, title string, load func(ctx context.Context, 
 		t.view.Focus()
 	}
 	t.reload()
-	g.openView(id, title, t.render, o.preview, o.focus)
+	g.openView(id, title, t.render, o.preview, o.focus, "")
 }
 
 func (g *Git) patchTabFor(id, title string) *patchTab {
@@ -307,7 +309,7 @@ func (t *patchTab) fileEntry(r repo, it patchItem) multidiff.Entry {
 	}
 	e.Mount = func(d *editor.DiffState, eng *diffmode.Engine) {
 		g.followDiffOptions(d)
-		ui.Watch(func() bool { return ops.enabled() && !eng.Filtered() }, func(on, _ bool) {
+		ui.Watch(func() bool { return !eng.Filtered() && ops.enabled() }, func(on, _ bool) {
 			d.HunkActions = on
 			d.Refresh()
 		})

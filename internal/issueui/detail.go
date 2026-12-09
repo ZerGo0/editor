@@ -239,7 +239,7 @@ func (i *Issues) editIssue(d *issueData, edit github.IssueEdit, status, failure 
 
 func (i *Issues) markListsStale() {
 	for _, s := range ui.Untrack(i.side.Peek().all) {
-		s.update(func(d *sectionData) { d.stale = true })
+		s.Update(func(d *sectionData) { d.Stale = true })
 	}
 }
 

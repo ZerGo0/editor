@@ -2,6 +2,7 @@ package gitui
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,8 @@ const (
 	moreActions     = "More Actions"
 	noMatches       = "No matching results"
 )
+
+var commitHash = regexp.MustCompile("^[0-9a-fA-F]{4,64}$")
 
 type pickItem struct {
 	label       string
@@ -99,9 +102,10 @@ func (g *Git) openCheckout(detached bool) {
 		pick:        func(e branchEntry) { g.checkoutEntry(e, detached) },
 	}
 	if detached {
-		spec.title, spec.placeholder = checkoutDetachedTitle, "Select a branch to checkout in detached mode"
+		spec.title, spec.placeholder = checkoutDetachedTitle, "Select a branch or enter a commit hash to checkout in detached mode"
 		spec.query.kinds = []branchKind{kindLocal, kindRemote}
 		spec.actionsPage = false
+		spec.commands = g.detachCommands
 	} else {
 		spec.commands = g.checkoutCommands
 	}
@@ -114,6 +118,13 @@ func (g *Git) checkoutCommands(text string) []popupCommand {
 		{label: "Create new branch from...", icon: icons.Plus, run: func() { g.pickBranchFrom(text) }},
 		{label: "Checkout detached...", icon: icons.Commit, run: func() { g.openCheckout(true) }},
 	}
+}
+
+func (g *Git) detachCommands(text string) []popupCommand {
+	if !commitHash.MatchString(text) {
+		return nil
+	}
+	return []popupCommand{{label: "Checkout " + text, icon: icons.Commit, run: func() { g.checkoutRef(text, true) }}}
 }
 
 func (g *Git) openBranchPicker(title string, pick func(ref string), choices ...string) {
