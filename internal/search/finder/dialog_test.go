@@ -228,6 +228,27 @@ func TestTextTabFindsMatchesWithToggles(t *testing.T) {
 	}
 }
 
+func TestLongerTextQueryFindsFilesAddedSinceTheLastSearch(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"})
+	f.open(TabText, "")
+	f.type_("alp")
+	if got := f.labels(); len(got) != 1 {
+		t.Fatalf("matches %v", got)
+	}
+	f.type_("h")
+	if got := f.labels(); len(got) != 1 {
+		t.Fatalf("matches after a longer query %v", got)
+	}
+	f.writeProjectFile("c.txt", "alphabet\n")
+	f.reindex()
+	f.dialog.IndexChanged()
+	f.settle()
+	f.type_("a")
+	if got := f.labels(); len(got) != 2 {
+		t.Fatalf("matches after a new file %v", got)
+	}
+}
+
 func TestTextMatchOpensAtItsPosition(t *testing.T) {
 	f := newFixture(t, demoProject)
 	f.open(TabText, "")

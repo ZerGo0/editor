@@ -1,6 +1,7 @@
 package finder
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -53,6 +54,20 @@ type textRun struct {
 	matcher   *textsearch.Matcher
 	pattern   string
 	version   int
+	running   textScope
+	found     []string
+	done      *textFiles
+}
+
+type textScope struct {
+	root, directory, include, exclude          string
+	matchCase, smartCase, ignoreFiles, project bool
+}
+
+type textFiles struct {
+	scope   textScope
+	pattern string
+	paths   []string
 }
 
 func (r *textRun) stop() {
@@ -82,8 +97,13 @@ func (r *textRun) clear() {
 	r.version++
 }
 
+func (r *textRun) forget() {
+	r.done = nil
+}
+
 func (r *textRun) reset() {
 	r.stop()
+	r.forget()
 	if r.files != nil || r.err != "" || r.matcher != nil {
 		r.clear()
 	}
@@ -114,11 +134,23 @@ func patternMessage(err error) string {
 	return err.Error()
 }
 
-func (r *textRun) compile(req textRequest) (*textsearch.Matcher, error) {
+func (r *textRun) excludes(req textRequest) []string {
 	excludes := slices.Clone(req.Exclude)
 	if !req.NonProject {
 		excludes = append(excludes, r.env.excludePatterns()...)
 	}
+	return excludes
+}
+
+func (r *textRun) scope(req textRequest) textScope {
+	return textScope{
+		root: r.root(), directory: req.Directory, include: strings.Join(req.Include, "\x00"), exclude: strings.Join(r.excludes(req), "\x00"),
+		matchCase: req.MatchCase, smartCase: r.env.smartCase(), ignoreFiles: r.env.useIgnoreFiles(), project: !req.NonProject,
+	}
+}
+
+func (r *textRun) compile(req textRequest) (*textsearch.Matcher, error) {
+	excludes := r.excludes(req)
 	return textsearch.Compile(textsearch.Query{
 		Pattern:   req.Pattern,
 		MatchCase: req.MatchCase,
@@ -166,7 +198,12 @@ func (r *textRun) start(req textRequest) {
 	r.searching, r.fresh, r.err = true, true, ""
 	r.changed()
 	opts := textsearch.Options{Root: r.root(), Overlay: textsearch.SnapshotOverlay(r.overlay()), Limit: limit}
-	source := r.fileSource(m, req)
+	scope := r.scope(req)
+	source, ok := r.narrowed(scope, req)
+	if !ok {
+		source = r.fileSource(m, req)
+	}
+	r.running, r.found = scope, nil
 	applog.Go(func() {
 		opts.Files, opts.Rels = source(ctx)
 		stats, err := textsearch.Search(ctx, m, opts, func(fr textsearch.FileResult) { r.enqueue(gen, fr) })
@@ -177,15 +214,33 @@ func (r *textRun) start(req textRequest) {
 	})
 }
 
-func (r *textRun) fileSource(m *textsearch.Matcher, req textRequest) func(ctx context.Context) (files, rels []string) {
-	root := r.root()
-	dir := root
-	if req.Directory != "" {
-		dir = req.Directory
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(root, dir)
+func (r *textRun) searchDir(req textRequest) string {
+	if req.Directory == "" || filepath.IsAbs(req.Directory) {
+		return cmp.Or(req.Directory, r.root())
+	}
+	return filepath.Join(r.root(), req.Directory)
+}
+
+func (r *textRun) narrowed(scope textScope, req textRequest) (func(ctx context.Context) (files, rels []string), bool) {
+	prev := r.done
+	if prev == nil || prev.scope != scope || req.Regex || req.WholeWord || strings.ContainsAny(req.Pattern, "\r\n") || !strings.Contains(req.Pattern, prev.pattern) {
+		return nil, false
+	}
+	dir := r.searchDir(req)
+	files := slices.Clone(prev.paths)
+	for _, p := range r.env.openFiles() {
+		if fsutil.Within(dir, p) {
+			files = append(files, p)
 		}
 	}
+	slices.Sort(files)
+	files = slices.Compact(files)
+	return func(context.Context) ([]string, []string) { return files, nil }, true
+}
+
+func (r *textRun) fileSource(m *textsearch.Matcher, req textRequest) func(ctx context.Context) (files, rels []string) {
+	root := r.root()
+	dir := r.searchDir(req)
 	inDir := func(paths []string) []string {
 		return slices.DeleteFunc(paths, func(p string) bool { return !fsutil.Within(dir, p) })
 	}
@@ -253,6 +308,7 @@ func (r *textRun) flush(gen int) {
 	slices.SortFunc(batch, func(a, b textsearch.FileResult) int { return strings.Compare(a.Path, b.Path) })
 	for _, fr := range batch {
 		r.files = append(r.files, NewFileNode(fr.Path, relTo(r.root(), fr.Path), fr.Matches))
+		r.found = append(r.found, fr.Path)
 		r.total += len(fr.Matches)
 	}
 	r.recycle(batch)
@@ -280,6 +336,11 @@ func (r *textRun) finish(gen int, stats textsearch.Stats) {
 	}
 	r.replaceIfFresh()
 	r.searching, r.truncated = false, stats.Truncated
+	r.done = nil
+	if !stats.Truncated {
+		r.done = &textFiles{scope: r.running, pattern: r.pattern, paths: r.found}
+	}
+	r.found = nil
 	r.version++
 	r.changed()
 }

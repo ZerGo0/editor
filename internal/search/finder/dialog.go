@@ -216,12 +216,14 @@ func (d *Dialog) inputsChanged(v, prev searchInputs) {
 }
 
 func (d *Dialog) IndexChanged() {
+	d.text.forget()
 	if d.open.Peek() {
 		d.refresh()
 	}
 }
 
 func (d *Dialog) Changed() {
+	d.text.forget()
 	if d.open.Peek() && d.Tab() != TabActions {
 		d.refresh()
 	}
