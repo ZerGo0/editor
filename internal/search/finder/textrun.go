@@ -62,6 +62,7 @@ type textRun struct {
 type textScope struct {
 	root, directory, include, exclude          string
 	matchCase, smartCase, ignoreFiles, project bool
+	wholeWord, regex                           bool
 }
 
 type textFiles struct {
@@ -146,6 +147,7 @@ func (r *textRun) scope(req textRequest) textScope {
 	return textScope{
 		root: r.root(), directory: req.Directory, include: strings.Join(req.Include, "\x00"), exclude: strings.Join(r.excludes(req), "\x00"),
 		matchCase: req.MatchCase, smartCase: r.env.smartCase(), ignoreFiles: r.env.useIgnoreFiles(), project: !req.NonProject,
+		wholeWord: req.WholeWord, regex: req.Regex,
 	}
 }
 

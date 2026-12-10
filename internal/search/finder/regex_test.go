@@ -27,6 +27,21 @@ func TestInvalidRegexClearsThePreviousResults(t *testing.T) {
 	}
 }
 
+func TestTurningWholeWordOffSearchesEveryFileAgain(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.go": "fun x\n", "b.go": "func y\n"})
+	f.open(TabText, "")
+	f.click("Match Whole Word")
+	f.setQuery("fun")
+	if got := f.labels(); len(got) != 1 {
+		t.Fatalf("whole word found %v (groups %v), want only a.go", got, f.groups())
+	}
+	f.click("Match Whole Word")
+	f.settle()
+	if got := f.labels(); len(got) != 2 {
+		t.Fatalf("without whole word found %v, want a.go and b.go", got)
+	}
+}
+
 func TestEmptyStateKeepsItsWidthWithRegexOn(t *testing.T) {
 	for _, regex := range []bool{false, true} {
 		f := newFixture(t, demoProject)
