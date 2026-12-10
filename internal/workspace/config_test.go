@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"math"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -22,6 +24,34 @@ func TestZoomLevelScalesLikeVSCode(t *testing.T) {
 		if got := float64(w.zoom()); math.Abs(got-want) > tolerance {
 			t.Errorf("zoom at level %d = %v, want %v", level, got, want)
 		}
+	}
+}
+
+func TestEditMenuCommandShowsItsEdit(t *testing.T) {
+	const kept, cut = "keep this line", "cut this line"
+	root := t.TempDir()
+	testutil.WriteFiles(t, root, map[string]string{"a.txt": kept + "\n" + cut + "\n"})
+	w := newTestWorkspace(t, root, newTestEnv(t), session.Project{})
+	tt := ui.NewTester(w.View, testWideW, testViewH)
+	tt.Frame()
+	tab, _ := openTab(t, w, filepath.Join(root, "a.txt"))
+	w.focusTab.Set(tab)
+	tt.Frame()
+	tt.Frame()
+	start := len(kept) + 1
+	tab.Editor.Select(start, start+len(cut))
+	tt.Frame()
+	before := tt.Image()
+	if !tt.Command("cut") {
+		t.Fatal("the editor did not take the Cut command")
+	}
+	w.runPendingUpdates()
+	tt.Frame()
+	if got := tab.Editor.Buffer.String(); got != kept+"\n\n" {
+		t.Fatalf("text after Cut = %q", got)
+	}
+	if bytes.Equal(tt.Image().Pix, before.Pix) {
+		t.Fatal("the editor still shows the text it cut")
 	}
 }
 

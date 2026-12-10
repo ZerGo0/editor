@@ -26,15 +26,15 @@ func pressKeys(s state, names []string) error {
 	if len(names) == 0 {
 		return fmt.Errorf("key needs at least one key, as Cmd+X")
 	}
-	keys := make([]keyPress, len(names))
-	for i, name := range names {
-		k, err := parseKey(name)
-		if err != nil {
-			return err
-		}
-		keys[i] = k
-	}
 	return driven(s, func(p *poster) error {
+		keys := make([]keyPress, len(names))
+		for i, name := range names {
+			k, err := p.parseKey(name)
+			if err != nil {
+				return err
+			}
+			keys[i] = k
+		}
 		for i, k := range keys {
 			if err := measure(s, names[i], func() { p.key(k) }); err != nil {
 				return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/ebitengine/purego"
@@ -21,6 +22,8 @@ const (
 	keyHold                   = 10 * time.Millisecond
 	anyKeyCode         uint16 = 0
 	hidEventTap        uint32 = 0
+	charKeyCodes       uint16 = 64
+	maxKeyChars               = 4
 )
 
 type keyPress struct {
@@ -41,15 +44,7 @@ var namedKeys = map[string]uint16{
 	"f9": 101, "f10": 109, "f11": 103, "f12": 111,
 }
 
-var charKeys = map[rune]uint16{
-	'a': 0, 's': 1, 'd': 2, 'f': 3, 'h': 4, 'g': 5, 'z': 6, 'x': 7, 'c': 8, 'v': 9, 'b': 11, 'q': 12,
-	'w': 13, 'e': 14, 'r': 15, 'y': 16, 't': 17, '1': 18, '2': 19, '3': 20, '4': 21, '6': 22, '5': 23,
-	'=': 24, '9': 25, '7': 26, '-': 27, '8': 28, '0': 29, ']': 30, 'o': 31, 'u': 32, '[': 33, 'i': 34,
-	'p': 35, 'l': 37, 'j': 38, '\'': 39, 'k': 40, ';': 41, '\\': 42, ',': 43, '/': 44, 'n': 45, 'm': 46,
-	'.': 47, '`': 50,
-}
-
-func parseKey(name string) (keyPress, error) {
+func (p *poster) parseKey(name string) (keyPress, error) {
 	parts := strings.Split(name, "+")
 	var k keyPress
 	for _, mod := range parts[:len(parts)-1] {
@@ -66,7 +61,7 @@ func parseKey(name string) (keyPress, error) {
 	}
 	r := []rune(strings.ToLower(last))
 	if len(r) == 1 {
-		if code, ok := charKeys[r[0]]; ok {
+		if code, ok := p.chars[r[0]]; ok {
 			k.code = code
 			return k, nil
 		}
@@ -75,7 +70,9 @@ func parseKey(name string) (keyPress, error) {
 }
 
 type poster struct {
+	chars      map[rune]uint16
 	create     func(source uintptr, code uint16, down bool) uintptr
+	getUnicode func(event uintptr, max uint64, length *uint64, chars *uint16)
 	setFlags   func(event uintptr, flags uint64)
 	setUnicode func(event uintptr, length uint64, chars *uint16)
 	post       func(tap uint32, event uintptr)
@@ -97,7 +94,28 @@ func newPoster() (*poster, error) {
 	purego.RegisterLibFunc(&p.setUnicode, cg, "CGEventKeyboardSetUnicodeString")
 	purego.RegisterLibFunc(&p.post, cg, "CGEventPost")
 	purego.RegisterLibFunc(&p.release, cf, "CFRelease")
+	purego.RegisterLibFunc(&p.getUnicode, cg, "CGEventKeyboardGetUnicodeString")
+	p.chars = p.layoutChars()
 	return p, nil
+}
+
+func (p *poster) layoutChars() map[rune]uint16 {
+	chars := map[rune]uint16{}
+	for code := range charKeyCodes {
+		ev := p.create(0, code, true)
+		var n uint64
+		var buf [maxKeyChars]uint16
+		p.getUnicode(ev, maxKeyChars, &n, &buf[0])
+		p.release(ev)
+		if n != 1 {
+			continue
+		}
+		r := unicode.ToLower(rune(buf[0]))
+		if _, ok := chars[r]; !ok {
+			chars[r] = code
+		}
+	}
+	return chars
 }
 
 func (p *poster) send(code uint16, flags uint64, char rune, down bool) {
