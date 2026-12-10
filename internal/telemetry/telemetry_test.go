@@ -76,6 +76,9 @@ func TestCollectWritesOneMetricsLineWithFramesAndProcess(t *testing.T) {
 	f.FrameStarted()
 	f.Input(ui.InputEvent{Kind: ui.InputKeyUp})
 	f.Painted()
+	f.FrameStarted()
+	f.Input(ui.InputEvent{Kind: ui.InputCommand, Text: "cut"})
+	f.Painted()
 	Collect()
 
 	lines := readLines(t, filepath.Join(dir, MetricsFile))
@@ -83,8 +86,8 @@ func TestCollectWritesOneMetricsLineWithFramesAndProcess(t *testing.T) {
 		t.Fatalf("metrics has %d lines, want 1", len(lines))
 	}
 	counts := histogramCounts(t, lines[0])
-	if counts["editor.frame.duration"] != 2 || counts["editor.input.latency"] != 1 {
-		t.Fatalf("histogram counts = %v, want 2 frames and 1 input", counts)
+	if counts["editor.frame.duration"] != 3 || counts["editor.input.latency"] != 2 {
+		t.Fatalf("histogram counts = %v, want 3 frames and 2 inputs", counts)
 	}
 	for _, name := range []string{"editor.process.cpu.time", "editor.process.memory.peak_rss", "editor.go.heap", "editor.disk.written"} {
 		if !strings.Contains(lines[0], name) {

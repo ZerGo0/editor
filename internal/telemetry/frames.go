@@ -54,7 +54,7 @@ func (f *FrameClock) Painted() {
 
 func showsInput(k ui.InputKind) bool {
 	switch k {
-	case ui.InputKeyDown, ui.InputText, ui.InputPointerDown:
+	case ui.InputKeyDown, ui.InputText, ui.InputCommand, ui.InputPointerDown:
 		return true
 	}
 	return false
