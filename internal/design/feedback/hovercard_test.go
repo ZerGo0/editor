@@ -1,6 +1,8 @@
 package feedback
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,5 +35,35 @@ func TestHoverCardHiddenUntilHover(t *testing.T) {
 	}
 	if card.X < row.X+row.W || card.Y < row.Y {
 		t.Fatalf("card at %v is not beside the row at %v", card, row)
+	}
+}
+
+func TestHoverCardShowsOnlyTheHoveredCard(t *testing.T) {
+	rows := []string{"Fix layout", "Add tests", "Bump version"}
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			for _, label := range rows {
+				HoverCard(ui.Text(label), label, func() { ui.Text("Card " + label) })
+			}
+		})
+	}, testWidth, testHeight)
+	cards := func() []string {
+		return slices.DeleteFunc(tt.Texts(), func(s string) bool { return !strings.HasPrefix(s, "Card ") })
+	}
+	for _, label := range rows {
+		row, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("texts = %v", tt.Texts())
+		}
+		tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
+		tt.Advance(pastTipDelay)
+		if got := cards(); !slices.Equal(got, []string{"Card " + label}) {
+			t.Fatalf("hovering %q shows cards %v, want only its own", label, got)
+		}
+	}
+	tt.MoveTo(ui.Point{X: testWidth - 1, Y: testHeight - 1})
+	tt.Advance(pastTipDelay)
+	if got := cards(); len(got) != 0 {
+		t.Fatalf("cards %v stay after the pointer left the rows", got)
 	}
 }

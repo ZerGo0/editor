@@ -16,9 +16,25 @@ var (
 func HoverCard[V ui.StringValue](anchor ui.Element, text V, body func()) {
 	p := token.Of()
 	look := s.Of(hoverCardShape, s.Background(p.Layer.Widget), s.BorderColor(p.Border.Widget), s.TextColor(p.Text.Primary), token.ElevationPopover.Attr(p))
-	ui.TooltipBase(anchor, text, func(tip ui.Element) {
-		// TECHDEBT: MyGo tips always open above their anchor, so the tip stays empty and the card is attached beside the anchor while the tip shows; draw the card in the tip once MyGo has a tip placement.
-		ui.Box().AccessHidden(true)
+	c := ui.Current()
+	open := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	anchor.Description(text).OnHover(func(in bool) {
+		stop()
+		if in {
+			cancel = c.After(token.TooltipDelay, func() { open.Set(true) })
+			return
+		}
+		open.Set(false)
+	})
+	ui.OnCleanup(stop)
+	ui.Show(open, func() {
 		ui.AttachTo(anchor, hoverCardPlace, func(panel ui.Element) {
 			panel.Style(look).Role(ui.RoleTooltip).IgnoreInput(true)
 			ui.Column().Style(hoverCardBody).Children(body)
