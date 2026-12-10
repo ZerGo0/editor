@@ -24,6 +24,7 @@ const (
 	githubURLEnv   = "EDITOR_E2E_GITHUB_URL"
 	githubTokenEnv = "EDITOR_E2E_GITHUB_TOKEN"
 	dialogsEnv     = "EDITOR_E2E_DIALOGS"
+	nativeEnv      = "EDITOR_E2E_NATIVE"
 	acceptDialogs  = "accept"
 	trashDirName   = "e2e-trash"
 	logsDirName    = "logs"
@@ -45,7 +46,10 @@ func e2eOptions() app.Options {
 	if trashRoot == "" {
 		trashRoot = os.TempDir()
 	}
-	desktop.SetHeadless(desktop.Headless{AcceptDialogs: os.Getenv(dialogsEnv) == acceptDialogs, TrashDir: filepath.Join(trashRoot, trashDirName)})
-	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
-	return app.Options{Hidden: true, ShowUnfocused: os.Getenv(unfocusedEnv) != "", Transparent: os.Getenv(transparentEnv) != "", DiscardOnClose: true, NoBackups: dir == "", NoMenuAccelerators: true, PickedPaths: filepath.SplitList(os.Getenv(pickedEnv))}
+	native := os.Getenv(nativeEnv) != ""
+	if !native {
+		desktop.SetHeadless(desktop.Headless{AcceptDialogs: os.Getenv(dialogsEnv) == acceptDialogs, TrashDir: filepath.Join(trashRoot, trashDirName)})
+		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	}
+	return app.Options{Hidden: !native, ShowUnfocused: os.Getenv(unfocusedEnv) != "", Transparent: os.Getenv(transparentEnv) != "", DiscardOnClose: true, NoBackups: dir == "", NoMenuAccelerators: !native, PickedPaths: filepath.SplitList(os.Getenv(pickedEnv))}
 }

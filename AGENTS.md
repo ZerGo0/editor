@@ -24,6 +24,14 @@ Read [docs/design.md](docs/design.md) before you change UI, and load the `design
 - Do not hide findings: do not weaken a check, add an exclusion, or move code only to escape a check.
 - Consolidate SlopO duplicate clusters that the change introduces. Move callers to the one canonical implementation, with no forwarding aliases, and delete modules that become empty. Add a cluster hash to `.quality-gates/slopo.ignore.txt` only with a comment that gives the reason why a merge is unsafe or makes ownership worse.
 
+## Drive the real app
+
+- `go run -tags e2e ./e2e/drive start <folder> [file]` builds the E2E app and starts an isolated instance (temporary user data) with a visible window, real menus and the real clipboard. It prints the automation socket and the log, which has a `mygo: frame` line for each frame.
+- `go run -tags e2e ./e2e/drive key Cmd+X` and `type <text>` send real macOS key events through the menu key equivalents, as a person does, and print the time to the next frame. They bring the instance to the front for the run and need Accessibility access for the terminal. `stop` ends the instance.
+- Read and act on the UI with `go tool mygo-automation open --socket <socket>`, then `snapshot -i`, `press`, `fill`, `key`, `screenshot` (`go tool mygo-automation skills` gives the guide).
+- `start -headless` hides the window and fakes the clipboard and dialogs (they answer Cancel; set `EDITOR_E2E_DIALOGS=accept` to accept them); drive it only through `mygo-automation`. Set `EDITOR_DRIVE_NAME` to run several instances side by side, with `--session <name>` on `mygo-automation`.
+- `kill -USR1 <pid>` writes profiles to `profiles/` in the user data logs folder of the instance.
+
 ## Diagnose the installed app
 
 - The installed app logs to `~/Library/Logs/Editor/` (`editor.log`, `crash.log`). The dev profile logs to `~/Library/Logs/Editor Dev/`.
