@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/design/pane"
@@ -103,6 +104,7 @@ type Workspace struct {
 	statusHidden   *ui.Signal[map[string]bool]
 	indents        map[string]indentOverride
 	symbols        map[string]*symbolEntry
+	analysisTimer  *time.Timer
 	git            *gitui.Git
 	prs            *prui.PRs
 	issues         *issueui.Issues
@@ -115,7 +117,7 @@ type Workspace struct {
 	hot            hotExitState
 	outside        map[string]context.CancelFunc
 	ec             editorConfigState
-	brackets       bracketState
+	brackets       map[*editor.State]*bracketScan
 	unicode        unicodeState
 	peek           peekState
 	toasts         toastState
@@ -217,6 +219,9 @@ func (w *Workspace) Close() {
 	}
 	if w.ignored.timer != nil {
 		w.ignored.timer.Stop()
+	}
+	if w.analysisTimer != nil {
+		w.analysisTimer.Stop()
 	}
 	if w.git != nil {
 		w.git.Close()

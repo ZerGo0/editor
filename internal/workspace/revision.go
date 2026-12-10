@@ -93,13 +93,12 @@ func (w *Workspace) afterChange() {
 		if t := g.ActiveTab(); t != nil && t.Editor != nil {
 			w.applyDiffBase(t)
 			w.decorateCode(t)
-			w.scanSymbols(t)
 			w.bindDefinition(t.Editor)
 		}
 	}
 	w.syncEdited()
 	w.syncTitle()
-	w.updateProblems()
+	w.analyzeSoon()
 	w.syncGoToLine()
 	w.trackNavigation()
 	w.autoSave(w.focusedTab)

@@ -153,7 +153,7 @@ func (w *Workspace) dropUnused() {
 		}
 	}
 	w.dropPendingBackups(open)
-	w.dropUnusedBrackets(open)
+	w.dropUnusedBrackets()
 	w.dropUnusedEditorConfig(open)
 	w.dropUnusedWrapping(open)
 	w.dropUnusedViews(open)

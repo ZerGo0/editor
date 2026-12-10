@@ -2,9 +2,7 @@ package workspace
 
 import (
 	"log"
-	"math"
 	"slices"
-	"sort"
 
 	"github.com/ZerGo0/editor/internal/applog"
 	"github.com/ZerGo0/editor/internal/bracketcolor"
@@ -20,29 +18,28 @@ const (
 	bracketMaxBytes = 2 << 20
 )
 
-type bracketState struct {
-	scans map[string]*bracketScan
-	views map[*editor.State]bracketView
-}
-
 type bracketScan struct {
-	version  uint64
-	lang     *editor.Language
 	running  bool
+	scanned  bracketWindow
+	shown    bracketWindow
+	dark     bool
 	brackets []bracketcolor.Bracket
 }
 
-type bracketView struct {
+type bracketWindow struct {
 	version  uint64
 	lang     *editor.Language
 	from, to int
-	dark     bool
+}
+
+func (b bracketWindow) covers(want bracketWindow, first, last int) bool {
+	return b.version == want.version && b.lang == want.lang && first >= b.from && last <= b.to
 }
 
 func isBracketColor(r editor.Replacement) bool { return r.Content == nil }
 
 func (w *Workspace) initBrackets() {
-	w.brackets = bracketState{scans: map[string]*bracketScan{}, views: map[*editor.State]bracketView{}}
+	w.brackets = map[*editor.State]*bracketScan{}
 }
 
 func bracketPalette(p *token.Palette) []s.Color {
@@ -54,43 +51,34 @@ func (w *Workspace) colorBrackets(tab *layout.Tab) ([]editor.Replacement, bool) 
 	buf := st.Buffer
 	lang := buf.Language()
 	if !w.settings.Bool(settings.BracketColors) || !bracketcolor.Supports(lang) || buf.Len() > bracketMaxBytes {
-		if _, ok := w.brackets.views[st]; ok {
-			delete(w.brackets.views, st)
+		if _, ok := w.brackets[st]; ok {
+			delete(w.brackets, st)
 			return nil, true
 		}
 		return nil, false
 	}
-	scan := w.brackets.scans[tab.Path]
+	scan := w.brackets[st]
 	if scan == nil {
 		scan = &bracketScan{}
-		w.brackets.scans[tab.Path] = scan
+		w.brackets[st] = scan
 	}
-	version := buf.Version()
-	if scan.version != version || scan.lang != lang || scan.brackets == nil {
-		w.startBracketScan(scan, buf, lang)
-		if scan.version != version || scan.lang != lang {
+	first, last := st.VisibleLines()
+	want := bracketWindow{version: buf.Version(), lang: lang}
+	if !scan.scanned.covers(want, first, last) {
+		want.from, want.to = max(0, first-bracketMargin), last+bracketMargin
+		w.startBracketScan(scan, buf, want)
+		if !scan.scanned.covers(want, first, last) {
 			return nil, false
 		}
 	}
-	first, last := st.VisibleLines()
 	t := token.Of()
-	v, ok := w.brackets.views[st]
-	if ok && v.version == version && v.lang == lang && v.dark == t.Dark && first >= v.from && last <= v.to {
+	if scan.shown == scan.scanned && scan.dark == t.Dark {
 		return nil, false
 	}
-	v = bracketView{version: version, lang: lang, dark: t.Dark, from: max(0, first-bracketMargin), to: last + bracketMargin}
-	w.brackets.views[st] = v
-	start := buf.Offset(editor.Pos{Line: v.from})
-	end := math.MaxInt
-	if v.to+1 < buf.LineCount() {
-		end = buf.Offset(editor.Pos{Line: v.to + 1})
-	}
+	scan.shown, scan.dark = scan.scanned, t.Dark
 	colors := bracketPalette(t)
-	bs := scan.brackets
-	i := sort.Search(len(bs), func(i int) bool { return bs[i].Offset >= start })
-	var rs []editor.Replacement
-	for ; i < len(bs) && bs[i].Offset < end; i++ {
-		b := bs[i]
+	rs := make([]editor.Replacement, 0, len(scan.brackets))
+	for _, b := range scan.brackets {
 		color := t.Severity.Error
 		if !b.Unexpected {
 			color = colors[b.Depth%len(colors)]
@@ -100,54 +88,46 @@ func (w *Workspace) colorBrackets(tab *layout.Tab) ([]editor.Replacement, bool) 
 	return rs, true
 }
 
-func (w *Workspace) startBracketScan(scan *bracketScan, buf *editor.Buffer, lang *editor.Language) {
+func (w *Workspace) startBracketScan(scan *bracketScan, buf *editor.Buffer, want bracketWindow) {
 	if scan.running {
 		return
 	}
 	snap := buf.Snapshot()
 	if w.win == nil {
-		bs, err := bracketcolor.Scan(w.ctx, snap, lang)
-		w.bracketsScanned(scan, snap.Version(), lang, bs, err)
+		bs, err := bracketcolor.Scan(w.ctx, snap, want.lang, want.from, want.to)
+		w.bracketsScanned(scan, want, bs, err)
 		return
 	}
 	scan.running = true
 	applog.Go(func() {
-		bs, err := bracketcolor.Scan(w.ctx, snap, lang)
+		bs, err := bracketcolor.Scan(w.ctx, snap, want.lang, want.from, want.to)
 		w.updateQuietly(func() bool {
 			scan.running = false
-			return w.bracketsScanned(scan, snap.Version(), lang, bs, err)
+			return w.bracketsScanned(scan, want, bs, err) || buf.Version() != want.version
 		})
 	})
 }
 
-func (w *Workspace) bracketsScanned(scan *bracketScan, version uint64, lang *editor.Language, bs []bracketcolor.Bracket, err error) bool {
+func (w *Workspace) bracketsScanned(scan *bracketScan, done bracketWindow, bs []bracketcolor.Bracket, err error) bool {
 	if err != nil {
 		if w.ctx.Err() == nil {
 			log.Printf("bracket colors: %v", err)
 		}
 		return false
 	}
-	if bs == nil {
-		bs = []bracketcolor.Bracket{}
-	}
 	changed := !slices.Equal(scan.brackets, bs)
-	scan.version, scan.lang, scan.brackets = version, lang, bs
+	scan.scanned, scan.brackets = done, bs
 	return changed
 }
 
-func (w *Workspace) dropUnusedBrackets(open map[string]bool) {
-	for p := range w.brackets.scans {
-		if !open[p] {
-			delete(w.brackets.scans, p)
-		}
-	}
+func (w *Workspace) dropUnusedBrackets() {
 	editors := map[*editor.State]bool{}
 	for _, t := range w.tabs() {
 		editors[t.Editor] = true
 	}
-	for st := range w.brackets.views {
+	for st := range w.brackets {
 		if !editors[st] {
-			delete(w.brackets.views, st)
+			delete(w.brackets, st)
 		}
 	}
 	for st := range w.unicode.views {

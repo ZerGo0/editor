@@ -529,8 +529,10 @@ func (s *goScan) word(i int) int {
 	return s.emit(end, goIdentKind(w))
 }
 
+func changesInUpper(r rune) bool { return unicode.ToUpper(r) != r }
+
 func goIdentKind(w string) editor.TokenKind {
-	if len(w) > 1 && w == strings.ToUpper(w) {
+	if len(w) > 1 && strings.IndexFunc(w, changesInUpper) < 0 {
 		return editor.TokenConstant
 	}
 	return editor.TokenVariable
