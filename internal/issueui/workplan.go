@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ZerGo0/editor/internal/ghshared"
 	"github.com/ZerGo0/editor/internal/git"
@@ -47,7 +48,7 @@ func (p workPlan) start(ctx context.Context, issue github.Issue) (startOutcome, 
 		}
 	}
 	name := branchName(p.settings.IssueBranchTitle, p.vars(issue))
-	warnings, err := p.ensureBranch(ctx, name, issue.Number, p.settings.LinkBranchOnGitHub)
+	name, warnings, err := p.ensureBranch(ctx, name, issue.Number, p.settings.LinkBranchOnGitHub)
 	out.warnings = append(out.warnings, warnings...)
 	if err != nil {
 		return out, err
@@ -60,30 +61,47 @@ func (p workPlan) start(ctx context.Context, issue github.Issue) (startOutcome, 
 	return out, nil
 }
 
-func (p workPlan) ensureBranch(ctx context.Context, name string, number int, link bool) ([]string, error) {
+func (p workPlan) ensureBranch(ctx context.Context, name string, number int, link bool) (string, []string, error) {
 	status, err := p.local.Status(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read Git status: %w", err)
+		return name, nil, fmt.Errorf("read Git status: %w", err)
 	}
-	if status.Branch == name {
-		return nil, nil
+	if strings.EqualFold(status.Branch, name) {
+		return status.Branch, nil, nil
 	}
 	branches, err := p.local.Branches(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list branches: %w", err)
+		return name, nil, fmt.Errorf("list branches: %w", err)
 	}
-	remoteName := p.remote + "/" + name
-	localExists := slices.ContainsFunc(branches, func(b git.Branch) bool { return !b.Remote && b.Name == name })
-	remoteExists := slices.ContainsFunc(branches, func(b git.Branch) bool { return b.Remote && b.Name == remoteName })
-	switch {
-	case localExists:
-		return nil, wrap("check out "+name, p.local.Checkout(ctx, name, false))
-	case remoteExists:
-		return nil, wrap("check out "+remoteName, p.local.CheckoutNewTracking(ctx, remoteName))
-	case link:
-		return p.linkedBranch(ctx, name, remoteName, number, status.OID)
+	if existing, ok := findBranch(branches, name, false); ok {
+		return existing, nil, wrap("check out "+existing, p.local.Checkout(ctx, existing, false))
 	}
-	return nil, wrap("create branch "+name, p.local.CreateBranch(ctx, name, "", true))
+	remotePrefix := p.remote + "/"
+	remoteName := remotePrefix + name
+	if existing, ok := findBranch(branches, remoteName, true); ok {
+		return existing[len(remotePrefix):], nil, wrap("check out "+existing, p.local.CheckoutNewTracking(ctx, existing))
+	}
+	if link {
+		warnings, err := p.linkedBranch(ctx, name, remoteName, number, status.OID)
+		return name, warnings, err
+	}
+	return name, nil, wrap("create branch "+name, p.local.CreateBranch(ctx, name, "", true))
+}
+
+func findBranch(branches []git.Branch, name string, remote bool) (string, bool) {
+	found := ""
+	for _, b := range branches {
+		if b.Remote != remote {
+			continue
+		}
+		if b.Name == name {
+			return name, true
+		}
+		if found == "" && strings.EqualFold(b.Name, name) {
+			found = b.Name
+		}
+	}
+	return found, found != ""
 }
 
 func (p workPlan) linkedBranch(ctx context.Context, name, remoteName string, number int, head string) ([]string, error) {

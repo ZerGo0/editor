@@ -189,9 +189,11 @@ func (i *Issues) continueWorking(item workItem) {
 	}
 	plan := i.plan(item.Base)
 	i.Act(i.working.busy, fmt.Sprintf("Continuing work on #%d", item.Number), fmt.Sprintf("Cannot continue working on #%d", item.Number), func(ctx context.Context) (func(), error) {
-		if _, err := plan.ensureBranch(ctx, item.Branch, item.Number, false); err != nil {
+		branch, _, err := plan.ensureBranch(ctx, item.Branch, item.Number, false)
+		if err != nil {
 			return nil, err
 		}
+		item.Branch = branch
 		return func() {
 			i.updateWork(func(w *workState) { w.activate(item) })
 			i.Host.Notify(fmt.Sprintf("Working on #%d in branch %s", item.Number, item.Branch))

@@ -42,12 +42,12 @@ func TestSanitizeBranch(t *testing.T) {
 }
 
 func TestBranchName(t *testing.T) {
-	v := templateVars{User: "me", Owner: "acme", Repo: "widgets", Number: 42, Title: "Crash on Start!"}
+	v := templateVars{User: "Me", Owner: "Acme", Repo: "widgets", Number: 42, Title: "Crash on Start!"}
 	tests := []struct{ tpl, want string }{
 		{defaultBranchTitle, "me/issue42"},
 		{"${user}/${issueNumber}-${issueTitle}", "me/42-crash-on-start"},
 		{"${user}/${sanitizedIssueTitle}", "me/crash-on-start"},
-		{"feature/${owner}-${repository}-${issueNumber}", "feature/acme-widgets-42"},
+		{"feature/${owner}-${repository}-${issueNumber}", "feature/Acme-widgets-42"},
 		{"${unknown}/x", "${unknown}/x"},
 		{"${issueTitle}", "crash-on-start"},
 	}
@@ -63,11 +63,11 @@ func TestBranchName(t *testing.T) {
 }
 
 func TestCommitMessage(t *testing.T) {
-	v := templateVars{User: "me", Number: 42, Title: "Crash on Start!"}
+	v := templateVars{User: "Me", Number: 42, Title: "Crash on Start!"}
 	if got := commitMessage(defaultCommitTemplate, v); got != "Crash on Start!\nFixes #42" {
 		t.Errorf("default = %q", got)
 	}
-	if got := commitMessage("${issueNumberLabel}: ${sanitizedIssueTitle} by ${user}", v); got != "#42: crash-on-start by me" {
+	if got := commitMessage("${issueNumberLabel}: ${sanitizedIssueTitle} by ${user}", v); got != "#42: crash-on-start by Me" {
 		t.Errorf("custom = %q", got)
 	}
 }

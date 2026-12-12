@@ -56,6 +56,7 @@ func (v templateVars) values(titleValue string) map[string]string {
 }
 
 func branchName(tpl string, v templateVars) string {
+	v.User = strings.ToLower(v.User)
 	name := sanitizeBranch(expandTemplate(tpl, v.values(sanitizeTitle(v.Title))))
 	if name == "" {
 		return fallbackBranchFmt + strconv.Itoa(v.Number)

@@ -172,6 +172,43 @@ func TestStartWorkingChecksOutExistingBranches(t *testing.T) {
 	}
 }
 
+func TestStartWorkingReusesBranchWithOtherCase(t *testing.T) {
+	tests := []struct {
+		name, current, wantCall string
+		branches                []git.Branch
+	}{
+		{name: "local", wantCall: "Checkout:Me/issue5", branches: []git.Branch{{Name: "Me/issue5"}}},
+		{name: "exact match first", wantCall: "Checkout:me/issue5", branches: []git.Branch{{Name: "Me/issue5"}, {Name: "me/issue5"}}},
+		{name: "remote", wantCall: "CheckoutNewTracking:origin/Me/issue5", branches: []git.Branch{{Name: "origin/Me/issue5", Remote: true}}},
+		{name: "current", current: "Me/issue5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hs := newHarness(t)
+			hs.readyWithIssue(t)
+			hs.local.branches = append(hs.local.branches, tt.branches...)
+			if tt.current != "" {
+				hs.local.status.Branch = tt.current
+			}
+			hs.startIssue(t, issueNumber)
+			calls := hs.local.called()
+			if tt.wantCall != "" && !slices.Contains(calls, tt.wantCall) {
+				t.Errorf("git calls %v, want %q", calls, tt.wantCall)
+			}
+			if slices.Contains(calls, "CreateBranch:me/issue5::true") {
+				t.Errorf("created a second branch: %v", calls)
+			}
+			want := "Me/issue5"
+			if tt.wantCall == "Checkout:me/issue5" {
+				want = "me/issue5"
+			}
+			if active := hs.i.work.Peek().Active; active == nil || active.Branch != want {
+				t.Errorf("active %+v, want branch %q", active, want)
+			}
+		})
+	}
+}
+
 func TestStartWorkingLinkedBranch(t *testing.T) {
 	hs := newHarness(t)
 	hs.readyWithIssue(t)
