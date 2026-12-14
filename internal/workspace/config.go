@@ -39,6 +39,9 @@ func Zoom(level int) float32 {
 
 func (w *Workspace) configure(st *editor.State, path string) {
 	w.ConfigureEditor(st, path)
+	if w.windowActive != nil && !w.windowActive.Peek() {
+		st.CursorShape = editor.CursorNone
+	}
 	st.OnInput = func(ev editor.InputEvent) bool {
 		return w.editorPointer(st, ev) || w.editorInput(ev) || w.keepEscapeFocus(st, ev)
 	}
@@ -62,16 +65,25 @@ func (w *Workspace) bindDefinition(st *editor.State) {
 
 func (w *Workspace) watchReconfigure() {
 	ui.Watch(w.config.Get, func(rev, prev int) {
-		if rev == prev {
-			return
-		}
-		for _, t := range w.tabs() {
-			if t.Editor != nil {
-				w.configure(t.Editor, t.Path)
-				t.Editor.Refresh()
-			}
+		if rev != prev {
+			w.reconfigureTabs()
 		}
 	})
+	w.windowActive = ui.Current().WindowActive()
+	ui.Watch(w.windowActive.Get, func(active, prev bool) {
+		if active != prev {
+			w.reconfigureTabs()
+		}
+	})
+}
+
+func (w *Workspace) reconfigureTabs() {
+	for _, t := range w.tabs() {
+		if t.Editor != nil {
+			w.configure(t.Editor, t.Path)
+			t.Editor.Refresh()
+		}
+	}
 }
 
 func (w *Workspace) ConfigureEditor(st *editor.State, path string) {

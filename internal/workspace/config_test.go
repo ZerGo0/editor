@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ZerGo0/editor/internal/layout"
 	"github.com/ZerGo0/editor/internal/session"
 	"github.com/ZerGo0/editor/internal/settings"
 	"github.com/ZerGo0/editor/internal/testutil"
@@ -52,6 +53,37 @@ func TestEditMenuCommandShowsItsEdit(t *testing.T) {
 	if bytes.Equal(tt.Image().Pix, before.Pix) {
 		t.Fatal("the editor still shows the text it cut")
 	}
+}
+
+func TestInactiveWindowHidesTheCaret(t *testing.T) {
+	root := t.TempDir()
+	testutil.WriteFiles(t, root, map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
+	env := newTestEnv(t)
+	if err := env.Settings.Set(settings.CursorStyle, settings.CursorUnderline); err != nil {
+		t.Fatal(err)
+	}
+	w := newTestWorkspace(t, root, env, session.Project{})
+	tt := ui.NewTester(w.View, testWideW, testViewH)
+	tt.Frame()
+	first, _ := openTab(t, w, filepath.Join(root, "a.txt"))
+	tt.Frame()
+	check := func(when string, tab *layout.Tab, want editor.CursorShape) {
+		t.Helper()
+		if got := tab.Editor.CursorShape; got != want {
+			t.Errorf("%s: caret shape = %v, want %v", when, got, want)
+		}
+	}
+	check("active window", first, editor.CursorUnderline)
+	tt.SetWindowActive(false)
+	tt.Frame()
+	check("inactive window", first, editor.CursorNone)
+	second, _ := openTab(t, w, filepath.Join(root, "b.txt"))
+	tt.Frame()
+	check("tab opened in an inactive window", second, editor.CursorNone)
+	tt.SetWindowActive(true)
+	tt.Frame()
+	check("window active again", first, editor.CursorUnderline)
+	check("second tab in the window active again", second, editor.CursorUnderline)
 }
 
 func TestDiffSideMatchesEditorConfiguration(t *testing.T) {

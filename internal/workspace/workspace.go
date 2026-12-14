@@ -54,6 +54,7 @@ type Workspace struct {
 	tree           *filetree.Tree
 	rev            *ui.Signal[int]
 	config         *ui.Signal[int]
+	windowActive   ui.Reader[bool]
 	activity       *ui.Memo[activityState]
 	sidebarWidth   *ui.Signal[float32]
 	sidebarHidden  *ui.Signal[bool]
