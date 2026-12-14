@@ -84,9 +84,7 @@ func (w *Workspace) observeModal(ev ui.InputEvent) {
 	}
 	if code := w.keys.code; code.active() {
 		w.keys.swallowText = code.typesText
-		if code.stroke.ByCode() {
-			w.fireStroke(code.stroke)
-		}
+		w.fireStroke(code.stroke)
 	}
 }
 

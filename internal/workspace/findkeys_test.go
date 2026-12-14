@@ -19,7 +19,7 @@ import (
 const (
 	findTestW         = 900
 	findTestH         = 600
-	sharedMatchStatus = "1 of 2"
+	sharedMatchStatus = "2 of 3"
 )
 
 func TestFindKeysStepMatchesWhileTheFindInputHasFocus(t *testing.T) {

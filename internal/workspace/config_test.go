@@ -45,7 +45,6 @@ func TestEditMenuCommandShowsItsEdit(t *testing.T) {
 	if !tt.Command("cut") {
 		t.Fatal("the editor did not take the Cut command")
 	}
-	w.runPendingUpdates()
 	tt.Frame()
 	if got := tab.Editor.Buffer.String(); got != kept+"\n\n" {
 		t.Fatalf("text after Cut = %q", got)

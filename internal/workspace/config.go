@@ -40,10 +40,6 @@ func Zoom(level int) float32 {
 func (w *Workspace) configure(st *editor.State, path string) {
 	w.ConfigureEditor(st, path)
 	st.OnInput = func(ev editor.InputEvent) bool {
-		if ev.Kind == editor.InputCommand {
-			// TECHDEBT: MyGo v1.0.0-beta.10 runs Edit menu commands (editor.Command) without the update that keys get, so the edit shows only at the next unrelated rebuild; drop this once MyGo updates the editor after Command.
-			w.update(st.Refresh)
-		}
 		return w.editorPointer(st, ev) || w.editorInput(ev) || w.keepEscapeFocus(st, ev)
 	}
 	st.OnDefinition = w.definitionHandler(st)
