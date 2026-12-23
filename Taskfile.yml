@@ -112,6 +112,6 @@ tasks:
       - quality-gates cleanup
 
   aislop:setup:
-    desc: Install llama.cpp and the shared Slopo model/runtime
+    desc: Download the SlopO embedding model
     cmds:
       - quality-gates setup
