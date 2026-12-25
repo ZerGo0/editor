@@ -1,0 +1,52 @@
+namespace keymap
+
+pub const SEARCH_EVERYWHERE_COMMAND: str = "workbench.action.searchEverywhere"
+const DOUBLE_SHIFT_LABEL: str = "⇧⇧"
+
+priv fn index_labels(mut k: Keymap) {
+    let context = label_context()
+    let i = k.bindings.len()
+    while i > 0 {
+        i -= 1
+        let chord = k.bindings[i].chord
+        if chord_owner(k, chord, context) == .Some(i) { add_label(mut k, i) }
+    }
+    let shown: Set<str> = []
+    for command_id in k.by_command.keys_view() { shown.insert(command_id.clone()) }
+    let j = k.bindings.len()
+    while j > 0 {
+        j -= 1
+        if shown.contains(k.bindings[j].command.clone()) || overridden(k, j) || other_platform(k.bindings[j]) { continue }
+        shown.insert(k.bindings[j].command.clone())
+        add_label(mut k, j)
+    }
+}
+
+priv fn add_label(mut k: Keymap, at: u64) {
+    k.by_command.push_entry(k.bindings[at].command.clone(), k.bindings[at].chord)
+}
+
+priv fn overridden(k: Keymap, at: u64) -> bool {
+    let .Some(candidates) = k.by_chord.get_view(k.bindings[at].chord) else { return false }
+    for other in candidates[..] {
+        if other > at && k.bindings[other].when.text().is_empty() { return true }
+    }
+    false
+}
+
+priv fn other_platform(b: Binding) -> bool {
+    for name in b.when.keys() {
+        if name == "isWeb" || name == "isWindows" || name == "isLinux" { return true }
+    }
+    false
+}
+
+pub fn Keymap.chords_for(k: Keymap, command_id: str) -> Vec<Chord> {
+    if k.by_command.get_view(canonical_id(command_id)) is .Some(chords) { chords.to_owned() } else { [] }
+}
+
+pub fn Keymap.label(k: Keymap, command_id: str) -> str {
+    let chords = k.chords_for(command_id)
+    if !chords.is_empty() { return chords[0].label() }
+    if canonical_id(command_id) == SEARCH_EVERYWHERE_COMMAND { DOUBLE_SHIFT_LABEL.clone() } else { "" }
+}

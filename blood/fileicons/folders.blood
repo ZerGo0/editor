@@ -1,0 +1,49 @@
+namespace fileicons
+
+const OPEN_SUFFIX: str = "-open"
+const DECORATION_PREFIXES: str = "._-"
+const DUNDER: str = "__"
+
+pub fn for_folder(name: str, is_open: bool) -> str {
+    let key = folded(without_trailing_separators(name))
+    let found = if folder_icon(key) is .Some(icon) {
+        Option.Some(icon)
+    } else {
+        folder_icon(key[after_last(key, PATH_SEPARATOR)..])
+    }
+    with_open_state(found ?? DEFAULT_FOLDER_ICON.clone(), is_open)
+}
+
+pub fn for_root_folder(is_open: bool) -> str { with_open_state(ROOT_FOLDER_ICON.clone(), is_open) }
+
+priv fn with_open_state(move icon: str, is_open: bool) -> str {
+    let shown = icon
+    if is_open { shown.push(OPEN_SUFFIX) }
+    shown
+}
+
+priv fn without_trailing_separators(name: str) -> str {
+    let end = loop (end: u64 = name.len()) {
+        if end == 0 || name.byte(end - 1) != PATH_SEPARATOR { break end }
+        continue(end - 1)
+    }
+    name[..end].clone()
+}
+
+priv fn folder_icon(key: str) -> Option<str> {
+    if looked_up(FOLDER_NAME_ICONS, key) is .Some(icon) { return .Some(icon) }
+    if key.len() > 1 && is_decoration(key.byte(0)) {
+        if looked_up(FOLDER_NAME_ICONS, key[1..]) is .Some(icon) { return .Some(icon) }
+    }
+    if key.len() > 2 * DUNDER.len() && key.starts_with(DUNDER) && key.ends_with(DUNDER) {
+        return looked_up(FOLDER_NAME_ICONS, key[DUNDER.len()..key.len() - DUNDER.len()])
+    }
+    .None
+}
+
+priv fn is_decoration(first: u8) -> bool {
+    for at in 0..DECORATION_PREFIXES.len() {
+        if DECORATION_PREFIXES.byte(at) == first { return true }
+    }
+    false
+}

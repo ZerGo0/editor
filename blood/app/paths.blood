@@ -1,0 +1,47 @@
+namespace app
+
+const APP_FOLDER: str = "Editor Blood"
+const DATA_VARIABLE: str = "EDITOR_BLOOD_DATA"
+const RESOURCES_VARIABLE: str = "EDITOR_BLOOD_RESOURCES"
+const RESOURCES_FOLDER: str = "resources"
+
+pub struct Paths {
+    pub data: str
+    pub logs: str
+    pub resources: str
+    pub home: str
+}
+
+pub fn Paths.in(data: str) -> Paths { Paths { data: data.clone(), logs: std.path.join(data, "logs"), resources: "", home: data.clone() } }
+
+fn variable(name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.os.env(name) catch { std.NotFound { .. } => return .None }
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+pub fn Paths.find() -> Paths needs { std.sys.Env, std.sys.Process } {
+    let home = variable("HOME") ?? "/"
+    let executable = std.sys.Process.self_path() catch { std.sys.IoError { .. } => "." }
+    let beside = std.path.join(std.path.parent(executable) ?? ".", RESOURCES_FOLDER)
+    let resources = variable(RESOURCES_VARIABLE) ?? beside
+    if variable(DATA_VARIABLE) is .Some(data) { return Paths { resources, home, ..Paths.in(data) } }
+    let is_mac = std.os.target() is .MacOs
+    let data = std.path.join(home, if is_mac { "Library/Application Support" } else { ".config" })
+    let paths = Paths { resources, home: home.clone(), ..Paths.in(std.path.join(data, APP_FOLDER)) }
+    if is_mac { paths.logs = std.path.join(home, "Library/Logs/$APP_FOLDER") }
+    paths
+}
+
+pub fn Paths.settings(p: Paths) -> str { std.path.join(p.data, "settings.json") }
+
+pub fn Paths.keybindings(p: Paths) -> str { std.path.join(p.data, "keybindings.json") }
+
+pub fn Paths.session(p: Paths) -> str { std.path.join(p.data, "session.json") }
+
+pub fn Paths.windows(p: Paths) -> str { std.path.join(p.data, "window-state.json") }
+
+pub fn Paths.resource(p: Paths, path: str) -> str { std.path.join(p.resources, path) }
+
+pub fn Paths.display(p: Paths, path: str) -> str {
+    if path.starts_with("${p.home}/") { "~${path[p.home.len()..]}" } else { path.clone() }
+}

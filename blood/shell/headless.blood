@@ -11,6 +11,9 @@ pub struct Headless<S> {
     pub session: Session<S>
     priv scene: ui.Scene<Msg>
     priv window: ui.Window
+    priv is_measured: bool = false
+    priv width: f32
+    priv height: f32
 }
 
 pub fn Headless.open<S>(move state: S, width: f32, height: f32) -> Headless<S> {
@@ -18,13 +21,14 @@ pub fn Headless.open<S>(move state: S, width: f32, height: f32) -> Headless<S> {
         session: Session<S> { host: Host<S> { state: move state } }
         scene: ui.Scene.open<Msg>(NODE_CAPACITY, width, height)
         window: ui.Window.headless(ui.tokens.Theme.Dark)
+        width
+        height
     }
 }
 
-priv fn draw<S>(host: Host<S>, mut v: ui.View<Msg>, view: fn(S, canvas.Metrics) -> canvas.Frame) {
-    let metrics = metrics_of(mut v)
-    v.stack(ROOT, ui.Box.fill()) { v => paint(view(host.state, metrics), mut v) }
-    v.on_input() { move e => reply_of(e, metrics) }
+priv fn draw<S>(host: Host<S>, metrics: canvas.Metrics, mut v: ui.View<Msg>, view: fn(S, canvas.Metrics) -> canvas.Frame) {
+    v.stack(ROOT, ui.Box.fill()) { v => paint(view(host.state, metrics), ui.FACE_MONO, Images {}, mut v) }
+    v.on_input() { move e => reply_of(e) }
 }
 
 pub fn Headless.painted_runs<S>(h: Headless<S>) -> u64 { h.window.core.fb.runs.len() }
@@ -33,12 +37,21 @@ pub fn Headless.painted_quads<S>(h: Headless<S>) -> u64 { h.window.core.fb.quads
 
 pub fn Headless.step<S: std.Storable>(mut h: Headless<S>, view: fn(S, canvas.Metrics) -> canvas.Frame) {
     h.scene.invalidate()
-    let _ = h.scene.step_with(h.session, mut h.window, ui.OutlineText {}, { s, v => draw(s.host, mut v, view) })
+    let measured: Option<canvas.Metrics> = .None
+    let is_measured = h.is_measured
+    let _ = h.scene.step_with(h.session, mut h.window, ui.OutlineText {}, { s, v =>
+        if !is_measured { measured = .Some(measure_letters(mut v, ui.FACE_MONO)) }
+        draw(s.host, sized(measured ?? s.host.metrics, mut v), mut v, view)
+    })
+    if move measured is .Some(letters) {
+        h.session.host.metrics = canvas.Metrics { width: h.width, height: h.height, ..letters }
+        h.is_measured = true
+    }
 }
 
 pub fn Headless.input<S: std.Storable>(mut h: Headless<S>, input: ui.Input, view: fn(S, canvas.Metrics) -> canvas.Frame) -> Vec<canvas.Event> {
-    h.scene.input_with(mut h.session, input, { s, v => draw(s.host, mut v, view) }, { s, move msg, move cmds =>
-        s.events.push(s.host.receive(move msg))
+    h.scene.input_with(mut h.session, input, { s, v => draw(s.host, sized(s.host.metrics, mut v), mut v, view) }, { s, move msg, move cmds =>
+        if s.host.receive(move msg) is .Some(event) { s.events.push(event) }
         cmds
     })
     std.mem.replace(mut h.session.events, [])

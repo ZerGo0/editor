@@ -1,0 +1,94 @@
+namespace app
+
+const TAB_COMMAND: str = "workbench.action.openEditorAtIndex"
+const TAB_COMMANDS: u64 = 9
+const CATEGORY_EDITOR: str = "Editor"
+
+priv struct Entry {
+    id: str
+    category: str
+    title: str
+}
+
+priv const ENTRIES: [Entry; 40] = [
+    Entry { id: "workbench.action.showCommands", category: "View", title: "Show All Commands" },
+    Entry { id: "workbench.action.findAction", category: "Go", title: "Find Action..." },
+    Entry { id: "workbench.action.openSettings", category: "Preferences", title: "Open Settings (UI)" },
+    Entry { id: "workbench.action.openSettingsJson", category: "Preferences", title: "Open User Settings (JSON)" },
+    Entry { id: "workbench.action.openFolderSettings", category: "Preferences", title: "Open Folder Settings" },
+    Entry { id: "workbench.action.openFolderSettingsFile", category: "Preferences", title: "Open Folder Settings (JSON)" },
+    Entry { id: "workbench.action.openGlobalKeybindingsFile", category: "Preferences", title: "Open Keyboard Shortcuts (JSON)" },
+    Entry { id: "workbench.action.importVSCodeKeybindings", category: "Preferences", title: "Import VS Code Keybindings..." },
+    Entry { id: "workbench.action.selectTheme", category: "Preferences", title: "Color Theme" },
+    Entry { id: "settings.action.search", category: "Preferences", title: "Focus Settings Search" },
+    Entry { id: "workbench.action.files.save", category: "File", title: "Save" },
+    Entry { id: "workbench.action.files.saveAll", category: "File", title: "Save All" },
+    Entry { id: "workbench.action.files.revert", category: "File", title: "Revert File" },
+    Entry { id: "workbench.action.files.openFolder", category: "File", title: "Open Folder..." },
+    Entry { id: "workbench.action.files.openFile", category: "File", title: "Open File..." },
+    Entry { id: "workbench.action.openRecent", category: "File", title: "Open Recent..." },
+    Entry { id: "workbench.action.files.copyPathOfActiveFile", category: "File", title: "Copy Path of Active File" },
+    Entry { id: "workbench.action.files.copyRelativePathOfActiveFile", category: "File", title: "Copy Relative Path of Active File" },
+    Entry { id: "workbench.action.quit", category: "File", title: "Quit" },
+    Entry { id: "workbench.action.closeWindow", category: "View", title: "Close Window" },
+    Entry { id: "workbench.action.closeActiveEditor", category: "View", title: "Close Editor" },
+    Entry { id: "workbench.action.closeAllEditors", category: "View", title: "Close All Editors" },
+    Entry { id: "workbench.action.reopenClosedEditor", category: "View", title: "Reopen Closed Editor" },
+    Entry { id: "workbench.action.nextEditor", category: "View", title: "Open Next Editor" },
+    Entry { id: "workbench.action.previousEditor", category: "View", title: "Open Previous Editor" },
+    Entry { id: "workbench.action.lastEditorInGroup", category: "View", title: "Open Last Editor in Group" },
+    Entry { id: "workbench.action.showAllEditors", category: "View", title: "Show All Editors by Appearance" },
+    Entry { id: "workbench.action.showRecentFiles", category: "Go", title: "Recent Files" },
+    Entry { id: "workbench.action.gotoLine", category: "Go", title: "Go to Line/Column..." },
+    Entry { id: "workbench.action.toggleSidebarVisibility", category: "View", title: "Toggle Primary Side Bar Visibility" },
+    Entry { id: "workbench.action.closeSidebar", category: "View", title: "Hide Primary Side Bar" },
+    Entry { id: "workbench.view.explorer", category: "View", title: "Show Explorer" },
+    Entry { id: "workbench.action.focusSideBar", category: "View", title: "Focus into Primary Side Bar" },
+    Entry { id: "workbench.action.focusFirstEditorGroup", category: "View", title: "Focus First Editor Group" },
+    Entry { id: "workbench.files.action.showActiveFileInExplorer", category: "Explorer", title: "Reveal Active File in Explorer View" },
+    Entry { id: "workbench.action.zoomIn", category: "View", title: "Zoom In" },
+    Entry { id: "workbench.action.zoomOut", category: "View", title: "Zoom Out" },
+    Entry { id: "workbench.action.zoomReset", category: "View", title: "Reset Zoom" },
+    Entry { id: "workbench.action.openLog", category: "Developer", title: "Open Log File" },
+    Entry { id: "notifications.hideToasts", category: "View", title: "Hide Notification Toasts" },
+]
+
+priv fn title_of(id: str) -> str {
+    if keymap.editor_title(id) is .Some(title) { return title }
+    let title = ""
+    let is_first = true
+    for c in id.replace("editor.", "").chars() {
+        let letter = std.text.from_scalar(c)
+        if is_first { title.push(letter.upper()) } else {
+            if letter != letter.lower() { title.push(" ") }
+            title.push(letter)
+        }
+        is_first = false
+    }
+    title
+}
+
+fn all_commands() -> command.Registry {
+    let commands = [command.Command { id: e.id.clone(), title: e.title.clone(), category: e.category.clone() } for e in ENTRIES]
+    for n in 1..=TAB_COMMANDS { commands.push(command.Command { id: "$TAB_COMMAND$n", title: "Open Editor at Index $n", category: "View" }) }
+    for id in editor.COMMANDS { commands.push(command.Command { id: id.clone(), title: title_of(id), category: CATEGORY_EDITOR }) }
+    let registry = command.Registry.new()
+    let duplicate = ""
+    registry.add(move commands) catch { command.DuplicateCommand { id } => duplicate = id.clone() }
+    assert duplicate == ""
+    registry
+}
+
+pub fn App.is_enabled(a: App, id: str) -> bool {
+    let has_file = a.active() is .Some(_)
+    match id {
+        "workbench.action.files.save" | "workbench.action.files.revert" | "workbench.action.gotoLine"
+        | "workbench.action.files.copyPathOfActiveFile" | "workbench.files.action.showActiveFileInExplorer" => has_file
+        "workbench.action.files.copyRelativePathOfActiveFile" => has_file && !a.root.is_empty()
+        "workbench.action.closeActiveEditor" | "workbench.action.nextEditor" | "workbench.action.previousEditor"
+        | "workbench.action.lastEditorInGroup" | "workbench.action.showAllEditors" => a.page != .Empty
+        "workbench.action.openFolderSettings" | "workbench.action.openFolderSettingsFile" | "workbench.view.explorer" => !a.root.is_empty()
+        "workbench.action.reopenClosedEditor" => !a.closed.is_empty()
+        _ => has_file || a.page == .Settings || a.picker is .Some(_) || !editor.has_command(id)
+    }
+}

@@ -1,0 +1,71 @@
+namespace keymap
+
+priv fn chord(s: str) -> Chord {
+    parse_chord(s) catch { Refused { .. } => Chord { first: Stroke.new(.Char(0), no_mods()) } }
+}
+
+priv fn no_mods() -> canvas.Mods { canvas.Mods {} }
+
+priv fn parses(s: str) -> bool { (try { parse_chord(s)? }) is .Ok(_) }
+
+test "strokes from canvas keys equal parsed chords" {
+    assert Stroke.new(.Char('p'), canvas.Mods { cmd: true }) == chord("cmd+p").first
+    assert Stroke.new(.Char('P'), canvas.Mods { cmd: true, shift: true }) == chord("Meta+Shift+P").first
+    assert Stroke.new(.Escape, canvas.Mods { opt: true }) == chord("Option+Esc").first
+    assert Stroke.new(.Char('`'), canvas.Mods { ctrl: true }) == chord("  ctrl+`  ").first
+    assert Stroke.new(.Char('\\'), canvas.Mods { cmd: true }) == chord(r"cmd+\").first
+    assert Stroke.new(.F(12), no_mods()) == chord("F12").first
+    assert Stroke.new(.Char('p'), canvas.Mods { cmd: true }) == chord("win+p").first
+    assert Stroke.new(.Char(' '), no_mods()) == chord("space").first
+    assert chord("back").first == chord("BrowserBack").first
+    assert chord("cmd+k cmd+s").second == .Some(Stroke.new(.Char('s'), canvas.Mods { cmd: true }))
+}
+
+test "invalid chords are refused" {
+    let invalid: Vec<str> = [
+        "", "   ", "cmd", "cmd+", "+p", "cmd++p", "foo+p", "cmd+foo", "cmd+cmd+p",
+        "cmd+meta+p", "a b c", "f25", "f01", "numpad_foo", "hyper+a", "capslock",
+    ]
+    for s in invalid { assert !parses(s) }
+}
+
+test "chords print what they parse" {
+    let inputs: Vec<str> = [
+        "cmd+k cmd+s", "ctrl+shift+alt+cmd+p", "escape", "f1", "ctrl+pageup",
+        "cmd+[", "cmd+]", "-", "=", ",", ".", "/", ";", "'", "`", r"\",
+        "enter", "tab", "space", "backspace", "delete", "insert", "home", "end",
+        "left", "right", "up", "down", "0", "9", "z", "browserback", "browserforward",
+        "numpad0", "cmd+numpad_add", "ctrl+numpad_subtract", "f13", "shift+f20", "f24", "numlock", "contextmenu",
+    ]
+    for s in inputs { assert chord(s).text() == s }
+    assert chord("Cmd+Alt+Shift+Ctrl+P").text() == "ctrl+shift+alt+cmd+p"
+}
+
+test "labels match macOS" {
+    let cases: Vec<(str, str)> = [
+        ("cmd+k cmd+s", "⌘K ⌘S"), ("cmd+shift+p", "⇧⌘P"), ("ctrl+alt+shift+cmd+a", "⌃⌥⇧⌘A"), ("enter", "↩"),
+        ("escape", "⎋"), ("tab", "⇥"), ("space", "␣"), ("backspace", "⌫"), ("delete", "⌦"), ("home", "↖"),
+        ("end", "↘"), ("pageup", "⇞"), ("pagedown", "⇟"), ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"),
+        ("cmd+f5", "⌘F5"), ("cmd+/", "⌘/"), ("cmd+1", "⌘1"), ("cmd+numpad_add", "⌘Num+"), ("shift+f13", "⇧F13"),
+        ("numpad0", "Num0"),
+    ]
+    for case in cases { assert chord(case.0).label() == case.1 }
+    assert Stroke.new(.Char(233), no_mods()).label() == ""
+}
+
+test "scan code keys parse as their keys" {
+    assert chord("ctrl+[Period]").text() == "ctrl+."
+    assert chord("cmd+[KeyK] [Digit1]").text() == "cmd+k 1"
+    assert chord("[Backquote]").text() == "`"
+    assert chord("shift+[BracketLeft]").text() == "shift+["
+    let invalid: Vec<str> = ["[Nope]", "[Period", "ctrl+[]", "[KeyAB]"]
+    for s in invalid { assert !parses(s) }
+}
+
+test "a prefix is strictly shorter" {
+    let single = chord("cmd+k")
+    let double = chord("cmd+k cmd+s")
+    assert double.has_prefix(single)
+    assert !double.has_prefix(double) && !single.has_prefix(double) && !single.has_prefix(single)
+    assert !chord("cmd+j cmd+s").has_prefix(single)
+}

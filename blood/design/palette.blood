@@ -1,0 +1,204 @@
+namespace design
+
+@derive(Eq)
+pub struct Layers {
+    pub title_bar: canvas.Color
+    pub activity_bar: canvas.Color
+    pub side_bar: canvas.Color
+    pub editor: canvas.Color
+    pub panel: canvas.Color
+    pub section_header: canvas.Color
+    pub status_bar: canvas.Color
+    pub tab_bar: canvas.Color
+    pub input: canvas.Color
+    pub menu: canvas.Color
+    pub widget: canvas.Color
+    pub quick_input: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Texts {
+    pub primary: canvas.Color
+    pub strong: canvas.Color
+    pub secondary: canvas.Color
+    pub muted: canvas.Color
+    pub disabled: canvas.Color
+    pub link: canvas.Color
+    pub selection: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Accents {
+    pub base: canvas.Color
+    pub hover: canvas.Color
+    pub text: canvas.Color
+    pub focus: canvas.Color
+}
+
+@derive(Eq)
+pub struct Controls {
+    pub hover: canvas.Color
+    pub pressed: canvas.Color
+    pub toggled: canvas.Color
+    pub toggle_active: canvas.Color
+    pub toggle_active_border: canvas.Color
+    pub button_border: canvas.Color
+    pub secondary: canvas.Color
+    pub secondary_hover: canvas.Color
+    pub secondary_text: canvas.Color
+    pub checkbox: canvas.Color
+    pub scrollbar: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Borders {
+    pub base: canvas.Color
+    pub input: canvas.Color
+    pub widget: canvas.Color
+    pub section: canvas.Color
+}
+
+@derive(Eq)
+pub struct Lists {
+    pub hover: canvas.Color
+    pub active_selection: canvas.Color
+    pub active_selection_text: canvas.Color
+    pub active_selection_secondary: canvas.Color
+    pub inactive_selection: canvas.Color
+    pub focus_outline: canvas.Color
+    pub drop: canvas.Color
+    pub highlight: canvas.Color
+    pub focus_highlight: canvas.Color
+    pub indent_guide: canvas.Color
+    pub pick_selection: canvas.Color
+    pub pick_selection_text: canvas.Color
+    pub pick_highlight: canvas.Color
+    pub selection_outline: canvas.Color = TRANSPARENT
+    pub hover_outline: canvas.Color = TRANSPARENT
+}
+
+@derive(Copy, Eq)
+pub struct Tabs {
+    pub active: canvas.Color
+    pub inactive: canvas.Color
+    pub hover: canvas.Color
+    pub border: canvas.Color
+    pub active_border_top: canvas.Color
+    pub active_text: canvas.Color
+    pub inactive_text: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Bars {
+    pub status_text: canvas.Color
+    pub status_hover: canvas.Color
+    pub command_center: canvas.Color
+    pub command_center_hover: canvas.Color
+    pub command_center_border: canvas.Color
+    pub activity_active: canvas.Color
+    pub activity_inactive: canvas.Color
+    pub activity_indicator: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Menus {
+    pub selection: canvas.Color
+    pub selection_text: canvas.Color
+    pub separator: canvas.Color
+    pub border: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Badges {
+    pub background: canvas.Color
+    pub text: canvas.Color
+    pub accent: canvas.Color
+    pub accent_text: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct Keys {
+    pub background: canvas.Color
+    pub border: canvas.Color
+    pub bottom: canvas.Color
+    pub text: canvas.Color
+}
+
+@derive(Eq)
+pub struct Severities {
+    pub error: canvas.Color
+    pub warning: canvas.Color
+    pub info: canvas.Color
+    pub success: canvas.Color
+    pub error_background: canvas.Color
+    pub error_border: canvas.Color
+    pub warning_background: canvas.Color
+    pub warning_border: canvas.Color
+    pub info_background: canvas.Color
+    pub info_border: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct GitColors {
+    pub added: canvas.Color
+    pub modified: canvas.Color
+    pub deleted: canvas.Color
+    pub renamed: canvas.Color
+    pub untracked: canvas.Color
+    pub ignored: canvas.Color
+    pub conflict: canvas.Color
+    pub submodule: canvas.Color
+}
+
+@derive(Copy, Eq)
+pub struct DiffColors {
+    pub inserted_line: canvas.Color
+    pub removed_line: canvas.Color
+    pub inserted_text: canvas.Color
+    pub removed_text: canvas.Color
+    pub gutter_added: canvas.Color
+    pub gutter_modified: canvas.Color
+    pub gutter_deleted: canvas.Color
+}
+
+@derive(Eq)
+pub struct Syntax {
+    pub keyword: canvas.Color
+    pub type_name: canvas.Color
+    pub function: canvas.Color
+    pub property: canvas.Color
+    pub constant: canvas.Color
+    pub number: canvas.Color
+    pub string: canvas.Color
+    pub escape: canvas.Color
+    pub regexp: canvas.Color
+    pub comment: canvas.Color
+    pub operator: canvas.Color = TRANSPARENT
+    pub punctuation: canvas.Color = TRANSPARENT
+    pub tag: canvas.Color
+    pub attribute: canvas.Color
+    pub meta: canvas.Color
+    pub heading: canvas.Color
+}
+
+@derive(Eq)
+pub struct Palette {
+    pub is_dark: bool
+    pub layer: Layers
+    pub text: Texts
+    pub icon: canvas.Color
+    pub accent: Accents
+    pub control: Controls
+    pub border: Borders
+    pub list: Lists
+    pub tab: Tabs
+    pub bar: Bars
+    pub menu: Menus
+    pub badge: Badges
+    pub key: Keys
+    pub severity: Severities
+    pub git: GitColors
+    pub diff: DiffColors
+    pub syntax: Syntax
+    pub shadow: canvas.Color
+}

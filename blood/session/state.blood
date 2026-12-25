@@ -1,0 +1,44 @@
+namespace session
+
+pub struct State {
+    pub recent: Vec<str> = []
+    pub recent_files: Vec<str> = []
+    pub open: Vec<str> = []
+    pub projects: Map<str, Project> = Map.new()
+    pub commands: Vec<str> = []
+    pub views: Map<str, std.json.Value> = Map.new()
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn state_of(value: std.json.Value) -> State fails { Invalid } {
+    let fields = object_of(value, "session")?
+    let projects: Map<str, Project> = Map.new()
+    let raw_projects = take_map(mut fields, "projects")?
+    for root in raw_projects.keys_view() {
+        let raw = raw_projects.get(root) ?? .Null
+        projects.insert(root.clone(), project_of(raw)?)
+    }
+    State {
+        recent: take_strings(mut fields, "recent")?
+        recent_files: take_strings(mut fields, "recentFiles")?
+        open: take_strings(mut fields, "open")?
+        projects
+        commands: take_strings(mut fields, "commands")?
+        views: take_map(mut fields, "views")?
+        extra: fields
+    }
+}
+
+priv fn state_value(state: State) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    put(mut fields, "recent", strings_value(state.recent))
+    put_strings(mut fields, "recentFiles", state.recent_files)
+    put(mut fields, "open", strings_value(state.open))
+    let projects: Map<str, std.json.Value> = Map.new()
+    state.projects.for_each { root, project => put(mut projects, root, project_value(project)) }
+    put(mut fields, "projects", object_value(projects))
+    put_strings(mut fields, "commands", state.commands)
+    put_map(mut fields, "views", state.views)
+    put_extra(mut fields, state.extra)
+    object_value(fields)
+}

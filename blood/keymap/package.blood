@@ -1,0 +1,5 @@
+Package {
+    name: "keymap"
+    caps: []
+    deps: [Dep { name: "canvas" }, Dep { name: "command" }, Dep { name: "jsonc" }]
+}

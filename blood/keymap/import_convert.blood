@@ -1,0 +1,142 @@
+namespace keymap
+
+@derive(Copy, Eq, Show)
+pub enum SkipKind { Command, Arguments, Key, When, Incomplete }
+
+const NOT_FOUND_REASON: str = "this editor has no such command"
+
+@derive(Eq, Show)
+pub struct Skipped {
+    pub entry: Entry
+    pub kind: SkipKind
+    pub reason: str
+}
+
+@derive(Eq, Show)
+pub struct Partial {
+    pub entry: Entry
+    pub missing: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct Plan {
+    pub add: Vec<Entry> = []
+    pub inactive: Vec<Entry> = []
+    pub partial: Vec<Partial> = []
+    pub skipped: Vec<Skipped> = []
+    pub duplicates: u64 = 0
+}
+
+@derive(Eq, Hash, Show)
+priv struct EntryKey {
+    key: str
+    command: str
+    when: str
+    args: str
+}
+
+pub fn convert_entries(entries: [Entry], ours: [Entry], known: str -> bool) -> Plan {
+    let plan = Plan {}
+    let seen: Set<EntryKey> = []
+    for e in ours {
+        let existing = entry_key(e) catch { Refused { .. } => continue }
+        seen.insert(existing)
+    }
+    let context = default_context()
+    let last: Map<str, EntryKey> = []
+    for e in entries {
+        let clause = checked(e, known) catch {
+            Rejected { kind, reason } => {
+                plan.skipped.push(Skipped { entry: e.clone(), kind, reason: reason.clone() })
+                continue
+            }
+        }
+        let id = entry_key(e) catch {
+            Refused { reason } => {
+                plan.skipped.push(Skipped { entry: e.clone(), kind: .Arguments, reason: reason.clone() })
+                continue
+            }
+        }
+        let removal = e.command.starts_with(REMOVE_PREFIX)
+        if seen.contains(id.clone()) {
+            let is_latest = if last.get_view(id.key.clone()) is .Some(previous) { previous == id } else { true }
+            if removal || is_latest {
+                plan.duplicates += 1
+                continue
+            }
+        }
+        seen.insert(id.clone())
+        if !removal { last.insert(id.key.clone(), id.clone()) }
+        plan.add.push(e.clone())
+        if !clause.unknown(context).is_empty() { plan.inactive.push(e.clone()) }
+        let parts = run_parts(e, known)
+        if !parts.missing.is_empty() { plan.partial.push(Partial { entry: e.clone(), missing: parts.missing.clone() }) }
+    }
+    plan
+}
+
+priv struct Rejected {
+    kind: SkipKind
+    reason: str
+}
+
+priv fn checked(e: Entry, known: str -> bool) -> Clause fails { Rejected } {
+    let removal = e.command.starts_with(REMOVE_PREFIX)
+    let id = if removal { e.command[REMOVE_PREFIX.len()..].clone() } else { e.command.clone() }
+    if id.is_empty() { fail Rejected { kind: .Incomplete, reason: "no command" } }
+    if e.key.is_empty() && !removal { fail Rejected { kind: .Incomplete, reason: "no key" } }
+    if !e.key.is_empty() {
+        let _ = parse_chord(e.key) catch {
+            Refused { .. } => fail Rejected { kind: .Key, reason: "unsupported key ${e.key}" }
+        }
+    }
+    let clause = parse_when(e.when) catch {
+        Refused { reason } => fail Rejected { kind: .When, reason: "unsupported when clause: $reason" }
+    }
+    let resolved = if removal {
+        canonical_id(id)
+    } else {
+        resolve_command(id, e.args) catch { Refused { reason } => fail Rejected { kind: .Arguments, reason: reason.clone() } }
+    }
+    if command.parse_sequence_id(resolved) is .Some(_) {
+        let parts = run_parts(e, known)
+        if parts.supported == 0 {
+            fail Rejected { kind: .Command, reason: "none of its commands exist here: ${std.text.join(parts.missing, ", ")}" }
+        }
+        return clause
+    }
+    if !known(resolved) { fail Rejected { kind: .Command, reason: NOT_FOUND_REASON.clone() } }
+    clause
+}
+
+priv struct RunParts {
+    supported: u64 = 0
+    missing: Vec<str> = []
+}
+
+priv fn run_parts(e: Entry, known: str -> bool) -> RunParts {
+    let parts = RunParts {}
+    if canonical_id(e.command) != RUN_COMMANDS { return parts }
+    let items = run_command_items(e.args) catch { Refused { .. } => return parts }
+    for item in items {
+        if item.refused is .Some(reason) {
+            parts.missing.push("${item.id} ($reason)")
+        } else if !known(item.resolved) {
+            parts.missing.push(item.id.clone())
+        } else {
+            parts.supported += 1
+        }
+    }
+    parts
+}
+
+priv fn entry_key(e: Entry) -> EntryKey fails { Refused } {
+    let key = ""
+    if !e.key.is_empty() { key = parse_chord(e.key)?.text() }
+    let args = ""
+    if !e.args.trim().is_empty() {
+        let value = std.json.Value.parse(e.args) catch { std.json.Bad { .. } => fail Refused { reason: "invalid args" } }
+        args = value.encode()
+    }
+    EntryKey { key, command: e.command.clone(), when: normalize_when(e.when), args }
+}

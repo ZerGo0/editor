@@ -3,27 +3,75 @@ namespace app
 pub struct OpenFile {
     pub path: str
     pub editor: editor.Editor
-    pub stamp: Stamp
+    pub stamp: documents.Stamp
 }
 
 @derive(Copy, Eq, Show)
-pub enum Area { Tree, Editor, Other }
+pub enum Area { Tree, Page, Sash, Other }
 
-pub struct App {
-    pub root: str
-    pub tree: Tree
-    pub files: Vec<OpenFile> = []
-    pub active: Option<u64> = .None
-    pub focus: Area = .Tree
-    pub has_focus: bool = true
-    pub hover: Option<u64> = .None
-    pub notice: str = ""
-    pub dialog: Option<Dialog> = .None
-    priv pressed: Option<Area> = .None
+@derive(Copy, Eq, Show)
+pub enum Page { Empty, File(u64), Settings }
+
+pub struct Notice {
+    pub message: str
+    pub is_error: bool
 }
 
-pub fn App.open(root: str) -> App needs { std.sys.Fs } fails { std.sys.IoError } {
-    App { root: root.clone(), tree: Tree.open(root)? }
+pub struct App {
+    pub root: str = ""
+    pub paths: Paths
+    pub tree: explorer.Tree = explorer.Tree { nodes: [] }
+    pub files: Vec<OpenFile> = []
+    pub page: Page = .Empty
+    pub focus: Area = .Tree
+    pub has_focus: bool = true
+    pub has_sidebar: bool = true
+    pub sidebar_width: f32 = design.SIDEBAR_WIDTH
+    pub preferences: Option<preferences.View> = .None
+    pub picker: Option<Picker> = .None
+    pub menu: Option<menus.Open> = .None
+    pub dialog: Option<Dialog> = .None
+    pub notice: Option<Notice> = .None
+    pub settings: settings.Store
+    pub keymap: keymap.Keymap
+    pub registry: command.Registry
+    pub session: session.Store
+    pub palette: design.Palette
+    pub log: Vec<str> = []
+    priv closed: Vec<str> = []
+    priv pointer: Option<design.Pointer> = .None
+    priv pressed: Option<Area> = .None
+    priv armed: Option<design.Hit> = .None
+    priv hovered: Option<design.Hit> = .None
+    priv has_tooltip: bool = false
+    priv pending: Option<keymap.Stroke> = .None
+    priv config_problem: str = ""
+}
+
+pub fn App.new(paths: Paths) -> App needs { std.sys.Fs } {
+    let store = settings.Store.open(paths.settings())
+    let session.Opened { store: saved, error } = session.open(paths.session())
+    let a = App {
+        paths: Paths { data: paths.data.clone(), logs: paths.logs.clone(), resources: paths.resources.clone(), home: paths.home.clone() }
+        settings: store
+        keymap: keymap.Keymap.new([], [])
+        registry: all_commands()
+        session: saved
+        palette: design.Palette.of(.Dark, false)
+    }
+    if error is .Some(_) { a.fail_with("Could not read session.json. A copy stays in session.json.broken when the app saves.") }
+    a.registry.set_recent(a.session.state.commands)
+    a.apply_settings()
+    a
+}
+
+fn App.take_preferences(mut a: App) -> Option<preferences.View> { std.mem.replace(mut a.preferences, .None) }
+
+pub fn App.say(mut a: App, message: str) { a.notice = .Some(Notice { message: message.clone(), is_error: false }) }
+
+pub fn App.fail_with(mut a: App, message: str) {
+    a.log.push(message.clone())
+    a.notice = .Some(Notice { message: message.clone(), is_error: true })
 }
 
 pub fn App.is_modified(a: App) -> bool { a.files.any({ f => f.editor.document.is_modified() }) }
@@ -33,45 +81,13 @@ pub fn App.file_of(a: App, path: str) -> Option<u64> {
     .None
 }
 
-pub fn App.open_file(mut a: App, path: str) needs { std.sys.Fs } {
-    let name = name_of(path)
-    if a.file_of(path) is .None {
-        let loaded = load(path) catch {
-            e => {
-                a.notice = "Could not open $name: ${e.message()}"
-                return
-            }
-        }
-        a.files.push(OpenFile { path: path.clone(), editor: editor.Editor.new(loaded.content, syntax.Language.for_file(name)), stamp: loaded.stamp })
-    }
-    a.active = a.file_of(path)
-    a.focus = .Editor
-}
+pub fn App.active(a: App) -> Option<u64> { if a.page is .File(i) { .Some(i) } else { .None } }
 
-pub fn App.save_file(mut a: App, i: u64, overwrite: bool) -> bool needs { std.sys.Fs } {
-    let buffer = a.files[i].editor.document.buffer
-    let content = std.bytes.Bytes.with_capacity(buffer.len())
-    buffer.read_into(0, buffer.len(), mut content)
-    let bytes = (move content).into_vec()
-    let stamp = save(a.files[i].path, bytes, a.files[i].stamp, overwrite) catch {
-        e => {
-            a.active = .Some(i)
-            if e == .ChangedOnDisk {
-                a.dialog = .Some(Dialog { question: .Overwrite })
-            } else {
-                a.notice = "Could not save ${name_of(a.files[i].path)}: ${e.message()}. Your changes are still open."
-            }
-            return false
-        }
+pub fn App.title(a: App) -> str {
+    let folder = if a.root.is_empty() { "Editor" } else { documents.name_of(a.root) }
+    match a.page {
+        .File(i) => "${documents.name_of(a.files[i].path)} - $folder"
+        .Settings => "Settings - $folder"
+        .Empty => folder
     }
-    a.files[i].stamp = stamp
-    a.files[i].editor.document.mark_saved()
-    true
-}
-
-pub fn App.save_all(mut a: App) -> bool needs { std.sys.Fs } {
-    for i in 0..a.files.len() {
-        if a.files[i].editor.document.is_modified() && !a.save_file(i, false) { return false }
-    }
-    true
 }

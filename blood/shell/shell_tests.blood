@@ -8,14 +8,14 @@ struct Notes {
 
 fn view(n: Notes, metrics: canvas.Metrics) -> canvas.Frame {
     let frame = canvas.Frame {}
-    frame.pane(canvas.Rect { x: 10.0, y: 20.0, w: metrics.width - 10.0, h: 100.0 }, canvas.theme.EDITOR)
-    let at = canvas.Rect { x: 0.0, y: 0.0, w: 500.0, h: canvas.theme.LINE_HEIGHT }
-    frame.label(n.typed, at, canvas.theme.TEXT, .Code)
+    frame.pane(canvas.Rect { x: 10.0, y: 20.0, w: metrics.width - 10.0, h: 100.0 }, canvas.Color { rgb: 0x1F1F1F })
+    let at = canvas.Rect { x: 0.0, y: 0.0, w: 500.0, h: 24.0 }
+    frame.label(n.typed, at, canvas.Color { rgb: 0xCCCCCC }, canvas.Font { size: 16.0, is_code: true })
     frame
 }
 
 fn on_event(mut n: Notes, move event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) {
-    n.cell = metrics.cell
+    n.cell = metrics.code_letter
     if event is .Text(content) { n.typed.push(content) }
     if event == (.Key { key: .Char('v'), mods: canvas.Mods { cmd: true } }) { requests.paste = true }
     n.events.push("$event")

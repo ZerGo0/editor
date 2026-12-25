@@ -1,0 +1,85 @@
+namespace fuzzy
+
+pub struct Match {
+    pub score: i64
+    pub positions: Vec<u64>
+}
+
+priv struct Text {
+    chars: Vec<std.text.Char> = []
+    folded: Vec<std.text.Char> = []
+    segment_start: u64 = 0
+}
+
+pub fn find(pattern: str, text: str) -> Option<Match> {
+    let prepared = Text {}
+    prepare(mut prepared, text)
+    match_terms(parse(pattern), prepared)
+}
+
+priv fn prepare(mut out: Text, text: str) {
+    decode_into(mut out.chars, text)
+    out.folded.clear()
+    out.segment_start = 0
+    for i in 0..out.chars.len() {
+        let c = out.chars[i]
+        out.folded.push(fold(c))
+        if c == '/' { out.segment_start = i + 1 }
+    }
+}
+
+priv fn match_terms(terms: Vec<Term>, text: Text) -> Option<Match> {
+    for term in terms {
+        if end_of(term, haystack(term, text).view_of()) is .None { return .None }
+    }
+    let total: i64 = 0
+    let positions: Vec<u64> = []
+    for term in terms {
+        let found = align(term, haystack(term, text).view_of())
+        total += score(text.chars, found, text.segment_start)
+        positions.append_move(move found)
+    }
+    if terms.len() > 1 {
+        positions.sort()
+        positions = unique(positions)
+    }
+    .Some(Match { score: total, positions })
+}
+
+priv fn haystack(term: Term, text: Text) -> view Vec<std.text.Char> from { text } {
+    if term.case_sensitive { text.chars } else { text.folded }
+}
+
+priv fn end_of(term: Term, text: [std.text.Char]) -> Option<u64> {
+    let next: u64 = 0
+    for i in 0..text.len() {
+        if text[i] == term.chars[next] {
+            next += 1
+            if next == term.chars.len() { return .Some(i) }
+        }
+    }
+    .None
+}
+
+priv fn align(term: Term, text: [std.text.Char]) -> Vec<u64> {
+    let end = end_of(term, text) ?? 0
+    let left = term.chars.len()
+    let positions: Vec<u64> = Vec.filled(left, 0)
+    let at = end + 1
+    while left > 0 {
+        at -= 1
+        if text[at] == term.chars[left - 1] {
+            left -= 1
+            positions[left] = at
+        }
+    }
+    positions
+}
+
+priv fn unique(sorted: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for position in sorted {
+        if out.is_empty() || out[out.len() - 1] != position { out.push(position) }
+    }
+    out
+}

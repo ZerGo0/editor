@@ -1,0 +1,41 @@
+namespace command
+
+@derive(Eq, Show)
+pub struct RunPlan {
+    pub ids: Vec<str>
+    pub unknown: Vec<str>
+}
+
+const SEQUENCE_PREFIX: str = "runCommands:"
+const SEQUENCE_JOIN: str = ", "
+const SEQUENCE_TITLE: str = "Run "
+
+pub fn sequence_id(ids: Vec<str>) -> str { "$SEQUENCE_PREFIX${std.json.encode(ids)}" }
+
+pub fn parse_sequence_id(id: str) -> Option<Vec<str>> {
+    if !id.starts_with(SEQUENCE_PREFIX) { return .None }
+    let ids = std.json.decode<Vec<str>>(id[SEQUENCE_PREFIX.len()..]) catch { std.json.Bad { .. } => return .None }
+    .Some(ids)
+}
+
+priv fn sequence_command(id: str, ids: Vec<str>) -> Command {
+    Command { id: id.clone(), title: "$SEQUENCE_TITLE${std.text.join(ids, SEQUENCE_JOIN)}" }
+}
+
+pub fn Registry.plan(mut r: Registry, id: str) -> Option<RunPlan> {
+    let plan = RunPlan { ids: [], unknown: [] }
+    if !expand(mut r, id, mut plan) { return .None }
+    .Some(plan)
+}
+
+priv fn expand(mut r: Registry, id: str, mut plan: RunPlan) -> bool {
+    if r.positions.contains(id.clone()) {
+        plan.ids.push(id.clone())
+        return true
+    }
+    let .Some(items) = parse_sequence_id(id) else { return false }
+    for item in items {
+        if !expand(mut r, item, mut plan) && r.reported.insert(item.clone()) { plan.unknown.push(item.clone()) }
+    }
+    true
+}

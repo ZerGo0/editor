@@ -1,0 +1,18 @@
+namespace fileicons
+
+priv struct Pair {
+    from: str
+    to: str
+}
+
+priv fn looked_up(pairs: [Pair], from: str) -> Option<str> {
+    loop (low: u64 = 0, high: u64 = pairs.len()) {
+        if low >= high { break .None }
+        let middle = (low + high) / 2
+        match pairs[middle].from.cmp(from) {
+            .Less => continue(middle + 1, high)
+            .Greater => continue(low, middle)
+            .Equal => break .Some(pairs[middle].to.clone())
+        }
+    }
+}

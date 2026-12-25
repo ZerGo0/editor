@@ -1,0 +1,25 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub key: str = ""
+    pub command: str = ""
+    pub when: str = ""
+    pub args: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Binding {
+    pub chord: Chord
+    pub command: str
+    pub when: Clause
+    pub user: bool = false
+}
+
+priv fn new_binding(e: Entry) -> Binding fails { Refused } {
+    let chord = parse_chord(e.key)?
+    if e.command.is_empty() { fail Refused { reason: "keymap: ${e.key} needs a command" } }
+    let resolved = resolve_command(e.command, e.args)?
+    let when = parse_when(e.when)?
+    Binding { chord, command: resolved, when }
+}

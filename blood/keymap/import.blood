@@ -1,0 +1,73 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub struct ImportReport {
+    pub product: str
+    pub total: u64
+    pub plan: Plan
+    pub backup: str = ""
+    pub dispatch: Option<Dispatch> = .None
+    pub dispatch_error: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct Imported {
+    pub report: ImportReport
+    pub merged: Option<str>
+}
+
+pub struct ImportRequest {
+    pub product: str
+    pub theirs: str
+    pub theirs_name: str
+    pub ours: str
+    pub ours_name: str
+    pub settings: str = ""
+    pub settings_name: str = ""
+}
+
+pub fn import_keybindings(request: ImportRequest, known: str -> bool) -> Imported fails { jsonc.Problem } {
+    let theirs = read_entries(request.theirs, request.theirs_name)?
+    let ours = read_entries(request.ours, request.ours_name) catch {
+        jsonc.Problem { text, at } => fail jsonc.Problem { text: "fix ${request.ours_name} before you import: $text", at }
+    }
+    let report = ImportReport {
+        product: request.product.clone()
+        total: theirs.len()
+        plan: convert_entries(theirs, ours, known)
+    }
+    try {
+        report.dispatch = read_dispatch(request.settings, request.settings_name)?
+    } catch {
+        jsonc.Problem { text, .. } => report.dispatch_error = .Some(text.clone())
+    }
+    if report.plan.add.is_empty() { return Imported { report, merged: .None } }
+    let merged = append_entries(request.ours, report.plan.add) catch {
+        Refused { reason } => fail jsonc.Problem.unlocated("${request.ours_name}: $reason")
+    }
+    let _ = parse_entries(merged, request.ours_name)?
+    Imported { report, merged: .Some(merged) }
+}
+
+priv fn read_entries(data: str, name: str) -> Vec<Entry> fails { jsonc.Problem } {
+    if is_blank(data) { return [] }
+    parse_entries(data, name)?
+}
+
+pub fn read_dispatch(data: str, name: str) -> Option<Dispatch> fails { jsonc.Problem } {
+    if data.is_empty() { return .None }
+    let value = jsonc.parse(data) catch {
+        jsonc.Problem { text, at } => fail jsonc.Problem { text: "$name: $text", at }
+    }
+    if value.is_null() { return .None }
+    if !value.is_object() { fail jsonc.Problem.unlocated("$name: expected an object") }
+    let .Some(found) = value.get_view(SETTING_DISPATCH) else { return .None }
+    if found.is_null() { fail jsonc.Problem.unlocated("$name: $SETTING_DISPATCH has the unknown value \"\"") }
+    let .Some(text) = found.as_str() else {
+        fail jsonc.Problem.unlocated("$name: $SETTING_DISPATCH must be a string")
+    }
+    let .Some(dispatch) = Dispatch.from_setting(text) else {
+        fail jsonc.Problem.unlocated("$name: $SETTING_DISPATCH has the unknown value ${quoted(text)}")
+    }
+    .Some(dispatch)
+}

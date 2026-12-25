@@ -1,0 +1,182 @@
+namespace keymap
+
+priv struct Parser {
+    source: str
+    at: u64 = 0
+    nodes: Vec<Node> = []
+    names: Vec<str> = []
+}
+
+priv struct Operator {
+    text: str
+    comparison: Comparison
+}
+
+priv const OPERATORS: [Operator; 8] = [
+    Operator { text: "===", comparison: .Equal },
+    Operator { text: "!==", comparison: .NotEqual },
+    Operator { text: "==", comparison: .Equal },
+    Operator { text: "!=", comparison: .NotEqual },
+    Operator { text: "<=", comparison: .LessOrEqual },
+    Operator { text: ">=", comparison: .GreaterOrEqual },
+    Operator { text: "<", comparison: .Less },
+    Operator { text: ">", comparison: .Greater },
+]
+
+const MATCH_OPERATOR: str = "=~"
+const WORD_STOPS: str = " \t\r\n()!&|=<>'\"~"
+
+pub fn parse_when(s: str) -> Clause fails { Refused } {
+    if s.trim().is_empty() { return Clause {} }
+    let p = Parser { source: s.clone() }
+    let _ = p.parse_or() catch { Refused { reason } => fail Refused { reason: "when ${quoted(s)}: $reason" } }
+    p.skip_space()
+    if p.at < s.len() { fail Refused { reason: "when ${quoted(s)}: unexpected ${quoted(s[p.at..])}" } }
+    let Parser { nodes, names, .. } = move p
+    names.sort()
+    names.dedup()
+    Clause { source: s.clone(), nodes, names }
+}
+
+priv fn Parser.push(mut p: Parser, move node: Node) -> u64 {
+    p.nodes.push(node)
+    p.nodes.len() - 1
+}
+
+priv fn Parser.skip_space(mut p: Parser) {
+    while p.at < p.source.len() {
+        let c = p.source.byte(p.at)
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' { return }
+        p.at += 1
+    }
+}
+
+priv fn Parser.eat(mut p: Parser, token: str) -> bool {
+    p.skip_space()
+    if !p.source[p.at..].starts_with(token) { return false }
+    p.at += token.len()
+    true
+}
+
+priv fn Parser.parse_or(mut p: Parser) -> u64 fails { Refused } {
+    let node = p.parse_and()?
+    while p.eat("||") {
+        let right = p.parse_and()?
+        node = p.push(.Or { left: node, right })
+    }
+    node
+}
+
+priv fn Parser.parse_and(mut p: Parser) -> u64 fails { Refused } {
+    let node = p.parse_unary()?
+    while p.eat("&&") {
+        let right = p.parse_unary()?
+        node = p.push(.And { left: node, right })
+    }
+    node
+}
+
+priv fn Parser.parse_unary(mut p: Parser) -> u64 fails { Refused } {
+    p.skip_space()
+    let rest = p.source[p.at..]
+    if rest.starts_with("!") && !rest.starts_with("!=") {
+        p.at += 1
+        let inner = p.parse_unary()?
+        return p.push(.Not(inner))
+    }
+    if p.eat("(") {
+        let node = p.parse_or()?
+        if !p.eat(")") { fail Refused { reason: "missing ) at ${p.at}" } }
+        return node
+    }
+    p.parse_comparison()?
+}
+
+priv fn Parser.parse_comparison(mut p: Parser) -> u64 fails { Refused } {
+    let key = p.word()
+    match key {
+        "" => fail Refused { reason: "expected a context key at ${p.at}" }
+        "true" => return p.push(.Constant(true))
+        "false" => return p.push(.Constant(false))
+        _ => {}
+    }
+    p.names.push(key.clone())
+    p.skip_space()
+    if p.eat_word("not") {
+        if !p.eat_word("in") { fail Refused { reason: "expected in after not at ${p.at}" } }
+        return p.parse_in(key, .NotIn)?
+    }
+    if p.eat_word("in") { return p.parse_in(key, .In)? }
+    if p.eat(MATCH_OPERATOR) {
+        let pattern = p.parse_regex()?
+        return p.push(.Matches { key, pattern })
+    }
+    for operator in OPERATORS {
+        if p.eat(operator.text) {
+            let value = p.parse_value()?
+            return p.push(.Compare { key: key.clone(), comparison: operator.comparison, value })
+        }
+    }
+    p.push(.Key(key))
+}
+
+priv fn Parser.parse_in(mut p: Parser, key: str, comparison: Comparison) -> u64 fails { Refused } {
+    let list = p.word()
+    if list.is_empty() { fail Refused { reason: "expected a context key after in at ${p.at}" } }
+    p.names.push(list.clone())
+    p.push(.Compare { key: key.clone(), comparison, value: list })
+}
+
+priv fn Parser.eat_word(mut p: Parser, word: str) -> bool {
+    let saved = p.at
+    if p.word() == word { return true }
+    p.at = saved
+    false
+}
+
+priv fn Parser.word(mut p: Parser) -> str {
+    p.skip_space()
+    let start = p.at
+    while p.at < p.source.len() && !is_word_stop(p.source.byte(p.at)) { p.at += 1 }
+    p.source[start..p.at].clone()
+}
+
+priv fn is_word_stop(c: u8) -> bool {
+    for i in 0..WORD_STOPS.len() {
+        if WORD_STOPS.byte(i) == c { return true }
+    }
+    false
+}
+
+priv fn Parser.parse_value(mut p: Parser) -> str fails { Refused } {
+    p.skip_space()
+    if p.source[p.at..].starts_with("'") {
+        let end = std.text.find_from(p.source, "'", p.at + 1) catch {
+            std.NotFound { .. } => fail Refused { reason: "unterminated string at ${p.at}" }
+        }
+        let value = p.source[p.at + 1..end].clone()
+        p.at = end + 1
+        return value
+    }
+    let value = p.word()
+    if value.is_empty() { fail Refused { reason: "expected a value at ${p.at}" } }
+    value
+}
+
+priv fn Parser.parse_regex(mut p: Parser) -> Pattern fails { Refused } {
+    p.skip_space()
+    if !p.source[p.at..].starts_with("/") { fail Refused { reason: "expected /regex/ at ${p.at}" } }
+    let end = p.at + 1
+    while end < p.source.len() && p.source.byte(end) != '/' {
+        end += if p.source.byte(end) == '\\' && end + 1 < p.source.len() { 2 } else { 1 }
+    }
+    if end >= p.source.len() { fail Refused { reason: "unterminated regex at ${p.at}" } }
+    let body = p.source[p.at + 1..end].clone()
+    p.at = end + 1
+    let ignore_case = false
+    while p.at < p.source.len() && p.source.byte(p.at) >= 'a' && p.source.byte(p.at) <= 'z' {
+        if p.source.byte(p.at) == 'i' { ignore_case = true }
+        p.at += 1
+    }
+    compile_pattern(body, ignore_case)?
+}

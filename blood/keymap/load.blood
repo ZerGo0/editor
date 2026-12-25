@@ -1,0 +1,26 @@
+namespace keymap
+
+pub fn Keymap.load(preset: str, data: str, name: str) -> Keymap {
+    let k = Keymap {}
+    let user: Vec<Entry> = []
+    if !is_blank(data) {
+        try {
+            user = parse_entries(data, name)?
+        } catch {
+            jsonc.Problem { text, at } => k.problems.push(jsonc.Problem { text: text.clone(), at })
+        }
+    }
+    let problems: Vec<EntryProblem> = []
+    build_keymap(mut k, default_bindings(preset), user, mut problems)
+    if !problems.is_empty() {
+        let offsets = jsonc.element_offsets(data)
+        for p in problems {
+            k.problems.push(if p.index < offsets.len() {
+                jsonc.Problem.located(data, offsets[p.index], p.text)
+            } else {
+                jsonc.Problem.unlocated(p.text)
+            })
+        }
+    }
+    k
+}

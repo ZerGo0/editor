@@ -1,0 +1,23 @@
+namespace applog
+
+const PRIVATE_FILE_MODE: u32 = 0o600
+const PRIVATE_DIR_MODE: u32 = 0o700
+
+priv fn open_private(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, PRIVATE_FILE_MODE)?
+}
+
+priv fn make_private_dirs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(dir)? { return }
+    if std.path.parent_view(dir) is .Some(parent) && !parent.is_empty() { make_private_dirs(parent)? }
+    std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR_MODE) catch {
+        e => {
+            if e.kind != .Exists { fail e }
+        }
+    }
+}
+
+priv fn size_of_file(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return 0 }
+    std.sys.Fs.stat(path)?.len
+}

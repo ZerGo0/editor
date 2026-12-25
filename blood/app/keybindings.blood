@@ -1,0 +1,80 @@
+namespace app
+
+const IMPORT_FAILED: str = "Could not import the VS Code keybindings"
+
+fn App.import_keybindings(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    for source in keymap.vscode_sources(a.paths.home) {
+        if std.sys.Fs.exists(source.keybindings_path()) catch { std.sys.IoError { .. } => false } {
+            a.import_from(source)
+            return
+        }
+    }
+    a.fail_with("$IMPORT_FAILED: no VS Code keybindings.json was found in Code, Code - Insiders or VSCodium.")
+}
+
+priv fn App.import_from(mut a: App, source: keymap.Source) needs { std.sys.Fs, std.sys.Clock } {
+    let path = a.paths.keybindings()
+    let theirs_path = source.keybindings_path()
+    let .Some(theirs) = a.read_config(theirs_path) else { return }
+    let .Some(ours) = a.read_config(path) else { return }
+    let .Some(their_settings) = a.read_config(source.settings_path()) else { return }
+    let request = keymap.ImportRequest {
+        product: source.product.clone()
+        theirs
+        theirs_name: theirs_path
+        ours
+        ours_name: path.clone()
+        settings: their_settings
+        settings_name: source.settings_path()
+    }
+    let imported = keymap.import_keybindings(request, { id => a.registry.get(id) is .Some(_) }) catch {
+        e => {
+            a.fail_with("$IMPORT_FAILED: ${e.message()}")
+            return
+        }
+    }
+    let report = imported.report
+    if imported.merged is .Some(merged) {
+        try {
+            if !request.ours.is_empty() {
+                report.backup = keymap.backup_path(path, std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S"))
+                std.sys.Fs.write(report.backup, std.bytes.of_str(request.ours))?
+            }
+            std.sys.Fs.make_dir_all(a.paths.data)?
+            std.sys.Fs.write_durable(path, std.bytes.of_str(merged).view_of(), .Ordered)?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                a.fail_with("$IMPORT_FAILED: ${kind.message()}")
+                return
+            }
+        }
+    }
+    if report.dispatch is .Some(dispatch) { let _ = a.change_setting(settings.KEYBOARD_DISPATCH, .Text(dispatch.setting()), .User) }
+    a.reload_config()
+    for section in report.sections() {
+        a.log.push("${section.title}. ${section.note}")
+        for row in section.rows { a.log.push("  $row") }
+    }
+    let lines: Vec<str> = [report.headline()]
+    lines.append_move(report.details())
+    if !report.plan.skipped.is_empty() { lines.push("The log file lists the skipped entries.") }
+    a.say(std.text.join(lines, "\n"))
+}
+
+fn App.read_config(mut a: App, path: str) -> Option<str> needs { std.sys.Fs } {
+    let content = text_or_empty(path) catch {
+        std.sys.IoError { kind, .. } => {
+            a.fail_with("Could not read $path: ${kind.message()}")
+            return .None
+        }
+        std.Malformed { .. } => {
+            a.fail_with("Could not read $path: it is not UTF-8 text")
+            return .None
+        }
+    }
+    .Some(content)
+}
+
+fn text_or_empty(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+}

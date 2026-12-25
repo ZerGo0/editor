@@ -1,0 +1,89 @@
+namespace session
+
+pub struct Invalid {
+    pub field: str
+    pub expected: str
+}
+
+priv fn object_of(value: std.json.Value, name: str) -> Map<str, std.json.Value> fails { Invalid } {
+    let fields: Map<str, std.json.Value> = Map.new()
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                fields.insert(keys[i].clone(), values[i].clone())
+            }
+        }
+        .Null => {}
+        _ => fail Invalid { field: name.clone(), expected: "an object" }
+    }
+    fields
+}
+
+priv fn take(mut fields: Map<str, std.json.Value>, key: str) -> std.json.Value {
+    fields.shift_remove(key) ?? .Null
+}
+
+priv fn take_str(mut fields: Map<str, std.json.Value>, key: str) -> str fails { Invalid } {
+    str_of(take(mut fields, key), key)?
+}
+
+priv fn take_bool(mut fields: Map<str, std.json.Value>, key: str) -> bool fails { Invalid } {
+    match take(mut fields, key) {
+        .Null => false
+        .Bool(flag) => flag
+        _ => fail Invalid { field: key.clone(), expected: "a boolean" }
+    }
+}
+
+priv fn take_i64(mut fields: Map<str, std.json.Value>, key: str) -> i64 fails { Invalid } {
+    i64_of(take(mut fields, key), key)?
+}
+
+priv fn take_f64(mut fields: Map<str, std.json.Value>, key: str) -> f64 fails { Invalid } {
+    let value = take(mut fields, key)
+    if value.is_null() { return 0.0 }
+    let .Some(number) = value.as_f64() else { fail Invalid { field: key.clone(), expected: "a number" } }
+    number
+}
+
+priv fn take_list(mut fields: Map<str, std.json.Value>, key: str) -> Vec<std.json.Value> fails { Invalid } {
+    list_of(take(mut fields, key), key)?
+}
+
+priv fn take_strings(mut fields: Map<str, std.json.Value>, key: str) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    for item in take_list(mut fields, key)? {
+        out.push(str_of(item, key)?)
+    }
+    out
+}
+
+priv fn take_map(mut fields: Map<str, std.json.Value>, key: str) -> Map<str, std.json.Value> fails { Invalid } {
+    object_of(take(mut fields, key), key)?
+}
+
+priv fn str_of(value: std.json.Value, name: str) -> str fails { Invalid } {
+    match value {
+        .Null => ""
+        .Str(text) => text.clone()
+        _ => fail Invalid { field: name.clone(), expected: "a string" }
+    }
+}
+
+priv fn i64_of(value: std.json.Value, name: str) -> i64 fails { Invalid } {
+    if value.is_null() { return 0 }
+    let .Some(number) = value.as_i64() else { fail Invalid { field: name.clone(), expected: "an integer" } }
+    number
+}
+
+priv fn list_of(value: std.json.Value, name: str) -> Vec<std.json.Value> fails { Invalid } {
+    let out: Vec<std.json.Value> = []
+    match value {
+        .Null => {}
+        .List { items } => {
+            for i in 0..items.len() { out.push(items[i].clone()) }
+        }
+        _ => fail Invalid { field: name.clone(), expected: "a list" }
+    }
+    out
+}

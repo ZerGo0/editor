@@ -1,0 +1,44 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub enum Value {
+    Bool(bool)
+    Str(str)
+    Num(f64)
+    List(Vec<str>)
+}
+
+@derive(Copy, Eq, Show)
+priv enum Comparison { Equal, NotEqual, Less, LessOrEqual, Greater, GreaterOrEqual, In, NotIn }
+
+@derive(Eq, Show)
+priv enum Node {
+    Or { left: u64, right: u64 }
+    And { left: u64, right: u64 }
+    Not(u64)
+    Constant(bool)
+    Key(str)
+    Compare { key: str, comparison: Comparison, value: str }
+    Matches { key: str, pattern: Pattern }
+}
+
+@derive(Eq, Show)
+pub struct Clause {
+    priv source: str = ""
+    priv nodes: Vec<Node> = []
+    priv names: Vec<str> = []
+}
+
+pub fn Clause.text(c: Clause) -> str { c.source.clone() }
+
+pub fn Clause.keys(c: Clause) -> [str] { c.names[..] }
+
+pub fn Clause.unknown(c: Clause, context: Map<str, Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in c.names {
+        if !context.contains(name.clone()) { out.push(name.clone()) }
+    }
+    out
+}
+
+pub fn normalize_when(s: str) -> str { std.text.join(std.text.split_whitespace(s), "") }

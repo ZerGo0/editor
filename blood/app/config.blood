@@ -1,0 +1,74 @@
+namespace app
+
+const ZOOM_STEP: f64 = 1.2
+
+priv const USED_SETTINGS: [str; 7] = [
+    settings.COLOR_THEME, settings.FONT_SIZE, settings.LINE_HEIGHT, settings.LINE_NUMBERS
+    settings.RESTORE_WINDOWS, settings.ZOOM_LEVEL, settings.KEYMAP
+]
+
+fn is_used(key: str) -> bool { USED_SETTINGS.any({ k => k == key }) }
+
+// TECHDEBT: The System theme is dark, because Blood's ui package does not report the system appearance; follow the system when it does.
+fn palette_of(theme: str) -> design.Palette {
+    match theme {
+        "Light" => design.Palette.of(.Light, false)
+        "High Contrast Dark" => design.Palette.of(.Dark, true)
+        "High Contrast Light" => design.Palette.of(.Light, true)
+        _ => design.Palette.of(.Dark, false)
+    }
+}
+
+pub fn App.reload_config(mut a: App) needs { std.sys.Fs } {
+    a.settings.reload()
+    a.apply_settings()
+}
+
+fn App.apply_settings(mut a: App) needs { std.sys.Fs } {
+    a.palette = palette_of(a.settings.str(settings.COLOR_THEME))
+    let path = a.paths.keybindings()
+    a.keymap = keymap.Keymap.load(a.settings.str(settings.KEYMAP), a.read_config(path) ?? "", documents.name_of(path))
+    a.report_config_problems()
+}
+
+priv fn App.report_config_problems(mut a: App) {
+    let problems = messages_of("settings.json", a.settings.problems(.User))
+    problems.append_move(messages_of("The folder settings", a.settings.problems(.Folder)))
+    problems.append_move(messages_of("keybindings.json", a.keymap.problems))
+    let first = if problems.is_empty() { "" } else { problems[0].clone() }
+    if first == a.config_problem { return }
+    a.config_problem = first.clone()
+    if first.is_empty() { return }
+    a.notice = .Some(Notice { message: first, is_error: true })
+    a.log.append_move(move problems)
+}
+
+priv fn messages_of(name: str, problems: [jsonc.Problem]) -> Vec<str> { ["$name: ${p.message()}" for p in problems] }
+
+fn App.zoom(a: App) -> f32 { std.f64.pow(ZOOM_STEP, a.settings.int(settings.ZOOM_LEVEL).to_f64()).to_f32() }
+
+fn App.change_setting(mut a: App, key: str, value: settings.Value, scope: settings.Scope) -> bool needs { std.sys.Fs } {
+    a.settings.set(scope, key, value) catch {
+        e => {
+            a.fail_with(e.message())
+            return false
+        }
+    }
+    a.apply_settings()
+    true
+}
+
+fn App.reset_setting(mut a: App, key: str, scope: settings.Scope) needs { std.sys.Fs } {
+    a.settings.reset(scope, key) catch {
+        e => {
+            a.fail_with(e.message())
+            return
+        }
+    }
+    a.apply_settings()
+}
+
+fn App.change_zoom(mut a: App, step: i64) needs { std.sys.Fs } {
+    let level = if step == 0 { 0 } else { a.settings.int(settings.ZOOM_LEVEL) + step }
+    let _ = a.change_setting(settings.ZOOM_LEVEL, .Int(level), .User)
+}

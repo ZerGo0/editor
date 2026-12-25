@@ -16,6 +16,8 @@ pub enum Key {
     End
     PageUp
     PageDown
+    Insert
+    F(u8)
     Char(u32)
 }
 
@@ -41,19 +43,16 @@ pub enum Event {
     Focus
     Blur
     Tick
+    Wake
+    Shown
     Close
-}
-
-@derive(Copy, Eq, Show)
-pub struct Metrics {
-    pub width: f32 = 0.0
-    pub height: f32 = 0.0
-    pub cell: f32 = 0.0
 }
 
 pub struct Requests {
     pub copy: Option<str> = .None
     pub paste: bool = false
     pub tick: bool = false
+    pub wake_ms: Option<u64> = .None
+    pub screenshot: Option<str> = .None
     pub quit: bool = false
 }

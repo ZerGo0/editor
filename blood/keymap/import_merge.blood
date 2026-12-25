@@ -1,0 +1,31 @@
+namespace keymap
+
+const IMPORT_COMMENT: str = "// Imported from VS Code"
+const ARRAY_OPEN: u8 = '['
+const ARRAY_CLOSE: u8 = ']'
+const NOT_AN_ARRAY: str = "keybindings.json is not a JSON array"
+
+pub fn append_entries(data: str, entries: [Entry]) -> str fails { Refused } {
+    if entries.is_empty() { return data.clone() }
+    let block = "\n$INDENT$IMPORT_COMMENT\n${rendered_entries(entries)}"
+    let standard = jsonc.standard(data)
+    let trimmed = std.text.trim_end(standard)
+    if trimmed.trim().is_empty() {
+        let out = std.text.trim_end(data)
+        if !out.is_empty() { out.push("\n") }
+        out.push("[$block\n]\n")
+        return out
+    }
+    let close_at = trimmed.len() - 1
+    if trimmed.byte(close_at) != ARRAY_CLOSE || std.text.trim_start(standard).byte(0) != ARRAY_OPEN {
+        fail Refused { reason: NOT_AN_ARRAY.clone() }
+    }
+    let before = std.text.trim_end(standard[..close_at])
+    if before.is_empty() { fail Refused { reason: NOT_AN_ARRAY.clone() } }
+    let end = before.len()
+    let insert = if before.byte(end - 1) == ARRAY_OPEN { block.clone() } else { ",$block" }
+    if !is_trivia(data.byte(end)) { insert.push("\n") }
+    "${data[..end]}$insert${data[end..]}"
+}
+
+priv fn is_trivia(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }

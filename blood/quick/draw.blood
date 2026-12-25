@@ -1,0 +1,75 @@
+namespace quick
+
+const FIELD_TOP: f32 = 6.0
+const ROWS_TOP: f32 = 38.0
+const ICON_WIDTH: f32 = 22.0
+const DETAIL_GAP: f32 = 8.0
+
+priv fn Input.visible_rows(input: Input) -> u64 {
+    let count = input.shown.len()
+    if count == 0 { 1 } else { std.num.min(count - std.num.min(input.first, count), design.QUICK_INPUT_ROWS) }
+}
+
+pub fn Input.frame(input: Input, metrics: canvas.Metrics) -> canvas.Rect {
+    let w = std.num.min(design.QUICK_INPUT_WIDTH, std.num.max(metrics.width - 2.0 * design.PAD_PANEL, design.QUICK_INPUT_MIN_WIDTH))
+    let h = ROWS_TOP + input.visible_rows().to_f32() * design.ROW_HEIGHT + design.PAD_POPOVER
+    canvas.Rect { x: std.f32.floor((metrics.width - w) / 2.0), y: design.OFFSET_QUICK_OPEN, w, h }
+}
+
+priv fn field_at(at: canvas.Rect) -> canvas.Rect {
+    canvas.Rect { x: FIELD_TOP, y: FIELD_TOP, w: at.w - 2.0 * FIELD_TOP, h: design.CONTROL_HEIGHT }
+}
+
+pub fn Input.click_field(mut input: Input, x: f32, metrics: canvas.Metrics) {
+    let at = input.frame(metrics)
+    input.field.click(x - at.x - field_at(at).x - design.PAD_INPUT, metrics)
+}
+
+pub fn Input.draw(input: Input, is_focused: bool, mut p: design.Painter) {
+    let at = input.frame(p.metrics)
+    p.open_popover(at, p.palette.layer.quick_input, p.palette.border.widget)
+    p.target(p.bounds(), .Item { list: FIELD, index: 0 })
+    input.field.draw(field_at(at), input.placeholder, is_focused, mut p)
+    if input.shown.is_empty() {
+        p.text(input.empty, row_at(at, 0), p.palette.text.secondary)
+        return
+    }
+    let group = ""
+    for i in 0..input.visible_rows() {
+        let row = input.first + i
+        let item = input.items[input.shown[row].index]
+        input.draw_row(row, row_at(at, i), item.group != group, mut p)
+        group = item.group.clone()
+    }
+}
+
+priv fn row_at(at: canvas.Rect, i: u64) -> canvas.Rect {
+    canvas.Rect { x: design.PAD_POPOVER, y: ROWS_TOP + i.to_f32() * design.ROW_HEIGHT, w: at.w - 2.0 * design.PAD_POPOVER, h: design.ROW_HEIGHT }
+}
+
+priv fn Input.draw_row(input: Input, row: u64, at: canvas.Rect, starts_group: bool, mut p: design.Painter) {
+    let c = p.palette.list
+    let is_selected = row == input.selected
+    let found = input.shown[row]
+    let item = input.items[found.index]
+    if is_selected { p.outlined(at, c.pick_selection, c.selection_outline, design.RADIUS_CONTROL) } else if p.is_over(at) { p.outlined(at, c.hover, c.hover_outline, design.RADIUS_CONTROL) }
+    p.item(at, ROWS, row)
+    let color = if is_selected { c.pick_selection_text } else { p.palette.text.primary }
+    let faint = if is_selected { c.pick_selection_text } else { p.palette.text.secondary }
+    let x = at.x + design.PAD_ROW
+    if !item.icon.is_empty() {
+        let place = canvas.Rect { x, w: design.ICON_SIZE, ..at }
+        if item.icon.ends_with(".svg") { p.file_icon(item.icon, place) } else { p.icon(item.icon, place, color) }
+        x += ICON_WIDTH
+    }
+    let right = p.keys(item.keys, at.right() - design.PAD_ROW, at)
+    if starts_group && !item.group.is_empty() {
+        let w = p.width_of(item.group, design.CAPTION)
+        right -= w + design.GAP_CONTROL
+        p.text(item.group, canvas.Rect { x: right, w: w + design.GAP_TIGHT, ..at }, faint, design.CAPTION)
+    }
+    p.matched_text(item.label, found.found.positions, canvas.Rect { x, w: std.num.max(right - x - design.GAP_CONTROL, 0.0), ..at }, color, if is_selected { c.pick_selection_text } else { c.pick_highlight })
+    if item.detail.is_empty() { return }
+    let detail_x = x + p.width_of(item.label) + DETAIL_GAP
+    p.text(item.detail, canvas.Rect { x: detail_x, w: std.num.max(right - detail_x - design.GAP_CONTROL, 0.0), ..at }, faint, design.LABEL)
+}

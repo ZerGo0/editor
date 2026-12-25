@@ -1,0 +1,44 @@
+namespace applog
+
+priv fn line_bytes() -> Vec<u8> {
+    std.bytes.of_str("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n")
+}
+
+test "the log rotates and keeps its backups" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let logs = dir.join("logs")?
+        let writer = applog.Writer.open(applog.path(logs), 100, 2)?
+        for _ in 0..20 { writer.write(line_bytes().view_of())? }
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list(logs)? {
+            names.push(entry.name.clone())
+            assert std.sys.Fs.stat(std.path.join(logs, entry.name))?.len <= 100
+        }
+        names.sort()
+        assert names == ["editor.1.log", "editor.2.log", "editor.log"]
+    }
+}
+
+test "the log appends after a reopen and is private" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let logs = dir.join("a/b")?
+        let path = applog.path(logs)
+        for text in ["one\n", "two\n"] {
+            let writer = applog.Writer.open(path, applog.MAX_SIZE, applog.MAX_BACKUPS)?
+            writer.write(std.bytes.of_str(text).view_of())?
+        }
+        assert std.sys.Fs.read_text(path)? == "one\ntwo\n"
+        assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+        assert std.sys.Fs.stat(logs)?.mode & 0o777 == 0o700
+    }
+}
+
+test "a line has the time stamp of Go's log package" {
+    let at = std.time.utc(std.time.parse_rfc3339("2009-01-23T01:23:23.0012349Z")?)
+    assert format_line(at, "hello") == "2009/01/23 01:23:23.001234 hello\n"
+    assert format_line(at, "hello\n") == "2009/01/23 01:23:23.001234 hello\n"
+}

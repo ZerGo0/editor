@@ -1,0 +1,84 @@
+namespace design
+
+pub const GAP_TIGHT: f32 = 2.0
+pub const GAP_INLINE: f32 = 4.0
+pub const GAP_ROW_ICON: f32 = 6.0
+pub const GAP_CONTROL: f32 = 8.0
+pub const GAP_GROUP: f32 = 12.0
+pub const GAP_SECTION: f32 = 16.0
+
+pub const PAD_ROW: f32 = 8.0
+pub const PAD_VIEW: f32 = 20.0
+pub const PAD_PANEL: f32 = 12.0
+pub const PAD_POPOVER: f32 = 4.0
+pub const PAD_CONTROL: f32 = 8.0
+pub const PAD_BUTTON: f32 = 12.0
+pub const PAD_INPUT: f32 = 6.0
+pub const PAD_KEY: f32 = 4.0
+pub const PAD_NOTICE: f32 = 8.0
+pub const PAD_STATUS_ITEM: f32 = 6.0
+pub const PAD_TAB: f32 = 12.0
+pub const PAD_TOOLTIP: f32 = 8.0
+pub const INDENT_STEP: f32 = 8.0
+pub const OFFSET_POPOVER: f32 = 2.0
+pub const OFFSET_QUICK_OPEN: f32 = 4.0
+pub const OFFSET_TOOLTIP: f32 = 6.0
+
+pub const ROW_HEIGHT: f32 = 22.0
+pub const HEADER_HEIGHT: f32 = 22.0
+pub const VIEW_TITLE_HEIGHT: f32 = 35.0
+pub const TAB_HEIGHT: f32 = 35.0
+pub const TITLE_BAR_HEIGHT: f32 = 36.0
+pub const STATUS_BAR_HEIGHT: f32 = 22.0
+pub const CONTROL_HEIGHT: f32 = 26.0
+pub const TOOLTIP_HEIGHT: f32 = 24.0
+
+pub const ICON_SIZE: f32 = 16.0
+pub const ICON_SIZE_GLYPH: f32 = 12.0
+pub const ICON_SIZE_LARGE: f32 = 32.0
+pub const ICON_BUTTON_SIZE: f32 = 22.0
+pub const SWITCH_WIDTH: f32 = 28.0
+pub const SWITCH_HEIGHT: f32 = 16.0
+pub const SWITCH_KNOB: f32 = 12.0
+pub const KEY_CAP_HEIGHT: f32 = 18.0
+pub const KEY_CAP_MIN_WIDTH: f32 = 18.0
+pub const DIRTY_DOT_SIZE: f32 = 8.0
+pub const TWISTIE_WIDTH: f32 = 16.0
+pub const SASH_SIZE: f32 = 4.0
+pub const SCROLLBAR_SIZE: f32 = 10.0
+pub const SCROLLBAR_THUMB_MIN: f32 = 20.0
+
+pub const SIDEBAR_WIDTH: f32 = 240.0
+pub const SIDEBAR_MIN_WIDTH: f32 = 170.0
+pub const EDITOR_MIN_WIDTH: f32 = 220.0
+pub const TAB_MIN_WIDTH: f32 = 80.0
+pub const TAB_MAX_WIDTH: f32 = 240.0
+pub const DIALOG_WIDTH: f32 = 440.0
+pub const MENU_WIDTH: f32 = 320.0
+pub const QUICK_INPUT_WIDTH: f32 = 600.0
+pub const QUICK_INPUT_MIN_WIDTH: f32 = 320.0
+pub const QUICK_INPUT_ROWS: u64 = 20
+pub const COMMAND_CENTER_WIDTH: f32 = 600.0
+pub const COMMAND_CENTER_MIN_WIDTH: f32 = 160.0
+pub const NOTICE_WIDTH: f32 = 400.0
+pub const TOOLTIP_MAX_WIDTH: f32 = 300.0
+pub const SETTINGS_NAV_WIDTH: f32 = 180.0
+pub const SETTINGS_CONTROL_WIDTH: f32 = 320.0
+
+pub const RADIUS_INLINE: f32 = 2.0
+pub const RADIUS_CONTROL: f32 = 4.0
+pub const RADIUS_POPOVER: f32 = 6.0
+
+pub const BORDER_WIDTH: f32 = 1.0
+pub const INDICATOR_WIDTH: f32 = 1.0
+pub const MODIFIED_BAR_WIDTH: f32 = 2.0
+pub const CARET_WIDTH: f32 = 2.0
+
+pub const BODY: canvas.Font = canvas.Font { size: 13.0 }
+pub const STRONG: canvas.Font = canvas.Font { size: 13.0, weight: .Semibold }
+pub const LABEL: canvas.Font = canvas.Font { size: 12.0 }
+pub const CAPTION: canvas.Font = canvas.Font { size: 11.0 }
+pub const TITLE: canvas.Font = canvas.Font { size: 11.0, weight: .Bold }
+pub const HEADING: canvas.Font = canvas.Font { size: 15.0, weight: .Semibold }
+
+pub const TOOLTIP_DELAY_MS: u64 = 400

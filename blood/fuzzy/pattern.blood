@@ -1,0 +1,34 @@
+namespace fuzzy
+
+priv struct Term {
+    chars: Vec<std.text.Char>
+    case_sensitive: bool
+}
+
+priv fn parse(pattern: str) -> Vec<Term> {
+    let chars: Vec<std.text.Char> = []
+    decode_into(mut chars, pattern)
+    let terms: Vec<Term> = []
+    let word: Vec<std.text.Char> = []
+    for c in chars {
+        if std.text.is_whitespace(c) {
+            push_term(mut terms, mut word)
+        } else {
+            word.push(c)
+        }
+    }
+    push_term(mut terms, mut word)
+    terms
+}
+
+priv fn push_term(mut terms: Vec<Term>, mut word: Vec<std.text.Char>) {
+    if word.is_empty() { return }
+    let case_sensitive = false
+    for c in word {
+        if is_upper(c) { case_sensitive = true }
+    }
+    if !case_sensitive {
+        for c in mut word { c = fold(c) }
+    }
+    terms.push(Term { chars: std.mem.take(mut word), case_sensitive })
+}

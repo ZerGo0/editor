@@ -1,0 +1,26 @@
+namespace settings
+
+const APP_WIDE_REASON: str = "applies to all windows; set it in the user settings"
+
+@derive(Eq, Show)
+pub enum Error {
+    UnknownSetting(str)
+    AppWide(str)
+    NoFolder
+    ReadOnly(str)
+    Invalid { key: str, reason: str }
+    Unparsable(str)
+    Io(std.sys.IoError)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .UnknownSetting(key) => "$key: unknown setting"
+        .AppWide(key) => "$key: $APP_WIDE_REASON"
+        .NoFolder => "No folder is open"
+        .ReadOnly(path) => "$path: the file is read-only"
+        .Invalid { key, reason } => "$key: $reason"
+        .Unparsable(cause) => cause.clone()
+        .Io(cause) => "${cause.path}: ${cause.kind.message()}"
+    }
+}

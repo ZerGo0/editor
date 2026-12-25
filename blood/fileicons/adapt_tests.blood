@@ -1,0 +1,44 @@
+namespace fileicons
+
+priv const DARK_SURFACES: [u32; 3] = [0x1F1F1F, 0x181818, 0x2A2D2E]
+priv const LIGHT_SURFACES: [u32; 5] = [0xFFFFFF, 0xF8F8F8, 0xF2F2F2, 0xE8E8E8, 0xE4E6F1]
+
+priv fn light(svg: str) -> str { adapt(svg, LIGHT_SURFACES, true) }
+
+priv fn dark(svg: str) -> str { adapt(svg, DARK_SURFACES, false) }
+
+test "a colour that reaches the target on every surface is kept" {
+    let svg = "<path fill=\"#00ACC1\"/>"
+    assert dark(svg) == svg
+}
+
+test "a colour that fails on a light surface is darkened" {
+    assert light("<path fill=\"#00acc1\"/>") == "<path fill=\"#008b9c\"/>"
+    assert light("<path fill=\"#f9a825\"/>") == "<path fill=\"#ac741a\"/>"
+    assert light("<path stroke=\"#42a5f5\"/>") == "<path stroke=\"#3584c4\"/>"
+}
+
+test "a colour that fails on a dark surface is lightened" {
+    let adapted = dark("<stop stop-color=\"#000\"/><path fill=\"#111111\"/>")
+    assert !adapted.contains("#000")
+    assert !adapted.contains("#111111")
+}
+
+test "knockout and detail colours do not set the shade but are shaded with the rest" {
+    let knockout = light("<path fill=\"#fff\"/><path fill=\"#00acc1\"/>")
+    assert knockout.contains("#008b9c")
+    assert !knockout.contains("#fff")
+    let detail = light("<path fill=\"#00acc1\"/><path id=\"motive\" fill=\"#dcedc8\"/>")
+    assert detail.contains("#008b9c")
+    assert !detail.contains("#dcedc8")
+}
+
+test "only whole fill, stroke and stop-color attributes with hex colours count" {
+    let svg = "<path xfill=\"#eee\" fill=\"#1234567\" fill=\"#12\" fill='#eee' fill=\"none\"/>fill=\"#eee\""
+    assert light(svg) == svg
+}
+
+test "an svg without colours is unchanged" {
+    assert light("<svg/>") == "<svg/>"
+    assert light("") == ""
+}

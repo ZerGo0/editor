@@ -1,0 +1,126 @@
+namespace preferences
+
+const HEADER_HEIGHT: f32 = 80.0
+const SCOPE_WIDTH: f32 = 72.0
+const DESCRIPTION_LINE: f32 = 18.0
+const MIN_NAV_WIDTH: f32 = 640.0
+const NOTE_INACTIVE: str = "This setting has no effect in this app yet."
+
+struct Row {
+    def: u64
+    y: f32
+    h: f32
+    lines: Vec<str>
+}
+
+priv fn nav_width(width: f32) -> f32 { if width < MIN_NAV_WIDTH { 0.0 } else { design.SETTINGS_NAV_WIDTH } }
+
+priv fn text_width(width: f32) -> f32 { std.num.max(width - nav_width(width) - 2.0 * design.PAD_VIEW, 0.0) }
+
+fn View.rows(v: View, store: settings.Store, metrics: canvas.Metrics, width: f32) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let y: f32 = 0.0
+    for def in v.shown(store) {
+        let lines = metrics.wrap(store.defs()[def].description, design.LABEL, text_width(width))
+        let h = design.GAP_GROUP + design.ROW_HEIGHT + (lines.len() + 1).to_f32() * DESCRIPTION_LINE + design.GAP_INLINE + design.CONTROL_HEIGHT + design.GAP_GROUP
+        rows.push(Row { def, y, h, lines })
+        y += h
+    }
+    rows
+}
+
+pub fn View.draw(v: View, store: settings.Store, is_focused: bool, is_active: |str| -> bool, mut p: design.Painter) {
+    let pane = p.pane
+    v.draw_header(is_focused, store.has_folder(), mut p)
+    let nav = nav_width(pane.w)
+    let body = canvas.Rect { y: pane.y + HEADER_HEIGHT, h: std.num.max(pane.h - HEADER_HEIGHT, 0.0), ..pane }
+    if nav > 0.0 { v.draw_navigation(canvas.Rect { w: nav, ..body }, mut p) }
+    p.open(canvas.Rect { x: body.x + nav, w: body.w - nav, ..body }, p.palette.layer.editor)
+    let rows = v.rows(store, p.metrics, pane.w)
+    if rows.is_empty() {
+        p.empty("search", "No settings found", "Change the search text or the category.")
+        return
+    }
+    for i in 0..rows.len() {
+        if rows[i].y + rows[i].h < v.scroll { continue }
+        if rows[i].y > v.scroll + body.h { break }
+        v.draw_row(i, rows[i], store, is_focused, is_active, mut p)
+    }
+    let last = rows[rows.len() - 1]
+    p.scrollbar(v.scroll, last.y + last.h, p.bounds())
+}
+
+priv fn View.draw_header(v: View, is_focused: bool, has_folder: bool, mut p: design.Painter) {
+    let field = canvas.Rect { x: design.PAD_VIEW, y: design.GAP_GROUP, w: std.num.max(p.pane.w - 2.0 * design.PAD_VIEW, 0.0), h: design.CONTROL_HEIGHT }
+    v.search.draw(field, "Search settings", is_focused && v.focus == .Search, mut p)
+    p.item(field, SEARCH, 0)
+    let titles: [str; 2] = ["User", "Folder"]
+    for i in 0..(if has_folder { titles.len() } else { 1 }) {
+        let at = canvas.Rect { x: design.PAD_VIEW + i.to_f32() * SCOPE_WIDTH, y: field.bottom() + design.GAP_INLINE, w: SCOPE_WIDTH, h: design.CONTROL_HEIGHT }
+        let is_chosen = (v.scope == .Folder) == (i == 1)
+        p.text(titles[i], at, if is_chosen || p.is_over(at) { p.palette.text.primary } else { p.palette.text.secondary }, design.BODY, .Center)
+        if is_chosen { p.fill(canvas.Rect { y: at.bottom() - design.INDICATOR_WIDTH, h: design.INDICATOR_WIDTH, ..at }, p.palette.accent.focus) }
+        p.item(at, SCOPES, i)
+    }
+    p.fill(canvas.Rect { x: 0.0, y: HEADER_HEIGHT - design.BORDER_WIDTH, w: p.pane.w, h: design.BORDER_WIDTH }, p.palette.border.base)
+}
+
+priv fn View.draw_navigation(v: View, at: canvas.Rect, mut p: design.Painter) {
+    p.open(at, p.palette.layer.editor)
+    for i in 0..settings.CATEGORIES.len() + 1 {
+        let row = canvas.Rect { x: 0.0, y: design.GAP_CONTROL + i.to_f32() * design.ROW_HEIGHT, w: at.w, h: design.ROW_HEIGHT }
+        let state = design.RowState { is_selected: i == v.category }
+        p.row(row, state)
+        p.item(row, NAVIGATION, i)
+        p.text(if i == 0 { ALL_CATEGORIES } else { settings.CATEGORIES[i - 1] }, canvas.Rect { x: design.PAD_VIEW, w: at.w - design.PAD_VIEW, ..row }, p.row_text(state))
+    }
+}
+
+priv fn View.draw_row(v: View, i: u64, row: Row, store: settings.Store, is_focused: bool, is_active: |str| -> bool, mut p: design.Painter) {
+    let def = store.defs()[row.def]
+    let c = p.palette
+    let at = canvas.Rect { x: 0.0, y: row.y - v.scroll, w: p.pane.w, h: row.h }
+    let is_selected = i == v.selected && v.focus != .Search
+    if is_selected { p.outlined(at.inset(design.BORDER_WIDTH), c.list.inactive_selection, if is_focused { c.list.focus_outline } else { design.TRANSPARENT }, design.RADIUS_CONTROL) }
+    let is_set = store.is_set(v.scope, def.key)
+    if is_set { p.fill(canvas.Rect { x: design.PAD_CONTROL, y: at.y + design.GAP_GROUP, w: design.MODIFIED_BAR_WIDTH, h: at.h - 2.0 * design.GAP_GROUP }, c.git.modified) }
+    let line = canvas.Rect { x: design.PAD_VIEW, y: at.y + design.GAP_GROUP, w: text_width(p.pane.w + nav_width(p.metrics.width)), h: design.ROW_HEIGHT }
+    let category = "${def.category}: "
+    let category_width = p.width_of(category, design.STRONG)
+    p.text(category, line, c.text.secondary, design.STRONG)
+    p.text(def.title, canvas.Rect { x: line.x + category_width, w: line.w - category_width - design.ICON_BUTTON_SIZE, ..line }, c.text.primary, design.STRONG)
+    if is_set {
+        let reset = canvas.Rect { x: at.right() - design.PAD_VIEW - design.ICON_BUTTON_SIZE, w: design.ICON_BUTTON_SIZE, ..line }
+        p.icon_button("undo", reset)
+        p.target(reset, .Item { list: RESETS, index: i }, "Reset Setting")
+    }
+    let y = line.bottom()
+    for text in row.lines {
+        p.text(text, canvas.Rect { y, h: DESCRIPTION_LINE, ..line }, c.text.secondary, design.LABEL)
+        y += DESCRIPTION_LINE
+    }
+    let note = canvas.Rect { y, h: DESCRIPTION_LINE, ..line }
+    if is_selected && !v.error.is_empty() { p.text(v.error, note, c.severity.error, design.LABEL) } else if !is_active(def.key) { p.text(NOTE_INACTIVE, note, c.severity.warning, design.LABEL) }
+    let control = canvas.Rect { x: line.x, y: note.bottom() + design.GAP_INLINE, w: std.num.min(design.SETTINGS_CONTROL_WIDTH, line.w), h: design.CONTROL_HEIGHT }
+    v.draw_control(def, control, is_selected, is_focused, store, mut p)
+    p.item(control, CONTROLS, i)
+}
+
+priv fn View.draw_control(v: View, def: settings.Def, at: canvas.Rect, is_selected: bool, is_focused: bool, store: settings.Store, mut p: design.Painter) {
+    let value = store.value(def.key) ?? def.default.clone()
+    match def.kind {
+        .Bool => {
+            let is_on = value == .Bool(true)
+            p.switch(is_on, canvas.Rect { y: at.y + (at.h - design.SWITCH_HEIGHT) / 2.0, ..at }, design.Look { is_focused: is_selected && is_focused })
+            let x = at.x + design.SWITCH_WIDTH + design.GAP_CONTROL
+            p.text(if is_on { "On" } else { "Off" }, canvas.Rect { x, w: at.right() - x, ..at }, p.palette.text.secondary, design.LABEL)
+        }
+        .Enum => p.select(def.option_label(text_of(value)), at, design.Look { is_focused: is_selected && is_focused })
+        _ => if is_selected && v.focus == .Value {
+            v.value.draw(at, "", is_focused, mut p)
+        } else {
+            p.outlined(at, p.palette.layer.input, p.palette.border.input, design.RADIUS_CONTROL)
+            p.text(text_of(value), canvas.Rect { x: at.x + design.PAD_INPUT, w: at.w - 2.0 * design.PAD_INPUT, ..at }, p.palette.text.primary)
+        }
+    }
+}

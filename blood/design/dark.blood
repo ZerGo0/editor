@@ -1,0 +1,156 @@
+namespace design
+
+priv fn dark_colors() -> Palette {
+    Palette {
+        is_dark: true
+        layer: Layers {
+            title_bar: opaque(0x181818)
+            activity_bar: opaque(0x181818)
+            side_bar: opaque(0x181818)
+            editor: opaque(0x1F1F1F)
+            panel: opaque(0x181818)
+            section_header: opaque(0x2B2B2B)
+            status_bar: opaque(0x181818)
+            tab_bar: opaque(0x181818)
+            input: opaque(0x313131)
+            menu: opaque(0x1F1F1F)
+            widget: opaque(0x202020)
+            quick_input: opaque(0x222222)
+        }
+        text: Texts {
+            primary: opaque(0xCCCCCC)
+            strong: opaque(0xFFFFFF)
+            secondary: opaque(0x9D9D9D)
+            muted: opaque(0x989898)
+            disabled: tint(0xCCCCCC, 0x80)
+            link: opaque(0x4DAAFC)
+            selection: opaque(0x264F78)
+        }
+        icon: opaque(0xCCCCCC)
+        accent: Accents {
+            base: opaque(0x0078D4)
+            hover: opaque(0x026EC1)
+            text: opaque(0xFFFFFF)
+            focus: opaque(0x0078D4)
+        }
+        control: Controls {
+            hover: tint(0x5A5D5E, 0x50)
+            pressed: tint(0x686B6C, 0x70)
+            toggled: opaque(0x383A49)
+            toggle_active: tint(0x2489DB, 0x82)
+            toggle_active_border: opaque(0x2488DB)
+            button_border: tint(0xFFFFFF, 0x1A)
+            secondary: opaque(0x313131)
+            secondary_hover: opaque(0x3C3C3C)
+            secondary_text: opaque(0xCCCCCC)
+            checkbox: opaque(0x313131)
+            scrollbar: tint(0x797979, 0x66)
+        }
+        border: Borders {
+            base: opaque(0x2B2B2B)
+            input: opaque(0x3C3C3C)
+            widget: opaque(0x454545)
+            section: opaque(0x2B2B2B)
+        }
+        list: Lists {
+            hover: opaque(0x2A2D2E)
+            active_selection: opaque(0x04395E)
+            active_selection_text: opaque(0xFFFFFF)
+            active_selection_secondary: opaque(0xCCCCCC)
+            inactive_selection: opaque(0x37373D)
+            focus_outline: opaque(0x0078D4)
+            drop: opaque(0x062F4A)
+            highlight: opaque(0x2AAAFF)
+            focus_highlight: opaque(0x2AAAFF)
+            indent_guide: opaque(0x585858)
+            pick_selection: opaque(0x04395E)
+            pick_selection_text: opaque(0xFFFFFF)
+            pick_highlight: opaque(0x2AAAFF)
+        }
+        tab: Tabs {
+            active: opaque(0x1F1F1F)
+            inactive: opaque(0x181818)
+            hover: opaque(0x1F1F1F)
+            border: opaque(0x2B2B2B)
+            active_border_top: opaque(0x0078D4)
+            active_text: opaque(0xFFFFFF)
+            inactive_text: opaque(0x9D9D9D)
+        }
+        bar: Bars {
+            status_text: opaque(0xCCCCCC)
+            status_hover: tint(0xF1F1F1, 0x33)
+            command_center: tint(0xCCCCCC, 0x0D)
+            command_center_hover: tint(0xCCCCCC, 0x1A)
+            command_center_border: tint(0xCCCCCC, 0x33)
+            activity_active: opaque(0xE7E7E7)
+            activity_inactive: opaque(0x9D9D9D)
+            activity_indicator: opaque(0xE7E7E7)
+        }
+        menu: Menus {
+            selection: opaque(0x0078D4)
+            selection_text: opaque(0xFFFFFF)
+            separator: opaque(0x454545)
+            border: opaque(0x454545)
+        }
+        badge: Badges {
+            background: opaque(0x616161)
+            text: opaque(0xF8F8F8)
+            accent: opaque(0x0078D4)
+            accent_text: opaque(0xFFFFFF)
+        }
+        key: Keys {
+            background: tint(0x808080, 0x2B)
+            border: tint(0x333333, 0x99)
+            bottom: tint(0x444444, 0x99)
+            text: opaque(0xCCCCCC)
+        }
+        severity: Severities {
+            error: opaque(0xF48771)
+            warning: opaque(0xCCA700)
+            info: opaque(0x3794FF)
+            success: opaque(0x3FB950)
+            error_background: opaque(0x5A1D1D)
+            error_border: opaque(0xBE1100)
+            warning_background: opaque(0x352A05)
+            warning_border: opaque(0xB89500)
+            info_background: opaque(0x063B49)
+            info_border: opaque(0x007ACC)
+        }
+        git: GitColors {
+            added: opaque(0x81B88B)
+            modified: opaque(0xE2C08D)
+            deleted: opaque(0xE8786A)
+            renamed: opaque(0x73C991)
+            untracked: opaque(0x73C991)
+            ignored: opaque(0x959595)
+            conflict: opaque(0xED8796)
+            submodule: opaque(0x8DB9E2)
+        }
+        diff: DiffColors {
+            inserted_line: tint(0x9BB955, 0x33)
+            removed_line: tint(0xFF0000, 0x33)
+            inserted_text: tint(0x9CCC2C, 0x33)
+            removed_text: tint(0xFF0000, 0x33)
+            gutter_added: opaque(0x2EA043)
+            gutter_modified: opaque(0x0078D4)
+            gutter_deleted: opaque(0xF85149)
+        }
+        shadow: tint(0x000000, 0x5C)
+        syntax: Syntax {
+            keyword: opaque(0x569CD6)
+            type_name: opaque(0x4EC9B0)
+            function: opaque(0xDCDCAA)
+            property: opaque(0x9CDCFE)
+            constant: opaque(0x4FC1FF)
+            number: opaque(0xB5CEA8)
+            string: opaque(0xCE9178)
+            escape: opaque(0xD7BA7D)
+            regexp: opaque(0xD16969)
+            comment: opaque(0x6A9955)
+            tag: opaque(0x7EE787)
+            attribute: opaque(0x9CDCFE)
+            meta: opaque(0xC586C0)
+            heading: opaque(0x569CD6)
+        }
+    }
+}

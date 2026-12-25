@@ -1,0 +1,17 @@
+namespace editor
+
+priv fn boundary_near(buffer: text.Buffer, at: u64) -> u64 {
+    if at == 0 || at >= buffer.len() { return std.num.min(at, buffer.len()) }
+    let before = buffer.previous_boundary(at)
+    if buffer.next_boundary(before) == at { at } else { before }
+}
+
+pub fn Editor.restore(mut e: Editor, line: u64, column: u64, selections: [text.Selection], scroll: f64) {
+    let buffer = e.document.buffer
+    let last = buffer.line_count() - 1
+    if line > last { return }
+    let places = [text.Selection { anchor: boundary_near(buffer, s.anchor), head: boundary_near(buffer, s.head) } for s in selections]
+    if places.is_empty() { places.push(text.Selection.caret(boundary_near(buffer, std.num.min(buffer.line_start(line) + column, buffer.line_end(line))))) }
+    e.document.select(move places, 0)
+    e.scroll.y = std.num.max(scroll, 0.0)
+}

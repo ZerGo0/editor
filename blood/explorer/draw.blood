@@ -1,0 +1,37 @@
+namespace explorer
+
+pub const ROWS: str = "explorer"
+
+pub fn Tree.draw(t: Tree, is_focused: bool, is_modified: |str| -> bool, mut p: design.Painter) {
+    let at = p.bounds()
+    if t.nodes.is_empty() {
+        p.empty("folder", "The folder is empty", "Files that you add show here.")
+        return
+    }
+    let i = (t.scroll / design.ROW_HEIGHT).to_u64()
+    while i < t.nodes.len() && i.to_f32() * design.ROW_HEIGHT < t.scroll + at.h {
+        t.draw_row(i, is_focused, is_modified(t.nodes[i].path), mut p)
+        i += 1
+    }
+    p.scrollbar(t.scroll, t.nodes.len().to_f32() * design.ROW_HEIGHT, at)
+}
+
+priv fn Tree.draw_row(t: Tree, i: u64, is_focused: bool, is_modified: bool, mut p: design.Painter) {
+    let node = t.nodes[i]
+    let at = canvas.Rect { x: 0.0, y: i.to_f32() * design.ROW_HEIGHT - t.scroll, w: p.pane.w, h: design.ROW_HEIGHT }
+    let state = design.RowState { is_selected: i == t.cursor, is_focused }
+    p.row(at, state)
+    p.item(at, ROWS, i)
+    for level in 0..node.depth {
+        let x = design.PAD_ROW + level.to_f32() * design.INDENT_STEP + design.TWISTIE_WIDTH / 2.0
+        p.fill(canvas.Rect { x, w: design.BORDER_WIDTH, ..at }, p.palette.list.indent_guide)
+    }
+    let x = design.PAD_ROW + node.depth.to_f32() * design.INDENT_STEP
+    let color = if is_modified && !(state.is_selected && is_focused) { p.palette.git.modified } else { p.row_text(state) }
+    if node.is_dir { p.twistie(node.is_open, canvas.Rect { x, ..at }, color) }
+    x += design.TWISTIE_WIDTH
+    let icon = if node.is_dir { fileicons.for_folder(node.name, node.is_open) } else { fileicons.for_file(node.name) }
+    p.file_icon(fileicons.svg_name(icon, !p.palette.is_dark), canvas.Rect { x, w: design.ICON_SIZE, ..at })
+    x += design.ICON_SIZE + design.GAP_ROW_ICON
+    p.text(node.name, canvas.Rect { x, w: at.w - x - design.PAD_ROW, ..at }, color)
+}

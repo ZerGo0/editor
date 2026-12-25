@@ -1,0 +1,37 @@
+namespace app
+
+pub fn App.update(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    match event {
+        .Key { key, mods } => a.press(key, mods, metrics, mut requests)
+        .Text(content) => a.type_letters(content, metrics, mut requests)
+        .Composing(_) | .Paste(_) => a.type_text(event, metrics, mut requests)
+        .Down { x, y, clicks, mods } => a.point_down(x, y, clicks, mods, metrics, mut requests)
+        .Move { x, y } => a.point_to(x, y, metrics, mut requests)
+        .Up => a.point_up(metrics, mut requests)
+        .Leave => {
+            a.pointer = .None
+            a.forget_hover()
+        }
+        .Wheel { x, y, dx, dy } => a.scroll_at(x, y, dx, dy, metrics, mut requests)
+        .Focus => {
+            a.has_focus = true
+            a.reload_config()
+        }
+        .Blur => {
+            a.has_focus = false
+            a.pressed = .None
+            a.armed = .None
+            a.pending = .None
+            a.forget_hover()
+            a.edit(event, metrics, mut requests)
+        }
+        .Tick => a.edit(event, metrics, mut requests)
+        .Wake => a.has_tooltip = a.hovered.is_some()
+        .Close => a.ask_quit(mut requests)
+        .Shown => {}
+    }
+}
+
+fn App.edit(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) {
+    if a.active() is .Some(i) { a.files[i].editor.update(event, a.areas(metrics).editor, mut requests) }
+}

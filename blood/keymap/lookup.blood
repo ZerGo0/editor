@@ -1,0 +1,37 @@
+namespace keymap
+
+priv fn chord_owner(k: Keymap, chord: Chord, context: Map<str, Value>) -> Option<u64> {
+    let .Some(candidates) = k.by_chord.get_view(chord) else { return .None }
+    let i = candidates.len()
+    while i > 0 {
+        i -= 1
+        if k.bindings[candidates[i]].when.eval(context) { return .Some(candidates[i]) }
+    }
+    .None
+}
+
+pub fn Keymap.lookup(k: Keymap, chord: Chord, context: Map<str, Value>) -> Option<str> {
+    if chord_owner(k, chord, context) is .Some(at) { .Some(k.bindings[at].command.clone()) } else { .None }
+}
+
+pub fn Keymap.is_prefix(k: Keymap, first: Stroke, context: Map<str, Value>) -> bool {
+    let .Some(candidates) = k.by_first.get_view(first) else { return false }
+    for at in candidates[..] {
+        if k.bindings[at].when.eval(context) { return true }
+    }
+    false
+}
+
+pub fn Keymap.completions(k: Keymap, first: Stroke, context: Map<str, Value>) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    let .Some(candidates) = k.by_first.get_view(first) else { return out }
+    for at in candidates[..] {
+        let chord = k.bindings[at].chord
+        if chord.second is .Some(second) && !out.contains(second) && chord_owner(k, chord, context) == .Some(at) {
+            out.push(second)
+        }
+    }
+    out
+}
+
+pub fn Keymap.bindings(k: Keymap) -> [Binding] { k.bindings[..] }

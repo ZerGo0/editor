@@ -2,7 +2,7 @@ Package {
     name: "bench"
     entry: "bench.main"
     deps: [
-        Dep { name: "app", allow_ffi: true }
+        Dep { name: "app", caps: [.Fs, .Clock, .Stdio], allow_ffi: true }
         Dep { name: "canvas" }
         Dep { name: "shell", allow_ffi: true }
         Dep { name: "text" }

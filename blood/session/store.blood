@@ -1,0 +1,79 @@
+namespace session
+
+const BROKEN_SUFFIX: str = ".broken"
+
+pub enum LoadError {
+    Io(std.sys.IoError)
+    Json(std.json.Bad)
+    Shape(Invalid)
+}
+
+pub struct Store {
+    pub state: State
+    priv path: str
+    priv written: Option<str> = .None
+    priv must_keep_file: bool = false
+}
+
+pub struct Opened {
+    pub store: Store
+    pub error: Option<LoadError>
+}
+
+pub fn open(path: str) -> Opened needs { std.sys.Fs } {
+    let store = Store { state: State {}, path: path.clone() }
+    let error: Option<LoadError> = .None
+    try {
+        store.state = read_state(path)?
+    } catch {
+        LoadError.Io(cause) => {
+            if cause.kind != .NotFound { error = .Some(.Io(cause.clone())) }
+        }
+        LoadError.Json(cause) => error = .Some(.Json(cause.clone()))
+        LoadError.Shape(cause) => error = .Some(.Shape(cause.clone()))
+    }
+    store.must_keep_file = error.is_some()
+    Opened { store, error }
+}
+
+priv fn read_state(path: str) -> State needs { std.sys.Fs } fails { LoadError } {
+    let bytes = std.sys.Fs.read(path) catch { e => fail LoadError.Io(e) }
+    let value = std.json.Value.parse_bytes(bytes.view_of()) catch { e => fail LoadError.Json(e) }
+    state_of(value) catch { e => fail LoadError.Shape(e) }
+}
+
+pub fn Store.save(mut store: Store) needs { std.sys.Fs } fails { std.sys.IoError } {
+    prune(mut store.state)
+    let text = state_value(store.state).encode()
+    if store.written is .Some(written) && written == text { return }
+    if store.must_keep_file {
+        keep_copy(store.path)?
+        store.must_keep_file = false
+    }
+    write_private(store.path, std.bytes.of_str(text).view_of())?
+    store.written = .Some(text)
+}
+
+priv fn keep_copy(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return }
+    let original = std.sys.Fs.read(path)?
+    write_private("$path$BROKEN_SUFFIX", original.view_of())?
+}
+
+priv fn prune(mut state: State) {
+    let stale: Vec<str> = []
+    for root in state.projects.keys_view() {
+        if !state.recent.contains(root) && !state.open.contains(root) { stale.push(root.clone()) }
+    }
+    for root in stale {
+        let _ = state.projects.shift_remove(root)
+    }
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Io(cause) => cause.kind.message()
+        .Json(_) => "it is not valid JSON"
+        .Shape(cause) => "${cause.field} is not ${cause.expected}"
+    }
+}

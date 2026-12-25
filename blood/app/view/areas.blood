@@ -1,0 +1,52 @@
+namespace app
+
+pub struct Areas {
+    pub title: canvas.Rect
+    pub view_title: canvas.Rect
+    pub section: canvas.Rect
+    pub tree: canvas.Rect
+    pub sash: canvas.Rect
+    pub tabs: canvas.Rect
+    pub editor: editor.Layout
+    pub status: canvas.Rect
+}
+
+fn sidebar_room(m: canvas.Metrics) -> f32 { std.num.max(m.width - design.EDITOR_MIN_WIDTH, design.SIDEBAR_MIN_WIDTH) }
+
+pub fn App.areas(a: App, m: canvas.Metrics) -> Areas {
+    let side: f32 = if a.has_sidebar { std.num.clamp(a.sidebar_width, design.SIDEBAR_MIN_WIDTH, sidebar_room(m)) } else { 0.0 }
+    let top = design.TITLE_BAR_HEIGHT
+    let bottom = std.num.max(m.height - design.STATUS_BAR_HEIGHT, top)
+    let width = std.num.max(m.width - side, 0.0)
+    let view_title = canvas.Rect { x: 0.0, y: top, w: side, h: design.VIEW_TITLE_HEIGHT }
+    let section = canvas.Rect { y: view_title.bottom(), h: design.HEADER_HEIGHT, ..view_title }
+    let tabs_height: f32 = if a.page == .Empty { 0.0 } else { design.TAB_HEIGHT }
+    let page = canvas.Rect { x: side, y: top + tabs_height, w: width, h: std.num.max(bottom - top - tabs_height, 0.0) }
+    Areas {
+        title: canvas.Rect { x: 0.0, y: 0.0, w: m.width, h: top }
+        view_title
+        section
+        tree: canvas.Rect { y: section.bottom(), h: std.num.max(bottom - section.bottom(), 0.0), ..view_title }
+        sash: canvas.Rect { x: side - design.SASH_SIZE / 2.0, y: top, w: if a.has_sidebar { design.SASH_SIZE } else { 0.0 }, h: bottom - top }
+        tabs: canvas.Rect { y: top, h: tabs_height, ..page }
+        editor: a.layout_of(page, m)
+        status: canvas.Rect { x: 0.0, y: bottom, w: m.width, h: design.STATUS_BAR_HEIGHT }
+    }
+}
+
+priv fn App.layout_of(a: App, at: canvas.Rect, m: canvas.Metrics) -> editor.Layout {
+    let size = a.settings.int(settings.FONT_SIZE).to_f64()
+    let font_size = size.to_f32()
+    let numbers: editor.Numbers = match a.settings.str(settings.LINE_NUMBERS) {
+        "off" => .Off
+        "relative" => .Relative
+        _ => .On
+    }
+    editor.Layout {
+        at
+        cell: m.code_letter * font_size
+        font_size
+        line_height: std.f32.round((size * a.settings.number(settings.LINE_HEIGHT)).to_f32())
+        numbers
+    }
+}

@@ -1,0 +1,42 @@
+namespace keymap
+
+pub fn default_bindings(preset: str) -> Vec<Binding> {
+    if preset == PRESET_VSCODE_WINDOWS {
+        layered(JETBRAINS_WINDOWS, VSCODE_WINDOWS, APP_WINDOWS, GIT_WINDOWS, EXPLORER_WINDOWS)
+    } else {
+        layered(JETBRAINS_MACOS, VSCODE_MACOS, APP_MACOS, GIT_MACOS, EXPLORER_MACOS)
+    }
+}
+
+priv fn layered(jetbrains: [Entry], vscode: [Entry], app: [Entry], git: [Entry], explorer: [Entry]) -> Vec<Binding> {
+    let out: Vec<Binding> = []
+    let contextual: Vec<Binding> = []
+    let taken: Set<Chord> = []
+    let own: Vec<Binding> = []
+    append_bindings(mut own, jetbrains)
+    for b in move own {
+        if !b.when.text().is_empty() {
+            contextual.push(b)
+            continue
+        }
+        taken.insert(b.chord)
+        out.push(b)
+    }
+    for e in vscode {
+        let binding = new_binding(e) catch { Refused { .. } => continue }
+        if !taken.contains(binding.chord) { out.push(binding) }
+    }
+    out.append_move(move contextual)
+    append_bindings(mut out, app)
+    append_bindings(mut out, DIFF_DEFAULTS)
+    append_bindings(mut out, git)
+    append_bindings(mut out, explorer)
+    out
+}
+
+priv fn append_bindings(mut out: Vec<Binding>, entries: [Entry]) {
+    for e in entries {
+        let binding = new_binding(e) catch { Refused { .. } => continue }
+        out.push(binding)
+    }
+}

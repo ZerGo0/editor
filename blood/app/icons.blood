@@ -1,0 +1,14 @@
+namespace app
+
+const FILE_ICONS: str = "fileicons/"
+priv const DARK_SURFACES: [u32; 3] = [0x1F1F1F, 0x181818, 0x2A2D2E]
+priv const LIGHT_SURFACES: [u32; 5] = [0xFFFFFF, 0xF8F8F8, 0xF2F2F2, 0xE8E8E8, 0xE4E6F1]
+
+pub fn load_icon(resources: str, path: str, is_dark: bool) -> Option<str> needs { std.sys.Fs } {
+    let source = std.sys.Fs.read_text(std.path.join(resources, path)) catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    if !path.starts_with(FILE_ICONS) { return .Some(source) }
+    .Some(if is_dark { fileicons.adapt(source, DARK_SURFACES, false) } else { fileicons.adapt(source, LIGHT_SURFACES, true) })
+}

@@ -1,0 +1,47 @@
+namespace command
+
+pub struct DuplicateCommand { pub id: str }
+
+pub struct Registry {
+    priv commands: Vec<Command> = []
+    priv positions: Map<str, u64> = []
+    priv recent: Vec<str> = []
+    priv reported: Set<str> = []
+}
+
+const MAX_RECENT: u64 = 50
+
+pub fn Registry.new() -> Registry { Registry {} }
+
+pub fn Registry.add(mut r: Registry, move commands: Vec<Command>) fails { DuplicateCommand } {
+    let incoming: Set<str> = []
+    for c in commands {
+        if r.positions.contains(c.id) || !incoming.insert(c.id.clone()) { fail DuplicateCommand { id: c.id.clone() } }
+    }
+    for c in move commands { r.commands.push(c) }
+    r.commands.sort_by { a, b => a.label().cmp(b.label()) }
+    r.positions = []
+    for i in 0..r.commands.len() { r.positions.insert(r.commands[i].id.clone(), i) }
+}
+
+pub fn Registry.get(r: Registry, id: str) -> Option<Command> {
+    if r.positions.lookup(id.clone()) is .Some(at) { return .Some(r.commands[at].clone()) }
+    let ids = parse_sequence_id(id)?
+    .Some(sequence_command(id, ids))
+}
+
+pub fn Registry.all(r: Registry) -> [Command] { r.commands[..] }
+
+pub fn Registry.mark_used(mut r: Registry, id: str) {
+    if !r.positions.contains(id.clone()) { return }
+    r.recent.retain { used => used != id }
+    r.recent.insert(0, id.clone()) catch { std.NotFound { .. } => return }
+    r.recent.truncate(MAX_RECENT)
+}
+
+pub fn Registry.recent(r: Registry) -> [str] { r.recent[..] }
+
+pub fn Registry.set_recent(mut r: Registry, ids: [str]) {
+    r.recent = []
+    for i in 0..std.num.min(ids.len(), MAX_RECENT) { r.recent.push(ids[i].clone()) }
+}

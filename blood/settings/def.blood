@@ -1,0 +1,72 @@
+namespace settings
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Bool
+    Int
+    Number
+    String
+    Enum
+    IntList
+    StringList
+    Json
+}
+
+pub struct Choice {
+    pub value: str
+    pub label: str
+}
+
+pub struct Def {
+    pub key: str
+    pub title: str
+    pub description: str
+    pub category: str
+    pub kind: Kind
+    pub default: Value
+    pub options: Vec<Choice> = []
+    pub min: f64 = 0.0
+    pub max: f64 = 0.0
+    pub app_wide: bool = false
+}
+
+pub fn Def.option_label(def: Def, value: str) -> str {
+    for choice in def.options {
+        if choice.value == value { return choice.label.clone() }
+    }
+    value.clone()
+}
+
+priv struct About {
+    key: str
+    title: str
+    category: str
+    description: str
+}
+
+priv fn base_def(about: About, kind: Kind, move default: Value) -> Def {
+    Def { key: about.key.clone(), title: about.title.clone(), category: about.category.clone(), description: about.description.clone(), kind, default }
+}
+
+priv fn toggle(about: About, default: bool) -> Def { base_def(about, .Bool, .Bool(default)) }
+
+priv fn whole(about: About, default: i64, min: i64, max: i64) -> Def {
+    Def { min: min.to_f64(), max: max.to_f64(), ..base_def(about, .Int, .Int(default)) }
+}
+
+priv fn decimal(about: About, default: f64, min: f64, max: f64) -> Def { Def { min, max, ..base_def(about, .Number, .Number(default)) } }
+
+priv fn line_of_text(about: About, default: str) -> Def { base_def(about, .String, .Text(default.clone())) }
+
+priv fn choice(about: About, default: str, options: [(str, str)]) -> Def {
+    let def = base_def(about, .Enum, .Text(default.clone()))
+    Def { options: [Choice { value: o.0.clone(), label: o.1.clone() } for o in options], ..def }
+}
+
+priv fn int_list(about: About, move default: Vec<i64>) -> Def { base_def(about, .IntList, .Ints(default)) }
+
+priv fn text_list(about: About, move default: Vec<str>) -> Def { base_def(about, .StringList, .List(default)) }
+
+priv fn raw_json(about: About, default: str) -> Def { base_def(about, .Json, .Json(default.clone())) }
+
+priv fn app_wide(move def: Def) -> Def { Def { app_wide: true, ..def } }

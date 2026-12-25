@@ -1,0 +1,16 @@
+namespace settings
+
+pub fn defs() -> Vec<Def> {
+    let all = editor_defs()
+    all.append_move(files_defs())
+    all.append_move(git_defs())
+    all.append_move(other_defs())
+    all
+}
+
+priv fn find_def(all: [Def], key: str) -> Option<u64> {
+    for i in 0..all.len() {
+        if all[i].key == key { return .Some(i) }
+    }
+    .None
+}

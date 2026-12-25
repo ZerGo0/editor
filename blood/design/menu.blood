@@ -1,0 +1,66 @@
+namespace design
+
+const SEPARATOR_HEIGHT: f32 = 9.0
+const CHECK_WIDTH: f32 = 22.0
+
+pub enum MenuEntry {
+    Item { label: str, keys: str, is_checked: bool, is_disabled: bool }
+    Separator
+}
+
+pub fn MenuEntry.is_choosable(e: MenuEntry) -> bool {
+    match e {
+        .Item { is_disabled, .. } => !is_disabled
+        .Separator => false
+    }
+}
+
+priv fn entry_height(e: MenuEntry) -> f32 { if e is .Separator { SEPARATOR_HEIGHT } else { ROW_HEIGHT } }
+
+pub fn menu_height(entries: [MenuEntry]) -> f32 {
+    let h = 2.0 * PAD_POPOVER
+    for e in entries { h += entry_height(e) }
+    h
+}
+
+pub fn menu_rows(entries: [MenuEntry]) -> Vec<canvas.Rect> {
+    let y = PAD_POPOVER
+    let rows: Vec<canvas.Rect> = []
+    for e in entries {
+        rows.push(canvas.Rect { x: PAD_POPOVER, y, w: MENU_WIDTH - 2.0 * PAD_POPOVER, h: entry_height(e) })
+        y += entry_height(e)
+    }
+    rows
+}
+
+pub fn next_entry(entries: [MenuEntry], from: Option<u64>, is_forward: bool) -> Option<u64> {
+    let count = entries.len()
+    if !entries.any({ e => e.is_choosable() }) { return .None }
+    let at = from ?? (if is_forward { count - 1 } else { 0 })
+    while true {
+        at = (at + (if is_forward { 1 } else { count - 1 })) % count
+        if entries[at].is_choosable() { return .Some(at) }
+    }
+    .None
+}
+
+pub fn Painter.menu(mut p: Painter, entries: [MenuEntry], chosen: Option<u64>, x: f32, y: f32) {
+    let c = p.palette
+    p.open_popover(canvas.Rect { x, y, w: MENU_WIDTH, h: menu_height(entries) }, c.layer.menu, c.menu.border)
+    let rows = menu_rows(entries)
+    for i in 0..entries.len() {
+        let at = rows[i]
+        let is_chosen = chosen == .Some(i) && entries[i].is_choosable()
+        let color = if is_chosen { c.menu.selection_text } else if entries[i].is_choosable() { c.text.primary } else { c.text.disabled }
+        if is_chosen { p.fill(at, c.menu.selection, RADIUS_INLINE) }
+        let label_at = canvas.Rect { x: at.x + CHECK_WIDTH, w: at.w - CHECK_WIDTH - PAD_ROW, ..at }
+        match entries[i] {
+            .Separator => p.fill(canvas.Rect { y: at.y + std.f32.floor(at.h / 2.0), h: BORDER_WIDTH, ..at }, c.menu.separator)
+            .Item { label, keys, is_checked, .. } => {
+                if is_checked { p.icon("check", canvas.Rect { w: CHECK_WIDTH, ..at }, color, ICON_SIZE_GLYPH) }
+                p.text(label, label_at, color)
+                p.text(keys, label_at, if is_chosen { color } else { c.text.secondary }, LABEL, .Right)
+            }
+        }
+    }
+}

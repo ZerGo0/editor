@@ -32,7 +32,6 @@ pub fn Editor.is_highlighted(e: Editor) -> bool { e.highlighter.is_done() }
 
 pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut requests: canvas.Requests) {
     match event {
-        .Key { key, mods } => e.press(key, mods, layout, mut requests)
         .Text(content) => {
             e.composing = ""
             e.document.insert(content)
@@ -58,13 +57,36 @@ pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut req
             e.highlighter.advance(e.document.buffer, TICK_SLICE_BYTES)
             e.scroll_while_dragging(layout)
         }
-        .Leave | .Focus | .Close => {}
+        .Key { .. } | .Leave | .Focus | .Wake | .Shown | .Close => {}
     }
-    let edits = e.document.take_changes()
-    if !edits.is_empty() {
-        for changes in edits { e.highlighter.apply(changes) }
-        e.highlighter.advance(e.document.buffer, EDIT_SLICE_BYTES)
-        e.clamp_scroll(layout)
-    }
+    e.follow_changes(layout, mut requests)
+}
+
+fn Editor.follow_changes(mut e: Editor, layout: Layout, mut requests: canvas.Requests) {
+    if e.recolor() { e.clamp_scroll(layout) }
     if !e.highlighter.is_done() || e.is_dragging_outside(layout) { requests.tick = true }
+}
+
+priv fn Editor.recolor(mut e: Editor) -> bool {
+    let edits = e.document.take_changes()
+    if edits.is_empty() { return false }
+    for changes in edits { e.highlighter.apply(changes) }
+    e.highlighter.advance(e.document.buffer, EDIT_SLICE_BYTES)
+    true
+}
+
+pub fn Editor.replace(mut e: Editor, content: str) {
+    e.document.select_all()
+    e.document.paste(content)
+    e.document.move_all(.DocumentStart, false)
+    e.document.mark_saved()
+    e.scroll = Scroll {}
+    let _ = e.recolor()
+}
+
+pub fn Editor.go_to(mut e: Editor, line: u64, column: u64, layout: Layout) {
+    let buffer = e.document.buffer
+    let at = buffer.offset_in_line(std.num.min(line, buffer.line_count() - 1), column.to_f32())
+    e.document.select([text.Selection.caret(at)], 0)
+    e.reveal(layout)
 }

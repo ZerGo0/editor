@@ -1,0 +1,79 @@
+namespace canvas
+
+pub const LETTER_FIRST: u8 = 0x20
+pub const LETTER_COUNT: u64 = 95
+
+const WIDE_LETTER: f32 = 1.0
+const WIDE_FROM: u32 = 0x1100
+const TYPICAL_LETTER: u8 = 'n'
+
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+}
+
+@derive(Eq)
+pub struct Metrics {
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub code_letter: f32 = 0.6
+    pub heavy: f32 = 1.06
+    pub letters: [f32; 95] = [0.55; 95]
+    pub origin: Option<Point> = .None
+}
+
+pub fn Metrics.width_of(m: Metrics, content: str, font: Font) -> f32 {
+    let units: f32 = 0.0
+    for c in content.chars() {
+        units += if font.is_code {
+            m.code_letter
+        } else if c >= LETTER_FIRST && c.to_u64() - LETTER_FIRST.to_u64() < LETTER_COUNT {
+            m.letters[c.to_u64() - LETTER_FIRST.to_u64()]
+        } else if c >= WIDE_FROM {
+            WIDE_LETTER
+        } else {
+            m.letters[TYPICAL_LETTER.to_u64() - LETTER_FIRST.to_u64()]
+        }
+    }
+    units * font.size * (if font.weight == .Regular { 1.0 } else { m.heavy })
+}
+
+pub fn Metrics.fit(m: Metrics, content: str, font: Font, width: f32) -> str {
+    if m.width_of(content, font) <= width { return content.clone() }
+    let room = width - m.width_of("…", font)
+    let used: f32 = 0.0
+    let end: u64 = 0
+    for c in content.chars() {
+        let letter = std.text.from_scalar(c)
+        used += m.width_of(letter, font)
+        if used > room { break }
+        end += letter.len()
+    }
+    "${content[0..end]}…"
+}
+
+pub fn Metrics.wrap(m: Metrics, content: str, font: Font, width: f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let space = m.width_of(" ", font)
+    for part in content.split("\n") {
+        let line = ""
+        let used: f32 = 0.0
+        for word in part.split(" ") {
+            let w = m.width_of(word, font)
+            if !line.is_empty() && used + space + w > width {
+                lines.push(line)
+                line = ""
+                used = 0.0
+            }
+            if !line.is_empty() {
+                line.push(" ")
+                used += space
+            }
+            line.push(word)
+            used += w
+        }
+        lines.push(line)
+    }
+    lines
+}

@@ -1,0 +1,30 @@
+namespace fileicons
+
+const PATH_SEPARATOR: u8 = '/'
+const EXTENSION_SEPARATOR: u8 = '.'
+
+pub fn for_file(name: str) -> str { file_icon(name) ?? DEFAULT_FILE_ICON.clone() }
+
+pub fn for_file_with_language(name: str, language_id: str) -> str {
+    if file_icon(name) is .Some(icon) { return icon }
+    looked_up(LANGUAGE_ICONS, folded(language_id)) ?? DEFAULT_FILE_ICON.clone()
+}
+
+priv fn file_icon(name: str) -> Option<str> {
+    let base = name[after_last(name, PATH_SEPARATOR)..].clone()
+    let key = folded(base)
+    if looked_up(FILE_NAME_ICONS, key) is .Some(icon) { return .Some(icon) }
+    for at in 0..key.len() {
+        if key.byte(at) == EXTENSION_SEPARATOR {
+            if looked_up(EXTENSION_ICONS, key[at + 1..]) is .Some(icon) { return .Some(icon) }
+        }
+    }
+    .None
+}
+
+priv fn after_last(text: str, separator: u8) -> u64 {
+    loop (at: u64 = text.len()) {
+        if at == 0 || text.byte(at - 1) == separator { break at }
+        continue(at - 1)
+    }
+}

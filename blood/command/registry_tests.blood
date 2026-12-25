@@ -1,0 +1,48 @@
+namespace command
+
+priv fn named(id: str) -> Command { Command { id: id.clone(), title: id.clone() } }
+
+test "label joins the category and the title" {
+    assert Command { id: "a", title: "Save", category: "File" }.label() == "File: Save"
+    assert Command { id: "a", title: "Save" }.label() == "Save"
+}
+
+test "all commands are sorted by label" {
+    let r = Registry.new()
+    r.add([named("b"), named("c")])?
+    r.add([named("a")])?
+    assert r.all().len() == 3
+    assert r.all()[0].id == "a" && r.all()[2].id == "c"
+    assert r.get("b") is .Some(_)
+    assert r.get("missing") is .None
+}
+
+test "a duplicate id fails and adds nothing" {
+    let r = Registry.new()
+    r.add([named("a")])?
+    assert (try { r.add([named("b"), named("a")])? }) is .Err(_)
+    assert (try { r.add([named("c"), named("c")])? }) is .Err(_)
+    assert r.all().len() == 1
+}
+
+test "mark used moves a command to the front of recent" {
+    let r = Registry.new()
+    r.add([named("a"), named("b")])?
+    let _ = r.plan("b")
+    assert r.recent().len() == 0
+    r.mark_used("a")
+    r.mark_used("b")
+    r.mark_used("a")
+    r.mark_used("missing")
+    assert r.recent().len() == 2
+    assert r.recent()[0] == "a" && r.recent()[1] == "b"
+}
+
+test "set recent keeps at most the limit" {
+    let ids: Vec<str> = []
+    for i in 0..MAX_RECENT + 5 { ids.push("$i") }
+    let r = Registry.new()
+    r.set_recent(ids)
+    assert r.recent().len() == MAX_RECENT
+    assert r.recent()[0] == "0"
+}

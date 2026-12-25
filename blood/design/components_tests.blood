@@ -1,0 +1,64 @@
+namespace design.components_tests
+
+const WINDOW: canvas.Rect = canvas.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
+
+fn painter(pointer: Option<design.Pointer>) -> design.Painter {
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: canvas.Metrics { width: 800.0, height: 600.0, letters: [0.5; 95] }, pointer }
+    p.open(WINDOW, design.TRANSPARENT)
+    p
+}
+
+test "a control shows hover, pressed and disabled states" {
+    let at = canvas.Rect { x: 10.0, y: 10.0, w: 22.0, h: 22.0 }
+    let idle = painter(.None)
+    idle.icon_button("close", at)
+    assert idle.frame.fills.len() == 1
+    let hover = painter(.Some(design.Pointer { x: 12.0, y: 12.0 }))
+    hover.icon_button("close", at)
+    assert hover.frame.fills[1].color == hover.palette.control.hover
+    let pressed = painter(.Some(design.Pointer { x: 12.0, y: 12.0, is_down: true }))
+    pressed.icon_button("close", at)
+    assert pressed.frame.fills[1].color == pressed.palette.control.pressed
+    let off = painter(.Some(design.Pointer { x: 12.0, y: 12.0 }))
+    off.icon_button("close", at, false, design.Look { is_disabled: true })
+    assert off.frame.fills.len() == 1
+    assert off.frame.icons[0].tint == .Some(off.palette.text.disabled)
+}
+
+test "the last target under the pointer wins, and a pane clips its targets" {
+    let p = painter(.None)
+    p.item(canvas.Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, "back", 0)
+    p.open(canvas.Rect { x: 50.0, y: 50.0, w: 20.0, h: 20.0 }, design.TRANSPARENT)
+    p.item(canvas.Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, "front", 1)
+    assert p.target_at(60.0, 60.0) == .Some(1)
+    assert p.target_at(80.0, 80.0) == .Some(0)
+    assert p.target_at(200.0, 80.0) is .None
+}
+
+test "menu keys skip separators and disabled entries" {
+    let entries: Vec<design.MenuEntry> = [
+        .Item { label: "a", keys: "", is_checked: false, is_disabled: true }
+        .Item { label: "b", keys: "", is_checked: false, is_disabled: false }
+        .Separator
+        .Item { label: "c", keys: "", is_checked: false, is_disabled: false }
+    ]
+    assert design.next_entry(entries, .None, true) == .Some(1)
+    assert design.next_entry(entries, .Some(1), true) == .Some(3)
+    assert design.next_entry(entries, .Some(3), true) == .Some(1)
+    assert design.next_entry(entries, .None, false) == .Some(3)
+    assert design.next_entry([.Separator], .None, true) is .None
+}
+
+test "matched letters get the highlight color" {
+    let p = painter(.None)
+    p.matched_text("Open é", [0, 5], WINDOW, p.palette.text.primary, p.palette.list.pick_highlight)
+    let runs = [(p.frame.text_of(l).clone(), l.color == p.palette.list.pick_highlight) for l in p.frame.labels]
+    assert runs == [("O", true), ("pen ", false), ("é", true)]
+}
+
+test "a scrollbar thumb shows only when the content is higher" {
+    let p = painter(.None)
+    assert p.thumb(0.0, 500.0, WINDOW) is .None
+    let end = p.thumb(600.0, 1200.0, WINDOW) ?? WINDOW
+    assert end.h == 300.0 && end.y == 300.0
+}

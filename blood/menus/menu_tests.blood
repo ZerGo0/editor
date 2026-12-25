@@ -1,0 +1,29 @@
+namespace menus.menu_tests
+
+fn command(title: str) -> menus.Command { menus.Command { title: title.clone(), keys: "" } }
+
+test "a menu shows only commands that exist, with separators between groups" {
+    let open = menus.Open.new(1, { id => match id {
+        "workbench.action.files.save" => .Some(command("Save"))
+        "workbench.action.files.saveAll" => .Some(menus.Command { is_disabled: true, ..command("Save All") })
+        "workbench.action.closeWindow" => .Some(command("Close Window"))
+        _ => .None
+    } })
+    assert open.id_at(0) == .Some("workbench.action.files.save")
+    assert open.id_at(1) is .None
+    assert open.id_at(2) is .None
+    assert open.id_at(3) == .Some("workbench.action.closeWindow")
+    assert open.id_at(4) is .None
+    open.move_choice(true)
+    open.move_choice(true)
+    assert open.chosen == .Some(3)
+}
+
+test "the open menu has a target for each entry, above the rest of the window" {
+    let open = menus.Open.new(1, { _ => .Some(command("Any")) })
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: canvas.Metrics { width: 900.0, height: 700.0 } }
+    open.draw(mut p)
+    let hit = p.targets[p.target_at(880.0, 680.0) ?? 1].hit.clone()
+    assert hit == design.Hit.Item { list: menus.OUTSIDE.clone(), index: 0 }
+    assert p.targets.any({ t => t.hit == (design.Hit.Item { list: menus.ENTRIES.clone(), index: 2 }) })
+}

@@ -1,0 +1,94 @@
+namespace jsonc
+
+priv fn is_inline_space(c: u8) -> bool { c == ' ' || c == '\t' }
+
+priv fn is_space(c: u8) -> bool { is_inline_space(c) || c == '\r' || c == '\n' }
+
+priv fn starts_comment(data: [u8], at: u64, second: u8) -> bool {
+    at + 1 < data.len() && data[at] == '/' && data[at + 1] == second
+}
+
+priv fn skip_string(data: [u8], from: u64) -> u64 {
+    let p = from + 1
+    while p < data.len() {
+        if data[p] == '\\' {
+            p += 2
+        } else if data[p] == '"' {
+            return p + 1
+        } else {
+            p += 1
+        }
+    }
+    data.len()
+}
+
+priv fn skip_trivia(data: [u8], from: u64) -> u64 {
+    let p = from
+    while p < data.len() {
+        if is_space(data[p]) {
+            p += 1
+        } else if starts_comment(data, p, '/') {
+            p = data.find_byte(p, data.len(), '\n')
+        } else if starts_comment(data, p, '*') {
+            p = skip_block_comment(data, p)
+        } else {
+            break
+        }
+    }
+    p
+}
+
+priv fn skip_block_comment(data: [u8], from: u64) -> u64 {
+    let p = from + 2
+    while p + 1 < data.len() {
+        if data[p] == '*' && data[p + 1] == '/' { return p + 2 }
+        p += 1
+    }
+    data.len()
+}
+
+priv fn skip_value(data: [u8], from: u64) -> u64 {
+    match data[from] {
+        '"' => skip_string(data, from)
+        '{' | '[' => skip_container(data, from)
+        _ => skip_scalar(data, from)
+    }
+}
+
+priv fn skip_container(data: [u8], from: u64) -> u64 {
+    let depth: u64 = 0
+    let i = from
+    while i < data.len() {
+        match data[i] {
+            '"' => {
+                i = skip_string(data, i)
+                continue
+            }
+            '/' => {
+                let next = skip_trivia(data, i)
+                if next > i {
+                    i = next
+                    continue
+                }
+            }
+            '{' | '[' => depth += 1
+            '}' | ']' => {
+                depth -= 1
+                if depth == 0 { return i + 1 }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    data.len()
+}
+
+priv fn skip_scalar(data: [u8], from: u64) -> u64 {
+    let p = from
+    while p < data.len() && !ends_scalar(data[p]) { p += 1 }
+    p
+}
+
+priv fn ends_scalar(c: u8) -> bool { is_space(c) || c == ',' || c == '}' || c == ']' || c == '/' }
+
+priv fn first_value(data: str) -> u64 { skip_trivia(data, if data.starts_with(BOM) { BOM.len() } else { 0 }) }

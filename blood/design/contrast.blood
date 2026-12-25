@@ -1,0 +1,58 @@
+namespace design
+
+pub const CONTRAST_TEXT: f64 = 4.5
+pub const CONTRAST_LARGE: f64 = 3.0
+
+const CONTRAST_STEP: f32 = 0.05
+const LUMINANCE_MIDDLE: f64 = 0.179
+const LUMINANCE_FLARE: f64 = 0.05
+const SRGB_LINEAR_LIMIT: f64 = 0.03928
+const ROUND_HALF: f32 = 0.5
+const CHANNEL_MAX: f32 = 255.0
+
+pub const TRANSPARENT: canvas.Color = canvas.Color { rgb: 0, alpha: 0 }
+pub const SCRIM: canvas.Color = canvas.Color { rgb: 0, alpha: 0x66 }
+const WHITE: canvas.Color = canvas.Color { rgb: 0xFFFFFF }
+const BLACK: canvas.Color = canvas.Color { rgb: 0 }
+
+fn opaque(rgb: u32) -> canvas.Color { canvas.Color { rgb } }
+
+fn tint(rgb: u32, alpha: u8) -> canvas.Color { canvas.Color { rgb, alpha } }
+
+priv fn mix_channel(a: u32, b: u32, t: f32) -> u32 { (a.to_f32() * (1.0 - t) + b.to_f32() * t + ROUND_HALF).to_u32() }
+
+fn mix(a: canvas.Color, b: canvas.Color, t: f32) -> canvas.Color {
+    let part = std.num.clamp(t, 0.0, 1.0)
+    let red = mix_channel(a.rgb >> 16, b.rgb >> 16, part)
+    let green = mix_channel(a.rgb >> 8 & 0xFF, b.rgb >> 8 & 0xFF, part)
+    let blue = mix_channel(a.rgb & 0xFF, b.rgb & 0xFF, part)
+    canvas.Color { rgb: red << 16 | green << 8 | blue, alpha: mix_channel(a.alpha.to_u32(), b.alpha.to_u32(), part).to_u8() }
+}
+
+pub fn over(top: canvas.Color, base: canvas.Color) -> canvas.Color { mix(base, opaque(top.rgb), top.alpha.to_f32() / CHANNEL_MAX) }
+
+priv fn linear(channel: u32) -> f64 {
+    let s = channel.to_f64() / CHANNEL_MAX.to_f64()
+    if s <= SRGB_LINEAR_LIMIT { s / 12.92 } else { std.f64.pow((s + 0.055) / 1.055, 2.4) }
+}
+
+priv fn luminance(c: canvas.Color) -> f64 {
+    0.2126 * linear(c.rgb >> 16) + 0.7152 * linear(c.rgb >> 8 & 0xFF) + 0.0722 * linear(c.rgb & 0xFF)
+}
+
+pub fn contrast(top: canvas.Color, base: canvas.Color) -> f64 {
+    let a = luminance(over(top, base))
+    let b = luminance(base)
+    (std.num.max(a, b) + LUMINANCE_FLARE) / (std.num.min(a, b) + LUMINANCE_FLARE)
+}
+
+fn ensure(color: canvas.Color, wanted: f64, bases: [canvas.Color]) -> canvas.Color {
+    let toward = if luminance(bases[0]) < LUMINANCE_MIDDLE { WHITE } else { BLACK }
+    let t: f32 = 0.0
+    while t < 1.0 {
+        let shade = mix(color, toward, t)
+        if bases.all({ base => contrast(shade, base) >= wanted }) { return shade }
+        t += CONTRAST_STEP
+    }
+    toward
+}

@@ -1,8 +1,10 @@
 namespace shell
 
 pub enum Msg {
-    Event { event: canvas.Event, metrics: canvas.Metrics }
+    Event(canvas.Event)
     Tick
+    Wake(u64)
+    Shown
     Close
 }
 
@@ -25,7 +27,9 @@ priv fn key_of(key: ui.KeyIn) -> Option<canvas.Key> {
         .Up => .Some(.Up)
         .Down => .Some(.Down)
         .Char { ch } => .Some(.Char(ch))
-        .Insert | .F { .. } | .Hotkey { .. } => .None
+        .Insert => .Some(.Insert)
+        .F { n } => .Some(.F(n))
+        .Hotkey { .. } => .None
     }
 }
 
@@ -45,6 +49,6 @@ priv fn event_of(e: ui.InputEvent) -> Option<canvas.Event> {
     }
 }
 
-fn reply_of(e: ui.InputEvent, metrics: canvas.Metrics) -> ui.Reply<Msg> {
-    if event_of(e) is .Some(event) { .Send(.Event { event: move event, metrics }) } else { .Pass }
+fn reply_of(e: ui.InputEvent) -> ui.Reply<Msg> {
+    if event_of(e) is .Some(event) { .Send(.Event(move event)) } else { .Pass }
 }

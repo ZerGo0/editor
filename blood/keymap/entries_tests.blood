@@ -1,0 +1,53 @@
+namespace keymap
+
+priv fn only_problem(data: str) -> jsonc.Problem {
+    let k = Keymap.load(PRESET_VSCODE, data, "/home/x/keybindings.json")
+    if k.problems.len() != 1 { return jsonc.Problem.unlocated("${k.problems.len()} problems") }
+    k.problems[0].clone()
+}
+
+test "entries parse with comments and trailing commas" {
+    let data = "// comment\n[\n\t{\"key\": \"ctrl+g\", \"command\": \"-workbench.action.gotoLine\"},\n\t{\"key\": \"cmd+g\", \"command\": \"x\", \"when\": \"editorTextFocus\",},\n]"
+    let entries = parse_entries(data, "keybindings.json")?
+    assert entries.len() == 2 && entries[1].when == "editorTextFocus"
+}
+
+test "a bad key type is plain and located" {
+    let e = only_problem("[\n  {\"key\": \"cmd+k\", \"command\": \"x\"},\n  // second\n  {\"key\": 5, \"command\": \"y\"}\n]")
+    assert e.text == "keybindings.json, entry 2: \"key\" must be a string."
+    assert e.at == .Some(jsonc.Position { line: 3, column: 2 })
+}
+
+test "a syntax error is located" {
+    let e = only_problem("[\n  {\"key\": \"cmd+k\" \"command\": \"x\"}\n]")
+    assert e.text == "keybindings.json: Unexpected character '\"'."
+    assert e.at == .Some(jsonc.Position { line: 1, column: 18 })
+}
+
+test "entry errors know their line" {
+    let e = only_problem("[\n  {\"key\": \"cmd+k\", \"command\": \"x\"},\n  {\"key\": \"hyper+p\", \"command\": \"y\"}\n]")
+    assert e.text.starts_with("entry 2:")
+    assert e.at == .Some(jsonc.Position { line: 2, column: 2 })
+}
+
+test "keybindings must be a list" {
+    assert only_problem("{\"key\": \"cmd+k\"}").text == "keybindings.json: expected a list, but found an object."
+}
+
+test "an empty file keeps the defaults" {
+    let k = Keymap.load(PRESET_VSCODE, "", "keybindings.json")
+    assert k.problems.is_empty()
+    assert k.bindings().len() > 0
+}
+
+test "written entries read back" {
+    let entries: Vec<Entry> = [
+        Entry { key: "cmd+k", command: "x", when: "a && b" },
+        Entry { key: "ctrl+e", command: "runCommands", args: "{\"commands\":[\"a\"]}" },
+    ]
+    let text = write_entries(entries)
+    assert text.starts_with("[\n\t{\n\t\t\"key\": \"cmd+k\",")
+    assert text.contains("a && b")
+    assert parse_entries(text, "keybindings.json")? == entries
+    assert write_entries([]) == "[]\n"
+}

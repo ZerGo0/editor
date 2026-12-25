@@ -1,0 +1,79 @@
+namespace jsonc.edit_tests
+
+fn check_set(input: str, key: str, value: str, want: str) {
+    let got = jsonc.set_key(input, key, value) catch { p => p.message() }
+    assert got == want
+}
+
+fn check_delete(input: str, key: str, want: str) {
+    let got = jsonc.delete_key(input, key) catch { p => p.message() }
+    assert got == want
+}
+
+test "set creates a document when there is no object" {
+    check_set("", "a", "1", "{\n\t\"a\": 1\n}\n")
+    check_set("  \n", "a", "1", "  \n{\n\t\"a\": 1\n}\n")
+    check_set("// hi\n", "a", "1", "// hi\n{\n\t\"a\": 1\n}\n")
+    check_set("/* hi */", "a", "1", "/* hi */\n{\n\t\"a\": 1\n}\n")
+}
+
+test "set appends with the indent of the file and keeps comments" {
+    check_set("{}", "a", "1", "{\n\t\"a\": 1\n}")
+    check_set("{\n}\n", "a", "1", "{\n\t\"a\": 1\n}\n")
+    check_set("{\n  \"x\": 1\n}\n", "a", "1", "{\n  \"x\": 1,\n  \"a\": 1\n}\n")
+    check_set("{\n\t\"x\": 1,\n}\n", "a", "1", "{\n\t\"x\": 1,\n\t\"a\": 1\n}\n")
+    check_set("{\n\t// c\n\t\"x\": 1 // note\n\t// end\n}\n", "a", "1", "{\n\t// c\n\t\"x\": 1, // note\n\t\"a\": 1\n\t// end\n}\n")
+    check_set("{\"x\": 1}", "a", "2", "{\"x\": 1,\n\t\"a\": 2\n}")
+    check_set("{\n  \"x\": 1\n}\n", "a", "{\n  \"q\": [\n    1\n  ]\n}", "{\n  \"x\": 1,\n  \"a\": {\n    \"q\": [\n      1\n    ]\n  }\n}\n")
+    check_set("{\"url\": \"http://x\" /* c */}", "a", "1", "{\"url\": \"http://x\",\n\t\"a\": 1\n/* c */}")
+    check_set("\u{feff}{\n\t\"x\": 1\n}\n", "a", "1", "\u{feff}{\n\t\"x\": 1,\n\t\"a\": 1\n}\n")
+}
+
+test "set replaces a value in place" {
+    check_set("{\n\t\"x\": {\n\t\t\"y\": 1\n\t},\n\t\"z\": 2\n}", "x", "{\n\t\"q\": [1, 2]\n}", "{\n\t\"x\": {\n\t\t\"q\": [1, 2]\n\t},\n\t\"z\": 2\n}")
+    check_set("{\"a\\\"b\": \"v\\\"1\" // c\n}", "a\"b", "\"new\"", "{\"a\\\"b\": \"new\" // c\n}")
+    check_set("{\n\t\"a\": 1, /* x */\n\t\"b\": [1, 2,], // y\n}", "b", "true", "{\n\t\"a\": 1, /* x */\n\t\"b\": true, // y\n}")
+}
+
+test "delete removes a member and keeps comments" {
+    let three = "{\n\t\"a\": 1,\n\t\"b\": 2,\n\t\"c\": 3\n}\n"
+    check_delete(three, "a", "{\n\t\"b\": 2,\n\t\"c\": 3\n}\n")
+    check_delete(three, "b", "{\n\t\"a\": 1,\n\t\"c\": 3\n}\n")
+    check_delete(three, "c", "{\n\t\"a\": 1,\n\t\"b\": 2\n}\n")
+    check_delete(three, "zzz", three)
+    check_delete("{\n\t\"a\": 1\n}\n", "a", "{\n}\n")
+    check_delete("{\n\t\"a\": 1,\n\t\"b\": 2,\n}", "b", "{\n\t\"a\": 1,\n}")
+    check_delete("{\n\t\"a\": 1, // one\n\t\"b\": 2 // two\n}", "b", "{\n\t\"a\": 1 // one\n}")
+    check_delete("{\n\t// about a\n\t\"a\": 1,\n\t\"b\": 2\n}", "a", "{\n\t// about a\n\t\"b\": 2\n}")
+    check_delete("{\"a\": 1, \"b\": 2}", "a", "{\"b\": 2}")
+    check_delete("{\"a\": 1, \"b\": 2}", "b", "{\"a\": 1 }")
+    check_delete("{\n\t\"a\": {\n\t\t\"x\": [1,\n2]\n\t},\n\t\"b\": 2\n}", "a", "{\n\t\"b\": 2\n}")
+    check_delete("{\"a\\\"b\": 1, \"c\": 2}", "a\"b", "{\"c\": 2}")
+    check_delete("{\"a\": {\"b\": 1}}", "b", "{\"a\": {\"b\": 1}}")
+    check_delete("", "a", "")
+    check_delete("// only\n", "a", "// only\n")
+}
+
+fn line_of_set(input: str) -> Option<u64> {
+    let _ = jsonc.set_key(input, "k", "1") catch { p => return p.at.map({ move at => at.line }) }
+    .None
+}
+
+fn line_of_delete(input: str) -> Option<u64> {
+    let _ = jsonc.delete_key(input, "k") catch { p => return p.at.map({ move at => at.line }) }
+    .None
+}
+
+fn check_malformed(input: str, line: u64) {
+    assert line_of_set(input) == .Some(line)
+    assert line_of_delete(input) == .Some(line)
+}
+
+test "a broken or non-object file is refused with its line" {
+    check_malformed("[1]", 0)
+    check_malformed("\n\"x\"", 1)
+    check_malformed("{\"a\":", 0)
+    check_malformed("{\"a\" 1}", 0)
+    check_malformed("{\"a\":1}}", 0)
+    check_malformed("{\n\"a\": 1,\n,}", 2)
+}

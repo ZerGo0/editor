@@ -1,0 +1,89 @@
+namespace keymap
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Stroke {
+    priv code: u32
+    priv mods: u8
+}
+
+const CTRL: u8 = 1
+const SHIFT: u8 = 2
+const ALT: u8 = 4
+const CMD: u8 = 8
+const ASCII_CASE_OFFSET: u32 = 32
+
+priv struct Modifier {
+    bit: u8
+    name: str
+    glyph: str
+}
+
+priv const MODIFIERS: [Modifier; 4] = [
+    Modifier { bit: CTRL, name: "ctrl", glyph: "⌃" },
+    Modifier { bit: SHIFT, name: "shift", glyph: "⇧" },
+    Modifier { bit: ALT, name: "alt", glyph: "⌥" },
+    Modifier { bit: CMD, name: "cmd", glyph: "⌘" },
+]
+
+priv const LABEL_ORDER: [u8; 4] = [CTRL, ALT, SHIFT, CMD]
+
+pub fn Stroke.new(key: canvas.Key, mods: canvas.Mods) -> Stroke {
+    let code = match key {
+        .Enter => NAMED_BASE + ENTER
+        .Escape => NAMED_BASE + ESCAPE
+        .Tab => NAMED_BASE + TAB
+        .Space => NAMED_BASE + SPACE
+        .Backspace => NAMED_BASE + BACKSPACE
+        .Delete => NAMED_BASE + DELETE
+        .Insert => NAMED_BASE + INSERT
+        .Home => NAMED_BASE + HOME
+        .End => NAMED_BASE + END
+        .PageUp => NAMED_BASE + PAGE_UP
+        .PageDown => NAMED_BASE + PAGE_DOWN
+        .Left => NAMED_BASE + LEFT
+        .Right => NAMED_BASE + RIGHT
+        .Up => NAMED_BASE + UP
+        .Down => NAMED_BASE + DOWN
+        .F(n) => F_BASE + n.to_u32()
+        .Char(c) => char_code(c)
+    }
+    let bits: u8 = 0
+    if mods.ctrl { bits |= CTRL }
+    if mods.shift { bits |= SHIFT }
+    if mods.opt { bits |= ALT }
+    if mods.cmd { bits |= CMD }
+    Stroke { code, mods: bits }
+}
+
+priv fn char_code(c: u32) -> u32 {
+    if c == ' ' { return NAMED_BASE + SPACE }
+    if c >= 'A' && c <= 'Z' { return c + ASCII_CASE_OFFSET }
+    c
+}
+
+pub fn Stroke.text(s: Stroke) -> str {
+    let name = key_name(s.code)
+    if name.is_empty() { return "" }
+    let out = ""
+    for m in MODIFIERS {
+        if s.mods & m.bit != 0 {
+            out.push(m.name)
+            out.push("+")
+        }
+    }
+    out.push(name)
+    out
+}
+
+pub fn Stroke.label(s: Stroke) -> str {
+    let key = key_label(s.code)
+    if key.is_empty() { return "" }
+    let out = ""
+    for bit in LABEL_ORDER {
+        for m in MODIFIERS {
+            if m.bit == bit && s.mods & bit != 0 { out.push(m.glyph) }
+        }
+    }
+    out.push(key)
+    out
+}

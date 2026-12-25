@@ -1,0 +1,19 @@
+namespace session
+
+pub struct Memento {
+    priv saved: Map<str, std.json.Value> = Map.new()
+}
+
+pub fn Memento.new(saved: Map<str, std.json.Value>) -> Memento { Memento { saved: saved.clone() } }
+
+pub fn Memento.load<T: std.Json>(memento: Memento, key: str) -> Option<T> fails { std.json.Bad } {
+    let .Some(value) = memento.saved.get_view(key) else { return .None }
+    .Some(std.json.decode<T>(value.encode())?)
+}
+
+pub fn Memento.set<T: std.Json>(mut memento: Memento, key: str, value: T) {
+    let text = std.json.encode(value)
+    memento.saved.insert(key.clone(), std.json.Value.parse(text) ?? .Null)
+}
+
+pub fn Memento.snapshot(memento: Memento) -> Map<str, std.json.Value> { memento.saved.clone() }

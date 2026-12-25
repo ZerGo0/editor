@@ -1,0 +1,99 @@
+namespace app
+
+pub fn view(a: App, metrics: canvas.Metrics) -> canvas.Frame {
+    let painter = a.compose(metrics)
+    painter.frame
+}
+
+fn App.has_layer(a: App) -> bool { a.dialog is .Some(_) || a.menu is .Some(_) || a.picker is .Some(_) }
+
+fn App.compose(a: App, metrics: canvas.Metrics) -> design.Painter {
+    let has_layer = a.has_layer()
+    let areas = a.areas(metrics)
+    let p = design.Painter { palette: a.palette.clone(), metrics: metrics.clone(), pointer: if has_layer { .None } else { a.pointer } }
+    p.frame.title = a.title()
+    p.frame.is_dark = a.palette.is_dark
+    p.frame.zoom = a.zoom()
+    a.draw_title_bar(areas.title, mut p)
+    if a.has_sidebar { a.draw_sidebar(areas, mut p) }
+    a.draw_page(areas, mut p)
+    a.draw_status(areas.status, mut p)
+    if a.has_sidebar { a.draw_sash(areas.sash, mut p) }
+    if a.notice is .Some(notice) { draw_notice(notice, areas.status.y, mut p) }
+    if has_layer {
+        p.targets = []
+        p.pointer = a.pointer
+    }
+    if a.picker is .Some(picker) { picker.input.draw(a.has_focus && a.dialog is .None, mut p) }
+    if a.menu is .Some(open) { open.draw(mut p) }
+    if a.dialog is .Some(dialog) { dialog.draw(mut p) }
+    if a.has_tooltip && a.hovered is .Some(hit) { draw_tooltip(hit, mut p) }
+    p
+}
+
+priv fn draw_tooltip(hit: design.Hit, mut p: design.Painter) {
+    for i in 0..p.targets.len() {
+        if p.targets[i].hit != hit || p.targets[i].tooltip.is_empty() { continue }
+        let (label, keys, at) = (p.targets[i].tooltip.clone(), p.targets[i].keys.clone(), p.targets[i].at)
+        p.tooltip(label, keys, at)
+        return
+    }
+}
+
+fn App.command_target(a: App, id: str, at: canvas.Rect, mut p: design.Painter) {
+    let title = if a.registry.get(id) is .Some(c) { c.title.clone() } else { id.clone() }
+    p.target(at, .Command(id.clone()), title, a.keymap.label(id))
+}
+
+fn App.command_icon(a: App, id: str, icon: str, at: canvas.Rect, is_active: bool, mut p: design.Painter) {
+    p.icon_button(icon, at, is_active, design.Look { is_disabled: !a.is_enabled(id) })
+    a.command_target(id, at, mut p)
+}
+
+priv fn draw_notice(notice: Notice, bottom: f32, mut p: design.Painter) {
+    let close = p.notice(notice.message, if notice.is_error { p.palette.severity.error } else { p.palette.severity.info }, bottom)
+    p.icon_button("close", close)
+    p.target(close, .Command("notifications.hideToasts"), "Hide Notification")
+}
+
+priv fn App.draw_title_bar(a: App, at: canvas.Rect, mut p: design.Painter) {
+    p.open(at, p.palette.layer.title_bar)
+    p.fill(canvas.Rect { y: at.h - design.BORDER_WIDTH, h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base)
+    menus.draw_bar(.None, mut p)
+    let button = canvas.Rect { x: at.w - design.PAD_ROW - design.ICON_BUTTON_SIZE, w: design.ICON_BUTTON_SIZE, ..p.bounds() }.centered(design.ICON_BUTTON_SIZE, design.ICON_BUTTON_SIZE)
+    a.command_icon("workbench.action.openSettings", "settings", button, a.page == .Settings, mut p)
+    let sidebar = canvas.Rect { x: button.x - design.ICON_BUTTON_SIZE - design.GAP_INLINE, ..button }
+    a.command_icon("workbench.action.toggleSidebarVisibility", "sidebar", sidebar, a.has_sidebar, mut p)
+    let left = menus.bar_width(p) + design.GAP_GROUP
+    let room = sidebar.x - design.GAP_GROUP - left
+    if room < design.COMMAND_CENTER_MIN_WIDTH { return }
+    let w = std.num.min(room, design.COMMAND_CENTER_WIDTH)
+    let x = std.num.clamp(std.f32.floor((at.w - w) / 2.0), left, left + room - w)
+    let center = canvas.Rect { x, w, ..p.bounds() }.centered(w, design.CONTROL_HEIGHT)
+    p.command_center(if a.root.is_empty() { "Search commands" } else { documents.name_of(a.root) }, center)
+    a.command_target("workbench.action.showCommands", center, mut p)
+}
+
+priv fn App.draw_sidebar(a: App, areas: Areas, mut p: design.Painter) {
+    p.open(areas.view_title, p.palette.layer.side_bar)
+    p.view_title("Explorer")
+    p.open(areas.section, p.palette.layer.section_header)
+    p.section_header(if a.root.is_empty() { "No Folder Open" } else { documents.name_of(a.root) }, p.bounds())
+    p.open(areas.tree, p.palette.layer.side_bar)
+    if a.root.is_empty() {
+        p.empty("folder-open", "No folder is open", "Open a folder to see its files.")
+    } else {
+        a.tree.draw(a.has_focus && a.focus == .Tree && !a.has_layer(), { path => a.is_file_modified(path) }, mut p)
+    }
+}
+
+priv fn App.draw_sash(a: App, at: canvas.Rect, mut p: design.Painter) {
+    p.frame.open(at)
+    p.pane = at
+    let is_hot = a.pressed == .Some(.Sash) || p.is_over(p.bounds())
+    if is_hot { p.fill(p.bounds(), p.palette.accent.focus) } else { p.fill(canvas.Rect { x: (at.w - design.BORDER_WIDTH) / 2.0, w: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base) }
+}
+
+priv fn App.is_file_modified(a: App, path: str) -> bool {
+    if a.file_of(path) is .Some(i) { a.files[i].editor.document.is_modified() } else { false }
+}

@@ -1,0 +1,31 @@
+namespace session
+
+const PROJECT_KEY_PREFIX: str = "project:"
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub width: i64 = 0
+    pub height: i64 = 0
+}
+
+@derive(Eq, Show)
+pub struct WindowState {
+    pub bounds: Rect = Rect {}
+    pub maximized: bool = false
+    pub full_screen: bool = false
+    pub pixels: Rect = Rect {}
+}
+
+pub fn project_state_key(root: str) -> str { "$PROJECT_KEY_PREFIX$root" }
+
+pub fn last_window_state(active: Option<WindowState>, recent: Vec<str>, states: Map<str, WindowState>) -> Option<WindowState> {
+    if active is .Some(state) && !state.full_screen { return .Some(state.clone()) }
+    for root in recent {
+        if states.lookup(project_state_key(root)) is .Some(state) && state.bounds.width > 0 && state.bounds.height > 0 {
+            return .Some(state)
+        }
+    }
+    .None
+}

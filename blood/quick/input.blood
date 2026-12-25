@@ -1,0 +1,88 @@
+namespace quick
+
+pub const ROWS: str = "quick"
+pub const FIELD: str = "quick-field"
+
+pub struct Item {
+    pub id: str
+    pub label: str
+    pub detail: str = ""
+    pub keys: str = ""
+    pub icon: str = ""
+    pub group: str = ""
+}
+
+pub struct Input {
+    pub placeholder: str
+    pub empty: str
+    pub field: editor.Field
+    pub selected: u64 = 0
+    priv items: Vec<Item>
+    priv shown: Vec<fuzzy.Ranked> = []
+    priv first: u64 = 0
+}
+
+pub fn Input.new(placeholder: str, empty: str, move items: Vec<Item>, query: str = "") -> Input {
+    let input = Input { placeholder: placeholder.clone(), empty: empty.clone(), field: editor.Field.new(query), items }
+    input.filter()
+    input
+}
+
+pub fn Input.query(input: Input) -> str { input.field.content().trim() }
+
+pub fn Input.set_items(mut input: Input, move items: Vec<Item>) {
+    input.items = items
+    input.shown = fuzzy.filter("", input.items.len(), { i => input.items[i].label })
+    input.select(0)
+}
+
+pub fn Input.filter(mut input: Input) {
+    let query = input.query()
+    input.shown = fuzzy.filter(query, input.items.len(), { i => input.items[i].label })
+    input.select(0)
+}
+
+pub fn Input.count(input: Input) -> u64 { input.shown.len() }
+
+pub fn Input.item(input: Input, row: u64) -> Option<Item> {
+    if row >= input.shown.len() { return .None }
+    let item = input.items[input.shown[row].index]
+    .Some(Item { id: item.id.clone(), label: item.label.clone(), detail: item.detail.clone(), keys: item.keys.clone(), icon: item.icon.clone(), group: item.group.clone() })
+}
+
+pub fn Input.select_id(mut input: Input, id: str) {
+    for row in 0..input.shown.len() {
+        if input.items[input.shown[row].index].id == id {
+            input.select(row)
+            return
+        }
+    }
+}
+
+pub fn Input.select(mut input: Input, row: u64) {
+    input.selected = row
+    if row < input.first { input.first = row }
+    if row >= input.first + design.QUICK_INPUT_ROWS { input.first = row + 1 - design.QUICK_INPUT_ROWS }
+}
+
+pub fn Input.press(mut input: Input, key: canvas.Key) -> bool {
+    let count = input.shown.len()
+    if count == 0 { return key == .Up || key == .Down || key == .PageUp || key == .PageDown }
+    let last = count - 1
+    let at = input.selected
+    match key {
+        .Down => input.select(if at == last { 0 } else { at + 1 })
+        .Up => input.select(if at == 0 { last } else { at - 1 })
+        .PageDown => input.select(std.num.min(at + design.QUICK_INPUT_ROWS, last))
+        .PageUp => input.select(if at > design.QUICK_INPUT_ROWS { at - design.QUICK_INPUT_ROWS } else { 0 })
+        _ => return false
+    }
+    true
+}
+
+pub fn Input.scroll_by(mut input: Input, dy: f32) {
+    let count = input.shown.len()
+    let room = if count > design.QUICK_INPUT_ROWS { count - design.QUICK_INPUT_ROWS } else { 0 }
+    let rows = std.num.max((dy.abs() / design.ROW_HEIGHT).to_u64(), 1)
+    input.first = if dy > 0.0 { std.num.min(input.first + rows, room) } else if input.first > rows { input.first - rows } else { 0 }
+}

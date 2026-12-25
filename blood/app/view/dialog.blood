@@ -1,0 +1,88 @@
+namespace app
+
+const ANSWERS: str = "answer"
+const DIALOG_HEIGHT: f32 = 132.0
+
+@derive(Copy, Eq, Show)
+pub enum Question { Close, CloseFile, Overwrite }
+
+@derive(Copy, Eq, Show)
+pub enum Answer { Save, Discard, Cancel }
+
+@derive(Copy, Eq, Show)
+pub struct Dialog {
+    pub question: Question
+    pub choice: u64 = 0
+}
+
+pub fn Dialog.answers(d: Dialog) -> Vec<Answer> {
+    if d.question == .Overwrite { [.Save, .Cancel] } else { [.Save, .Discard, .Cancel] }
+}
+
+priv fn Dialog.title(d: Dialog) -> str {
+    if d.question == .Overwrite { "The file changed on disk" } else { "Do you want to save your changes?" }
+}
+
+priv fn Dialog.detail(d: Dialog) -> str {
+    if d.question == .Overwrite { "Overwrite replaces the version on disk with yours." } else { "Your changes are lost if you do not save them." }
+}
+
+priv fn Dialog.label(d: Dialog, a: Answer) -> str {
+    match (a, d.question) {
+        (.Save, .Close) => "Save All"
+        (.Save, .CloseFile) => "Save"
+        (.Save, .Overwrite) => "Overwrite"
+        (.Discard, _) => "Discard"
+        (.Cancel, _) => "Cancel"
+    }
+}
+
+fn Dialog.press(mut d: Dialog, key: canvas.Key, mods: canvas.Mods) -> Option<Answer> {
+    let answers = d.answers()
+    let step = match key {
+        .Escape => return .Some(.Cancel)
+        .Enter | .Space => return .Some(answers[d.choice])
+        .Left => answers.len() - 1
+        .Right => 1
+        .Tab => if mods.shift { answers.len() - 1 } else { 1 }
+        _ => 0
+    }
+    d.choice = (d.choice + step) % answers.len()
+    .None
+}
+
+fn Dialog.draw(d: Dialog, mut p: design.Painter) {
+    let window = canvas.Rect { x: 0.0, y: 0.0, w: p.metrics.width, h: p.metrics.height }
+    p.open(window, design.SCRIM)
+    p.open_popover(window.centered(design.DIALOG_WIDTH, DIALOG_HEIGHT), p.palette.layer.widget, p.palette.border.widget)
+    let line = canvas.Rect { x: design.PAD_VIEW, y: design.GAP_SECTION, w: design.DIALOG_WIDTH - 2.0 * design.PAD_VIEW, h: design.ROW_HEIGHT }
+    p.text(d.title(), line, p.palette.text.strong, design.STRONG)
+    p.text(d.detail(), canvas.Rect { y: line.bottom(), ..line }, p.palette.text.secondary)
+    let answers = d.answers()
+    let x = design.DIALOG_WIDTH - design.PAD_VIEW
+    let i = answers.len()
+    while i > 0 {
+        i -= 1
+        let label = d.label(answers[i])
+        let w = p.button_width(label)
+        x -= w
+        let at = canvas.Rect { x, y: DIALOG_HEIGHT - design.GAP_SECTION - design.CONTROL_HEIGHT, w, h: design.CONTROL_HEIGHT }
+        p.button(label, at, if i == 0 { .Primary } else { .Secondary }, design.Look { is_focused: i == d.choice })
+        p.item(at, ANSWERS, i)
+        x -= design.GAP_CONTROL
+    }
+}
+
+fn App.answer(mut a: App, answer: Answer, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    let .Some(dialog) = a.dialog else { return }
+    a.dialog = .None
+    let file = a.active()
+    match (dialog.question, answer) {
+        (_, .Cancel) => {}
+        (.Close, .Save) => requests.quit = a.save_all()
+        (.Close, .Discard) => requests.quit = true
+        (.CloseFile, .Save) => if file is .Some(i) && a.save_file(i, false) { a.close_tab(i) }
+        (.CloseFile, .Discard) => if file is .Some(i) { a.close_tab(i) }
+        (.Overwrite, _) => if file is .Some(i) { let _ = a.save_file(i, true) }
+    }
+}

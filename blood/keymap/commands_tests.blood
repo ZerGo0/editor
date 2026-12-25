@@ -1,0 +1,85 @@
+namespace keymap
+
+test "alias tables are sorted for the binary search" {
+    for i in 1..COMMAND_ALIASES.len() { assert COMMAND_ALIASES[i - 1].from.cmp(COMMAND_ALIASES[i].from) is .Less }
+    for i in 1..EDITOR_TITLES.len() { assert EDITOR_TITLES[i - 1].from.cmp(EDITOR_TITLES[i].from) is .Less }
+}
+
+test "VS Code ids are canonical" {
+    let cases: Vec<(str, str)> = [
+        ("editor.goToLine", "workbench.action.gotoLine"),
+        ("editor.findReplace", "editor.action.startFindReplaceAction"),
+        ("editor.toggleComment", "editor.action.commentLine"),
+        ("cursorWordRight", "cursorWordEndRight"),
+        ("removeSecondaryCursors", "cancelSelection"),
+        ("workbench.action.files.saveAll", "workbench.action.files.saveAll"),
+        ("saveAll", "workbench.action.files.saveAll"),
+        ("workbench.action.splitEditor", "workbench.action.splitEditorRight"),
+        ("revealFileInOS", "workbench.action.files.revealActiveFileInFinder"),
+        ("some.extension.command", "some.extension.command"),
+    ]
+    for case in cases { assert canonical_id(case.0) == case.1 }
+}
+
+test "editor titles follow VS Code" {
+    let cases: Vec<(str, str)> = [
+        ("editor.action.smartSelect.expand", "Expand Selection"),
+        ("editor.action.copyLinesDownAction", "Copy Line Down"),
+        ("editor.action.addSelectionToNextFindMatch", "Add Selection to Next Find Match"),
+        ("editor.action.removeDuplicateLines", "Delete Duplicate Lines"),
+        ("cursorUndo", "Cursor Undo"),
+        ("editor.toggleSoftWrap", "Toggle Word Wrap"),
+    ]
+    for case in cases { assert editor_title(case.0) == .Some(case.1.clone()) }
+}
+
+test "supported args resolve" {
+    let cases: Vec<(str, str, str)> = [
+        ("workbench.action.quickOpen", "", "workbench.action.quickOpen"),
+        ("workbench.action.quickOpen", "null", "workbench.action.quickOpen"),
+        ("workbench.action.quickOpen", "\">\"", "workbench.action.showCommands"),
+        ("workbench.action.quickOpen", "\":\"", "workbench.action.gotoLine"),
+        ("workbench.action.quickOpen", "\"@\"", "workbench.action.gotoSymbol"),
+        ("cursorMove", "{\"to\":\"up\",\"by\":\"wrappedLine\"}", "cursorUp"),
+        ("cursorMove", "{\"to\":\"left\",\"select\":true}", "cursorLeftSelect"),
+        ("cursorMove", "{\"to\":\"nextBlankLine\",\"by\":\"wrappedLine\",\"select\":true}", "editor.selectParagraphDown"),
+        ("cursorEnd", "{\"sticky\":false}", "cursorEnd"),
+        ("runCommands", "", "runCommands"),
+    ]
+    for case in cases { assert resolve_command(case.0, case.1)? == case.2 }
+}
+
+test "unsupported args are refused" {
+    let cases: Vec<(str, str)> = [
+        ("workbench.action.quickOpen", "\"?\""), ("workbench.action.quickOpen", "42"),
+        ("cursorMove", "{\"to\":\"viewPortTop\"}"), ("cursorMove", "{\"to\":\"down\",\"value\":5}"),
+        ("cursorMove", "{\"to\":\"left\",\"by\":\"word\"}"), ("cursorMove", "["), ("type", "{\"text\":\"x\"}"),
+        ("runCommands", "{}"), ("runCommands", "[]"), ("runCommands", "\"a\""), ("runCommands", "{\"commands\":\"a\"}"),
+        ("runCommands", "["),
+    ]
+    for case in cases { assert (try { resolve_command(case.0, case.1)? }) is .Err(_) }
+}
+
+test "run commands resolve their items" {
+    let args = "{\"commands\": [\"workbench.action.closeSidebar\", {\"command\": \"cursorMove\", \"args\": {\"to\": \"up\"}}, {\"command\": \"saveAll\"}, {\"command\": \"cursorMove\", \"args\": {\"to\": \"viewPortTop\"}}, 5]}"
+    let ids = command.parse_sequence_id(resolve_command("runCommands", args)?) ?? []
+    assert ids == ["workbench.action.closeSidebar", "cursorUp", "workbench.action.files.saveAll"]
+    let items = run_command_items(args)?
+    assert items.len() == 5
+    assert items[0].refused is .None && items[0].resolved == "workbench.action.closeSidebar"
+    assert items[3].id == "cursorMove" && items[3].refused is .Some(_)
+    assert items[4].refused is .Some(_)
+}
+
+test "run commands bindings follow when clauses" {
+    let k = Keymap.new([], [
+        Entry { key: "ctrl+e", command: "runCommands", when: "sideBarVisible", args: "{\"commands\": [\"a\", \"b\"]}" },
+        Entry { key: "ctrl+e", command: "runCommands", when: "!sideBarVisible", args: "{\"commands\": [\"c\"]}" },
+    ])
+    assert k.problems.is_empty()
+    let chord = parse_chord("ctrl+e")?
+    let context = default_context()
+    assert k.lookup(chord, context) == .Some(command.sequence_id(["a", "b"]))
+    context.insert("sideBarVisible", .Bool(false))
+    assert k.lookup(chord, context) == .Some(command.sequence_id(["c"]))
+}

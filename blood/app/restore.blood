@@ -1,0 +1,84 @@
+namespace app
+
+fn App.restore(mut a: App) needs { std.sys.Fs } {
+    let .Some(project) = a.session.state.projects.get_view(a.root) else { return }
+    let width = project.sidebar_width.to_f32()
+    let is_hidden = project.sidebar_hidden
+    let expanded = [std.path.join(a.root, path) for path in project.expanded.clone()]
+    let tabs: Vec<session.Tab> = []
+    let active = if project.layout is .Some(node) { collect_tabs(node, mut tabs) } else { 0 }
+    if width > 0.0 { a.sidebar_width = width }
+    a.has_sidebar = !is_hidden
+    a.tree.expand(expanded)
+    let shown = ""
+    for i in 0..tabs.len() {
+        let path = std.path.join(a.root, tabs[i].path)
+        if a.file_of(path) is .Some(_) || !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) || !a.load_file(path) { continue }
+        let selections = [text.Selection { anchor: count_of(s.anchor), head: count_of(s.head) } for s in tabs[i].selections]
+        a.files[a.files.len() - 1].editor.restore(count_of(tabs[i].line), count_of(tabs[i].col), selections, tabs[i].scroll_y)
+        if i == active || shown.is_empty() { shown = path }
+    }
+    if a.file_of(shown) is .Some(i) { a.show_file(i) }
+}
+
+priv fn count_of(value: i64) -> u64 { std.num.max(value, 0).to_u64() }
+
+priv fn collect_tabs(node: session.Node, mut tabs: Vec<session.Tab>) -> u64 {
+    if node.group is .Some(group) {
+        for tab in group.tabs { tabs.push(tab.clone()) }
+        return count_of(group.active)
+    }
+    let active: u64 = 0
+    if node.first is .Some(first) { active = collect_tabs(first.view(), mut tabs) }
+    if node.second is .Some(second) { let _ = collect_tabs(second.view(), mut tabs) }
+    active
+}
+
+priv fn App.tab_state(a: App, i: u64) -> session.Tab {
+    let document = a.files[i].editor.document
+    let main = document.selections.main()
+    let line = document.buffer.line_at(main.head)
+    let has_selection = document.selections.items.any({ s => !s.is_empty() }) || document.selections.items.len() > 1
+    session.Tab {
+        path: a.relative(a.files[i].path)
+        line: line.to_i64()
+        col: (main.head - document.buffer.line_start(line)).to_i64()
+        scroll_y: a.files[i].editor.scroll.y
+        selections: if has_selection { [session.Selection { anchor: s.anchor.to_i64(), head: s.head.to_i64() } for s in document.selections.items] } else { [] }
+    }
+}
+
+pub fn App.remember(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs } {
+    a.session.state.commands = [id.clone() for id in a.registry.recent()]
+    if a.root.is_empty() { return }
+    let project = if a.session.state.projects.lookup(a.root) is .Some(saved) { saved } else { session.Project {} }
+    project.sidebar_width = a.sidebar_width.to_f64()
+    project.sidebar_hidden = !a.has_sidebar
+    project.expanded = [a.relative(path) for path in a.tree.expanded()]
+    let group = session.Group { tabs: [a.tab_state(i) for i in 0..a.files.len()], active: (a.active() ?? 0).to_i64() }
+    project.layout = .Some(session.Node { group: .Some(group) })
+    a.session.state.projects.insert(a.root.clone(), project)
+    a.session.state.open = [a.root.clone()]
+    a.save_window(metrics)
+}
+
+priv fn App.save_window(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs } {
+    if metrics.width <= 0.0 { return }
+    let path = a.paths.windows()
+    let states = session.load_window_states(path) catch {
+        e => {
+            a.log.push("Could not read window-state.json: ${e.message()}. The app writes a new one.")
+            Map.new()
+        }
+    }
+    let origin = metrics.origin ?? canvas.Point { x: 0.0, y: 0.0 }
+    let bounds = session.Rect { x: whole(origin.x), y: whole(origin.y), width: whole(metrics.width), height: whole(metrics.height) }
+    states.insert(session.project_state_key(a.root), session.WindowState { bounds })
+    session.save_window_states(path, states) catch { e => a.log.push("Could not save window-state.json: ${e.kind.message()}") }
+}
+
+priv fn whole(value: f32) -> i64 { std.f32.round(value).to_i64() }
+
+pub fn App.save_session(mut a: App) needs { std.sys.Fs } {
+    a.session.save() catch { e => a.fail_with("Could not save session.json: ${e.kind.message()}") }
+}

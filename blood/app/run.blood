@@ -1,0 +1,124 @@
+namespace app
+
+const NEW_SETTINGS: str = "{\n}\n"
+const NEW_KEYBINDINGS: str = "[\n]\n"
+
+pub fn App.run(mut a: App, id: str, metrics: canvas.Metrics, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(plan) = a.registry.plan(id) else { return false }
+    for missing in plan.unknown { a.log.push("The command $missing does not exist.") }
+    for step in plan.ids { if a.is_enabled(step) { a.run_one(step, metrics, mut requests) } }
+    true
+}
+
+priv fn App.run_one(mut a: App, id: str, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    match id {
+        "workbench.action.showCommands" | "workbench.action.findAction" => a.pick(.Commands)
+        "workbench.action.selectTheme" => a.pick(.Themes)
+        "workbench.action.showAllEditors" => a.pick(.Editors)
+        "workbench.action.showRecentFiles" => a.pick(.RecentFiles)
+        "workbench.action.openRecent" => a.pick(.RecentFolders)
+        "workbench.action.gotoLine" => a.pick(.Line)
+        "workbench.action.files.openFolder" => a.pick(.Browse { wants_folder: true })
+        "workbench.action.files.openFile" => a.pick(.Browse { wants_folder: false })
+        "workbench.action.openSettings" | "settings.action.search" => a.open_settings(.User)
+        "workbench.action.openFolderSettings" => a.open_settings(.Folder)
+        "workbench.action.openSettingsJson" => a.open_config(a.paths.settings(), NEW_SETTINGS)
+        "workbench.action.openFolderSettingsFile" => a.open_config(settings.folder_file(a.root), NEW_SETTINGS)
+        "workbench.action.openGlobalKeybindingsFile" => a.open_config(a.paths.keybindings(), NEW_KEYBINDINGS)
+        "workbench.action.importVSCodeKeybindings" => a.import_keybindings()
+        "workbench.action.openLog" => a.open_file(applog.path(a.paths.logs))
+        "workbench.action.files.save" => if a.active() is .Some(i) { let _ = a.save_file(i, false) }
+        "workbench.action.files.saveAll" => { let _ = a.save_all() }
+        "workbench.action.files.revert" => if a.active() is .Some(i) { a.revert_file(i) }
+        "workbench.action.files.copyPathOfActiveFile" => if a.active() is .Some(i) { requests.copy = .Some(a.files[i].path.clone()) }
+        "workbench.action.files.copyRelativePathOfActiveFile" => if a.active() is .Some(i) { requests.copy = .Some(a.relative(a.files[i].path)) }
+        "workbench.action.quit" | "workbench.action.closeWindow" => a.ask_quit(mut requests)
+        "workbench.action.closeActiveEditor" => a.ask_close(a.active() ?? a.files.len())
+        "workbench.action.closeAllEditors" => a.close_all()
+        "workbench.action.reopenClosedEditor" => {
+            let path = a.closed.pop() catch { std.NotFound { .. } => return }
+            a.open_file(path)
+        }
+        "workbench.action.nextEditor" => a.show_beside(1)
+        "workbench.action.previousEditor" => a.show_beside(std.num.max(a.tab_count(), 1) - 1)
+        "workbench.action.lastEditorInGroup" => a.show_tab(a.tab_count() - 1)
+        "workbench.action.toggleSidebarVisibility" => a.show_sidebar(!a.has_sidebar)
+        "workbench.action.closeSidebar" => a.show_sidebar(false)
+        "workbench.view.explorer" | "workbench.action.focusSideBar" => {
+            a.has_sidebar = true
+            a.focus = .Tree
+        }
+        "workbench.action.focusFirstEditorGroup" => if a.page != .Empty { a.focus = .Page }
+        "workbench.files.action.showActiveFileInExplorer" => if a.active() is .Some(i) { a.reveal_in_tree(a.files[i].path, metrics) }
+        "workbench.action.zoomIn" => a.change_zoom(1)
+        "workbench.action.zoomOut" => a.change_zoom(-1)
+        "workbench.action.zoomReset" => a.change_zoom(0)
+        "notifications.hideToasts" => a.notice = .None
+        _ => if id.starts_with(TAB_COMMAND) {
+            a.show_tab((std.num.parse_u64(id[TAB_COMMAND.len()..]) ?? 1) - 1)
+        } else {
+            let _ = a.run_in_field(id, metrics, mut requests)
+        }
+    }
+}
+
+fn App.run_in_field(mut a: App, id: str, metrics: canvas.Metrics, mut requests: canvas.Requests) -> bool needs { std.sys.Fs } {
+    if a.take_picker() is .Some(taken) {
+        let picker = taken
+        let before = picker.input.query()
+        let is_done = picker.input.field.run(id, mut requests)
+        if picker.input.query() != before { a.query_changed(mut picker) }
+        a.picker = .Some(move picker)
+        return is_done
+    }
+    if a.focus != .Page { return false }
+    match a.page {
+        .File(i) => a.files[i].editor.run(id, a.areas(metrics).editor, mut requests)
+        .Settings => {
+            let .Some(view) = a.take_preferences() else { return false }
+            let is_done = view.run(id, mut requests)
+            a.preferences = .Some(move view)
+            is_done
+        }
+        .Empty => false
+    }
+}
+
+fn App.show_sidebar(mut a: App, is_shown: bool) {
+    a.has_sidebar = is_shown
+    if !is_shown && a.focus == .Tree { a.focus = .Page }
+}
+
+fn App.ask_quit(mut a: App, mut requests: canvas.Requests) {
+    if a.is_modified() { a.dialog = .Some(Dialog { question: .Close }) } else { requests.quit = true }
+}
+
+fn App.open_settings(mut a: App, scope: settings.Scope) {
+    let view = preferences.View.new()
+    view.set_scope(if scope == .User { 0 } else { 1 })
+    a.preferences = .Some(view)
+    a.page = .Settings
+    a.focus = .Page
+}
+
+fn App.relative(a: App, path: str) -> str {
+    let prefix = "${a.root}/"
+    if path.starts_with(prefix) { path[prefix.len()..].clone() } else { path.clone() }
+}
+
+priv fn App.reveal_in_tree(mut a: App, path: str, metrics: canvas.Metrics) needs { std.sys.Fs } {
+    if a.root.is_empty() || !path.starts_with("${a.root}/") { return }
+    let parents: Vec<str> = []
+    let at = a.root.clone()
+    for part in a.relative(path).split("/") {
+        at = std.path.join(at, part)
+        parents.push(at.clone())
+    }
+    a.tree.expand(parents)
+    a.has_sidebar = true
+    a.focus = .Tree
+    if a.tree.index_of(path) is .Some(row) {
+        a.tree.cursor = row
+        a.tree.reveal(a.areas(metrics).tree.h)
+    }
+}

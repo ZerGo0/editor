@@ -1,0 +1,49 @@
+namespace fuzzy
+
+const SCORE_MATCH: i64 = 16
+const SCORE_GAP_START: i64 = -3
+const SCORE_GAP_EXTENSION: i64 = -1
+const BONUS_BOUNDARY: i64 = 8
+const BONUS_CAMEL: i64 = 7
+const BONUS_CONSECUTIVE: i64 = 4
+const BONUS_FIRST_CHAR: i64 = 2
+const BONUS_LAST_SEGMENT: i64 = 3
+
+priv fn score(text: [std.text.Char], positions: [u64], segment_start: u64) -> i64 {
+    let total: i64 = 0
+    let run_bonus: i64 = 0
+    for i in 0..positions.len() {
+        let at = positions[i]
+        let bonus = bonus_at(text, at)
+        if i > 0 && at == positions[i - 1] + 1 {
+            bonus = std.num.max(std.num.max(bonus, run_bonus), BONUS_CONSECUTIVE)
+        } else {
+            run_bonus = bonus
+            if i > 0 && at > positions[i - 1] + 1 {
+                let gap = (at - positions[i - 1] - 1).to_i64()
+                total += SCORE_GAP_START + (gap - 1) * SCORE_GAP_EXTENSION
+            }
+        }
+        if i == 0 { bonus *= BONUS_FIRST_CHAR }
+        if at >= segment_start { total += BONUS_LAST_SEGMENT }
+        total += SCORE_MATCH + bonus
+    }
+    total
+}
+
+priv fn bonus_at(text: [std.text.Char], at: u64) -> i64 {
+    if at == 0 { return BONUS_BOUNDARY }
+    let before = text[at - 1]
+    let here = text[at]
+    if is_boundary(before) {
+        BONUS_BOUNDARY
+    } else if is_lower(before) && is_upper(here) || is_letter(before) && is_digit(here) {
+        BONUS_CAMEL
+    } else {
+        0
+    }
+}
+
+priv fn is_boundary(c: std.text.Char) -> bool {
+    c == '/' || c == '\\' || c == '_' || c == '-' || c == '.' || c == ' ' || c == ':'
+}

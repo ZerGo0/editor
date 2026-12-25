@@ -1,40 +1,91 @@
 namespace shell
 
-const WINDOW_WIDTH: f32 = 1200.0
-const WINDOW_HEIGHT: f32 = 800.0
 const EXIT_NO_WINDOW: u8 = 2
+const SCALE_UNIT: f32 = 1000.0
+
+pub struct Start {
+    pub title: str
+    pub width: f32
+    pub height: f32
+    pub min_width: f32
+    pub min_height: f32
+    pub origin: Option<canvas.Point> = .None
+    pub is_dark: bool = true
+    pub code_font: Option<str> = .None
+}
+
+priv fn spec_of(start: Start, is_dark: bool) -> ui.app.WindowSpec {
+    let origin: Option<ui.app.Point> = if start.origin is .Some(at) { .Some(ui.app.Point.new(at.x, at.y)) } else { .None }
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(start.width, start.height)
+            initial_origin: origin
+            min: .Some(ui.app.Size.new(start.min_width, start.min_height))
+            tabbed: true
+        }
+        theme: if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    }
+}
 
 @inline
 pub fn run<S: std.Storable>(
     move state: S,
-    title: str,
+    start: Start,
     view: |S, canvas.Metrics| -> canvas.Frame,
     on_event: |mut S, move canvas.Event, canvas.Metrics, mut canvas.Requests| -> (),
+    load: |str, bool| -> Option<str>,
 ) -> u8 from {} needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
+    let code_face = ui.FACE_MONO
+    if start.code_font is .Some(path) {
+        code_face = ui.FACE_USER
+        runner.font(code_face, path)
+    }
     let host = Host<S> { state: move state }
-    let is_started = false
-    let shown: Option<canvas.Rect> = .None
+    let images = Images {}
+    let is_measured = false
+    let title = start.title.clone()
+    let is_dark = start.is_dark
+    let is_shown = false
+    let zoom: f32 = 1.0
+    let caret_shown: Option<canvas.Rect> = .None
     while true {
         let window = if runner.is_open(ui.app.MAIN) { runner.window_handle(ui.app.MAIN) } else { 0 }
+        if window == 0 { runner.wake_now() }
         let caret: Option<canvas.Rect> = .None
+        let measured: Option<canvas.Metrics> = .None
+        let next_title = title.clone()
+        let next_is_dark = is_dark
+        let next_zoom = zoom
+        let width = host.metrics.width
+        let height = host.metrics.height
         let is_running = runner.next(mut host,
             { _h, sh =>
-                sh.window(ui.app.MAIN, title, WINDOW_WIDTH, WINDOW_HEIGHT)
+                sh.window_with(ui.app.MAIN, title, spec_of(start, is_dark))
                 sh.on_close(.Close)
             },
             { _id, h, v =>
-                let metrics = metrics_of(mut v)
+                if !is_measured { measured = .Some(measure_letters(mut v, code_face)) }
+                let metrics = sized(measured ?? h.metrics, mut v)
+                width = metrics.width
+                height = metrics.height
                 v.stack(ROOT, ui.Box.fill()) { v =>
                     let frame = view(h.state, metrics)
+                    for icon in frame.icons {
+                        let key = key_of_icon(frame.path_of(icon), icon, frame.is_dark)
+                        if window != 0 && !images.has(key) { images.add(key, icon, load(frame.path_of(icon).clone(), frame.is_dark), window) }
+                    }
                     caret = frame.caret
-                    paint(frame, mut v)
+                    next_is_dark = frame.is_dark
+                    next_zoom = frame.zoom
+                    if next_title != frame.title { next_title = frame.title.clone() }
+                    paint(frame, code_face, images, mut v)
                 }
-                v.on_input() { move e => reply_of(e, metrics) }
+                v.on_input() { move e => reply_of(e) }
             },
             { h, move msg, cmds =>
-                let next: Option<canvas.Event> = .Some(h.receive(move msg))
+                let next = h.receive(move msg)
                 while move next is .Some(event) {
                     let requests = canvas.Requests {}
                     on_event(mut h.state, move event, h.metrics, mut requests)
@@ -42,12 +93,33 @@ pub fn run<S: std.Storable>(
                 }
             })
         if !is_running { return 0 }
+        title = next_title
+        is_dark = next_is_dark
         if !runner.is_open(ui.app.MAIN) { return EXIT_NO_WINDOW }
-        if !is_started { is_started = runner.send(mut host, ui.app.MAIN, .Tick, { _h, move _msg, cmds => cmds.focus(ui.key(ROOT)) }) }
+        if move measured is .Some(letters) {
+            host.metrics = letters
+            is_measured = true
+        }
+        host.metrics.width = width
+        host.metrics.height = height
+        let _ = runner.with_window(ui.app.MAIN) { w =>
+            if next_zoom != zoom { let _ = w.set_ui_scale((next_zoom * SCALE_UNIT).to_u64()) }
+            if w.panel_origin() is .Some(at) { host.metrics.origin = .Some(canvas.Point { x: at.0, y: at.1 }) }
+            if host.screenshot is .Some(path) { let _ = w.screenshot(path) }
+        }
+        host.screenshot = .None
+        zoom = next_zoom
+        if !is_shown {
+            is_shown = runner.send(mut host, ui.app.MAIN, .Tick, { _h, move _msg, cmds =>
+                cmds.focus(ui.key(ROOT))
+                cmds.after(std.time.millis(1), .Shown)
+            })
+            runner.invalidate(ui.app.MAIN)
+        }
         if caret is .Some(at) {
-            if shown != caret {
+            if caret_shown != caret {
                 let _ = ui.WindowHost.set_ime_cursor(runner.window_handle(ui.app.MAIN), [ui.ImeCursor.at(rect_of(at), 0, 0)])
-                shown = caret
+                caret_shown = caret
             }
         }
     }

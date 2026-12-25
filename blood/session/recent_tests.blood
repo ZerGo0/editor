@@ -1,0 +1,39 @@
+namespace session
+
+priv fn empty_store() -> session.Store needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer dir.close_quiet()
+    let opened = session.open(dir.join("s.json")?)
+    opened.store.clone()
+}
+
+test "the newest recent entry is first and appears once" {
+    provide { std.sys.Host } {
+        let store = empty_store()?
+        store.add_recent("/a")
+        store.add_recent("/b")
+        store.add_recent("/c")
+        assert store.state.recent == ["/c", "/b", "/a"]
+        store.add_recent("/a")
+        store.add_recent("/a")
+        assert store.state.recent == ["/a", "/c", "/b"]
+        store.remove_recent("/c")
+        store.remove_recent("/missing")
+        assert store.state.recent == ["/a", "/b"]
+    }
+}
+
+test "recent lists have a limit" {
+    provide { std.sys.Host } {
+        let store = empty_store()?
+        for i in 0..25u64 { store.add_recent("/p$i") }
+        assert store.state.recent.len() == 20
+        assert store.state.recent[0] == "/p24" && store.state.recent[19] == "/p5"
+        for i in 0..51u64 { store.add_recent_file("/f$i") }
+        store.add_recent_file("/f1")
+        store.remove_recent_file("/f2")
+        assert store.state.recent_files.len() == 49
+        assert store.state.recent_files[0] == "/f1" && store.state.recent_files[1] == "/f50"
+        assert !store.state.recent_files.contains("/f0") && !store.state.recent_files.contains("/f2")
+    }
+}

@@ -1,0 +1,89 @@
+namespace editor
+
+const SELECT_SUFFIX: str = "Select"
+
+priv fn motion_of(id: str, page: u64) -> Option<text.Motion> {
+    match id {
+        "cursorLeft" => .Some(.Left)
+        "cursorRight" => .Some(.Right)
+        "cursorUp" => .Some(.Up(1))
+        "cursorDown" => .Some(.Down(1))
+        "cursorWordLeft" => .Some(.WordLeft)
+        "cursorWordEndRight" => .Some(.WordRight)
+        "cursorHome" => .Some(.LineStart)
+        "cursorEnd" => .Some(.LineEnd)
+        "cursorPageUp" => .Some(.Up(page))
+        "cursorPageDown" => .Some(.Down(page))
+        "cursorTop" => .Some(.DocumentStart)
+        "cursorBottom" => .Some(.DocumentEnd)
+        _ => .None
+    }
+}
+
+priv fn deletion_of(id: str) -> Option<text.Motion> {
+    match id {
+        "deleteLeft" => .Some(.Left)
+        "deleteRight" => .Some(.Right)
+        "deleteWordLeft" => .Some(.WordLeft)
+        "deleteWordRight" => .Some(.WordRight)
+        "deleteAllLeft" => .Some(.LineStart)
+        "deleteAllRight" => .Some(.LineEnd)
+        _ => .None
+    }
+}
+
+fn edit_with(mut d: text.Document, id: str, page: u64, mut requests: canvas.Requests) -> bool {
+    match id {
+        "undo" => d.undo()
+        "redo" => d.redo()
+        "editor.action.selectAll" => d.select_all()
+        "editor.action.clipboardCopyAction" => requests.copy = d.selected_text()
+        "editor.action.clipboardCutAction" => {
+            requests.copy = d.selected_text()
+            if requests.copy is .Some(_) { d.paste("") }
+        }
+        "editor.action.clipboardPasteAction" => requests.paste = true
+        _ => {
+            if deletion_of(id) is .Some(motion) {
+                d.delete(motion)
+                return true
+            }
+            let is_extending = id.ends_with(SELECT_SUFFIX)
+            let name: view str = if is_extending { id[..id.len() - SELECT_SUFFIX.len()] } else { id }
+            let .Some(motion) = motion_of(name, page) else { return false }
+            d.move_all(motion, is_extending)
+        }
+    }
+    true
+}
+
+pub fn Editor.run(mut e: Editor, id: str, layout: Layout, mut requests: canvas.Requests) -> bool {
+    let is_quiet = id == "editor.action.selectAll" || id == "editor.action.clipboardCopyAction"
+    match id {
+        "editor.newline" => e.document.insert_line()
+        "tab" => e.document.insert("\t")
+        "cancelSelection" => e.document.collapse()
+        "editor.action.insertCursorAbove" => e.document.add_carets(.Up(1))
+        "editor.action.insertCursorBelow" => e.document.add_carets(.Down(1))
+        _ => {
+            let page = std.num.max((layout.at.h / layout.line_height).to_u64(), 2) - 1
+            if !edit_with(mut e.document, id, page, mut requests) { return false }
+        }
+    }
+    if !is_quiet { e.reveal(layout) }
+    e.follow_changes(layout, mut requests)
+    true
+}
+
+pub const COMMANDS: [str; 41] = [
+    "cursorLeft", "cursorRight", "cursorUp", "cursorDown", "cursorWordLeft", "cursorWordEndRight"
+    "cursorHome", "cursorEnd", "cursorPageUp", "cursorPageDown", "cursorTop", "cursorBottom"
+    "cursorLeftSelect", "cursorRightSelect", "cursorUpSelect", "cursorDownSelect", "cursorWordLeftSelect", "cursorWordEndRightSelect"
+    "cursorHomeSelect", "cursorEndSelect", "cursorPageUpSelect", "cursorPageDownSelect", "cursorTopSelect", "cursorBottomSelect"
+    "deleteLeft", "deleteRight", "deleteWordLeft", "deleteWordRight", "deleteAllLeft", "deleteAllRight"
+    "undo", "redo", "editor.newline", "tab", "cancelSelection"
+    "editor.action.selectAll", "editor.action.clipboardCopyAction", "editor.action.clipboardCutAction", "editor.action.clipboardPasteAction"
+    "editor.action.insertCursorAbove", "editor.action.insertCursorBelow"
+]
+
+pub fn has_command(id: str) -> bool { COMMANDS.any({ c => c == id }) }

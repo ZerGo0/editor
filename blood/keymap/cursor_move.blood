@@ -1,0 +1,73 @@
+namespace keymap
+
+priv struct CursorTarget {
+    to: str
+    move_id: str
+    select_id: str
+    by_character: bool = false
+    by_line: bool = false
+    by_wrapped_line: bool = false
+}
+
+priv const CURSOR_TARGETS: [CursorTarget; 6] = [
+    CursorTarget { to: "left", move_id: "cursorLeft", select_id: "cursorLeftSelect", by_character: true },
+    CursorTarget { to: "right", move_id: "cursorRight", select_id: "cursorRightSelect", by_character: true },
+    CursorTarget { to: "up", move_id: "cursorUp", select_id: "cursorUpSelect", by_line: true, by_wrapped_line: true },
+    CursorTarget { to: "down", move_id: "cursorDown", select_id: "cursorDownSelect", by_line: true, by_wrapped_line: true },
+    CursorTarget { to: "prevBlankLine", move_id: "editor.moveParagraphUp", select_id: "editor.selectParagraphUp", by_wrapped_line: true },
+    CursorTarget { to: "nextBlankLine", move_id: "editor.moveParagraphDown", select_id: "editor.selectParagraphDown", by_wrapped_line: true },
+]
+
+const SINGLE_STEP: i64 = 1
+
+priv struct CursorArgs {
+    to: str
+    by: str
+    steps: Option<i64>
+    select: bool
+}
+
+priv fn cursor_move_with_args(args: str) -> str fails { Refused } {
+    let a = cursor_args(args)?
+    for target in CURSOR_TARGETS {
+        if target.to != a.to { continue }
+        if a.steps is .Some(n) && n != SINGLE_STEP { fail Refused { reason: "$CURSOR_MOVE_COMMAND by $n steps is not supported" } }
+        let supported = match a.by {
+            "" => true
+            "character" => target.by_character
+            "line" => target.by_line
+            "wrappedLine" => target.by_wrapped_line
+            _ => false
+        }
+        if !supported {
+            fail Refused { reason: "$CURSOR_MOVE_COMMAND to ${quoted(a.to)} by ${quoted(a.by)} is not supported" }
+        }
+        return if a.select { target.select_id.clone() } else { target.move_id.clone() }
+    }
+    fail Refused { reason: "$CURSOR_MOVE_COMMAND to ${quoted(a.to)} is not supported" }
+}
+
+priv fn invalid_cursor_args() -> Refused { Refused { reason: "$CURSOR_MOVE_COMMAND: invalid args" } }
+
+priv fn cursor_args(args: str) -> CursorArgs fails { Refused } {
+    let value = std.json.Value.parse(args) catch { std.json.Bad { .. } => fail invalid_cursor_args() }
+    if !value.is_object() { fail invalid_cursor_args() }
+    let out = CursorArgs { to: "", by: "", steps: .None, select: false }
+    if value.get_view("to") is .Some(to) && !to.is_null() {
+        let .Some(text) = to.as_str() else { fail invalid_cursor_args() }
+        out.to = text.clone()
+    }
+    if value.get_view("by") is .Some(by) && !by.is_null() {
+        let .Some(text) = by.as_str() else { fail invalid_cursor_args() }
+        out.by = text.clone()
+    }
+    if value.get_view("value") is .Some(steps) && !steps.is_null() {
+        let .Some(n) = steps.as_i64() else { fail invalid_cursor_args() }
+        out.steps = .Some(n)
+    }
+    if value.get_view("select") is .Some(select) && !select.is_null() {
+        let .Some(flag) = select.as_bool() else { fail invalid_cursor_args() }
+        out.select = flag
+    }
+    out
+}

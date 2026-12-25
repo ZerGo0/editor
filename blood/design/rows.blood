@@ -1,0 +1,67 @@
+namespace design
+
+@derive(Copy, Eq, Show)
+pub struct RowState {
+    pub is_selected: bool = false
+    pub is_focused: bool = false
+}
+
+pub fn Painter.row(mut p: Painter, at: canvas.Rect, state: RowState) {
+    let c = p.palette.list
+    if state.is_selected {
+        p.outlined(at, if state.is_focused { c.active_selection } else { c.inactive_selection }, if state.is_focused { c.focus_outline } else { c.selection_outline })
+    } else if p.is_over(at) {
+        p.outlined(at, c.hover, c.hover_outline)
+    }
+}
+
+pub fn Painter.row_text(p: Painter, state: RowState) -> canvas.Color {
+    if state.is_selected && state.is_focused { p.palette.list.active_selection_text } else { p.palette.text.primary }
+}
+
+pub fn Painter.view_title(mut p: Painter, title: str) {
+    let at = canvas.Rect { x: PAD_VIEW, w: p.pane.w - PAD_VIEW, ..p.bounds() }
+    p.text(title.upper(), at, p.palette.text.secondary, TITLE)
+}
+
+pub fn Painter.section_header(mut p: Painter, title: str, at: canvas.Rect) {
+    p.fill(canvas.Rect { h: BORDER_WIDTH, ..at }, p.palette.border.section)
+    p.text(title.upper(), canvas.Rect { x: at.x + PAD_ROW, w: at.w - 2.0 * PAD_ROW, ..at }, p.palette.text.primary, TITLE)
+}
+
+pub fn Painter.twistie(mut p: Painter, is_open: bool, at: canvas.Rect, color: canvas.Color) {
+    p.icon(if is_open { "chevron-down" } else { "chevron-right" }, canvas.Rect { w: TWISTIE_WIDTH, ..at }, color, ICON_SIZE_GLYPH)
+}
+
+pub fn Painter.matched_text(mut p: Painter, label: str, matches: [u64], at: canvas.Rect, color: canvas.Color, highlight: canvas.Color) {
+    let shown = p.metrics.fit(label, BODY, at.w)
+    let x = at.x
+    let from: u64 = 0
+    let next: u64 = 0
+    while from < shown.len() {
+        while next < matches.len() && matches[next] < from { next += 1 }
+        let is_match = next < matches.len() && matches[next] == from
+        let end = from
+        while end < shown.len() && (next < matches.len() && matches[next] == end) == is_match {
+            if is_match { next += 1 }
+            end += std.text.scalar_len(shown.byte(end))
+        }
+        let part = shown[from..end]
+        let w = p.metrics.width_of(part, BODY)
+        p.frame.label(part, canvas.Rect { x, w: w + MATCH_SLACK, ..at }, if is_match { highlight } else { color }, BODY)
+        x += w
+        from = end
+    }
+}
+
+const MATCH_SLACK: f32 = 4.0
+
+pub fn Painter.empty(mut p: Painter, icon: str, title: str, message: str) {
+    let at = p.bounds().centered(std.num.min(p.pane.w, EMPTY_WIDTH), EMPTY_HEIGHT)
+    p.icon(icon, canvas.Rect { h: ICON_SIZE_LARGE, ..at }, p.palette.text.muted, ICON_SIZE_LARGE)
+    p.text(title, canvas.Rect { y: at.y + ICON_SIZE_LARGE + GAP_CONTROL, h: ROW_HEIGHT, ..at }, p.palette.text.primary, STRONG, .Center)
+    p.text(message, canvas.Rect { y: at.y + ICON_SIZE_LARGE + GAP_CONTROL + ROW_HEIGHT, h: ROW_HEIGHT, ..at }, p.palette.text.secondary, LABEL, .Center)
+}
+
+const EMPTY_WIDTH: f32 = 480.0
+const EMPTY_HEIGHT: f32 = 84.0

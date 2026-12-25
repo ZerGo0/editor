@@ -1,0 +1,144 @@
+namespace keymap
+
+priv fn preset_keymap(preset: str) -> Keymap { Keymap.new(default_bindings(preset), []) }
+
+priv fn runs(k: Keymap, key: str, context: Map<str, Value>) -> str {
+    let chord = parse_chord(key) catch { Refused { .. } => return "bad key" }
+    k.lookup(chord, context) ?? ""
+}
+
+priv fn check_keys(k: Keymap, context: Map<str, Value>, want: [(str, str)]) {
+    for case in want { assert runs(k, case.0, context) == case.1 }
+}
+
+test "the macOS preset matches VS Code" {
+    check_keys(preset_keymap(PRESET_VSCODE), default_context(), [
+        ("ctrl+g", "workbench.action.gotoLine"), ("cmd+f", "actions.find"),
+        ("cmd+alt+f", "editor.action.startFindReplaceAction"), ("cmd+shift+h", "workbench.action.replaceInFiles"),
+        ("cmd+shift+f", "workbench.action.findInFiles"), ("cmd+g", "editor.action.nextMatchFindAction"),
+        ("cmd+shift+g", "editor.action.previousMatchFindAction"), ("cmd+d", "editor.action.addSelectionToNextFindMatch"),
+        ("cmd+shift+l", "editor.action.selectHighlights"), ("cmd+/", "editor.action.commentLine"),
+        ("shift+alt+a", "editor.action.blockComment"), ("alt+up", "editor.action.moveLinesUpAction"),
+        ("alt+down", "editor.action.moveLinesDownAction"), ("shift+alt+up", "editor.action.copyLinesUpAction"),
+        ("shift+alt+down", "editor.action.copyLinesDownAction"), ("cmd+shift+k", "editor.action.deleteLines"),
+        ("cmd+enter", "editor.action.insertLineAfter"), ("cmd+shift+enter", "editor.action.insertLineBefore"),
+        ("ctrl+-", "workbench.action.navigateBack"), ("ctrl+shift+-", "workbench.action.navigateForward"),
+        ("browserback", "workbench.action.navigateBack"), ("browserforward", "workbench.action.navigateForward"),
+        ("cmd+alt+[", "editor.fold"), ("cmd+alt+]", "editor.unfold"), ("cmd+k cmd+0", "editor.foldAll"),
+        ("cmd+k cmd+j", "editor.unfoldAll"), ("cmd+k cmd+l", "editor.toggleFold"), ("cmd+p", "workbench.action.quickOpen"),
+        ("cmd+shift+p", "workbench.action.showCommands"), ("cmd+s", "workbench.action.files.save"),
+        ("cmd+alt+s", "workbench.action.files.saveAll"), ("cmd+o", "workbench.action.files.openFolder"),
+        (r"cmd+\", "workbench.action.splitEditorRight"), (r"cmd+k cmd+\", "workbench.action.splitEditorDown"),
+        ("cmd+k cmd+left", "workbench.action.focusPreviousGroup"),
+        ("cmd+k r", "workbench.action.files.revealActiveFileInFinder"), ("enter", "editor.newline"),
+        ("escape", "cancelSelection"), ("ctrl+h", "deleteLeft"), ("end", "cursorEnd"),
+        ("cmd+w", "workbench.action.closeActiveEditor"), ("cmd+k shift+enter", "workbench.action.pinEditor"),
+        ("f12", ""), ("cmd+k v", "markdown.showPreviewToSide"), ("cmd+0", ""),
+        ("cmd+numpad_add", "workbench.action.zoomIn"), ("cmd+numpad0", "workbench.action.zoomReset"),
+        ("ctrl+cmd+right", "workbench.action.moveEditorToNextGroup"),
+        ("ctrl+cmd+left", "workbench.action.moveEditorToPreviousGroup"),
+        ("ctrl+cmd+1", "workbench.action.moveEditorToFirstGroup"), ("ctrl+cmd+9", "workbench.action.moveEditorToLastGroup"),
+        ("cmd+k shift+cmd+left", "workbench.action.moveEditorLeftInGroup"),
+        ("cmd+k shift+cmd+right", "workbench.action.moveEditorRightInGroup"),
+        ("cmd+shift+a", "workbench.action.findAction"), ("cmd+shift+o", "workbench.action.quickOpen"),
+        ("cmd+shift+r", "workbench.action.replaceInFiles"), ("cmd+e", "workbench.action.showRecentFiles"),
+        ("alt+f7", "references-view.findReferences"),
+    ])
+}
+
+test "the Windows preset matches VS Code" {
+    check_keys(preset_keymap(PRESET_VSCODE_WINDOWS), default_context(), [
+        ("ctrl+h", "editor.action.startFindReplaceAction"), ("ctrl+p", "workbench.action.quickOpen"),
+        ("ctrl+shift+p", "workbench.action.showCommands"), ("ctrl+g", "workbench.action.gotoLine"),
+        ("ctrl+/", "editor.action.commentLine"), ("ctrl+d", "editor.action.addSelectionToNextFindMatch"),
+        ("ctrl+s", "workbench.action.files.save"), ("ctrl+k s", "workbench.action.files.saveAll"),
+        ("alt+left", "workbench.action.navigateBack"), ("f3", "editor.action.nextMatchFindAction"),
+        ("ctrl+shift+h", "workbench.action.replaceInFiles"), ("cmd+p", ""),
+        ("ctrl+shift+a", "workbench.action.findAction"), ("ctrl+shift+o", "workbench.action.quickOpen"),
+        ("ctrl+shift+f", "workbench.action.findInFiles"), ("ctrl+shift+r", "workbench.action.replaceInFiles"),
+        ("ctrl+e", "workbench.action.showRecentFiles"),
+    ])
+}
+
+test "every preset table entry parses" {
+    let tables: Vec<Vec<Entry>> = [VSCODE_MACOS[..].to_vec(), VSCODE_WINDOWS[..].to_vec()]
+    for table in tables {
+        for e in table {
+            if e.key.contains("capslock") { continue }
+            let _ = new_binding(e)?
+        }
+    }
+}
+
+test "an unknown preset falls back to VS Code" {
+    assert default_bindings("emacs").len() == default_bindings(PRESET_VSCODE).len()
+}
+
+test "symbol navigation keys follow VS Code" {
+    let k = preset_keymap(PRESET_VSCODE)
+    let context = label_context()
+    check_keys(k, context, [
+        ("f12", "editor.action.revealDefinition"), ("alt+f12", "editor.action.peekDefinition"),
+        ("shift+f12", "editor.action.goToReferences"), ("cmd+f12", "editor.action.goToImplementation"),
+        ("shift+cmd+f12", "editor.action.peekImplementation"), ("shift+alt+f12", "references-view.findReferences"),
+        ("cmd+k f12", "editor.action.revealDefinitionAside"),
+    ])
+    context.insert("referenceSearchVisible", .Bool(true))
+    context.insert("hasSearchResult", .Bool(false))
+    context.insert("editorTextFocus", .Bool(false))
+    check_keys(k, context, [
+        ("f4", "goToNextReference"), ("f12", "goToNextReference"), ("shift+f4", "goToPreviousReference"),
+        ("shift+f12", "goToPreviousReference"), ("escape", "closeReferenceSearch"),
+    ])
+}
+
+test "diff and git keys follow their context" {
+    let k = preset_keymap(PRESET_VSCODE)
+    let diff = default_context()
+    diff.insert("isInDiffEditor", .Bool(true))
+    diff.insert("textCompareEditorActive", .Bool(true))
+    check_keys(k, diff, [
+        ("f7", "editor.action.accessibleDiffViewer.next"), ("shift+f7", "editor.action.accessibleDiffViewer.prev"),
+        ("alt+f5", "workbench.action.compareEditor.nextChange"),
+    ])
+    diff.insert("editorTextFocus", .Bool(false))
+    check_keys(k, diff, [("shift+cmd+f12", "workbench.action.maximizeEditorHideSidebar")])
+    let file = default_context()
+    file.insert("resourceScheme", .Str("file"))
+    check_keys(k, file, [
+        ("alt+f3", "editor.action.dirtydiff.next"), ("shift+alt+f3", "editor.action.dirtydiff.previous"),
+        ("cmd+k cmd+alt+s", "git.stageSelectedRanges"), ("cmd+k cmd+r", "git.revertSelectedRanges"),
+    ])
+    let index = default_context()
+    index.insert("resourceScheme", .Str("git"))
+    index.insert("editorTextFocus", .Bool(false))
+    index.insert("isInDiffEditor", .Bool(true))
+    index.insert("isInDiffRightEditor", .Bool(true))
+    check_keys(k, index, [("cmd+k cmd+n", "git.unstageSelectedRanges")])
+}
+
+test "labels show the keys of context commands" {
+    let k = preset_keymap(PRESET_VSCODE)
+    let cases: Vec<(str, str)> = [
+        ("editor.action.revealDefinition", "f12"), ("editor.action.peekDefinition", "alt+f12"),
+        ("editor.action.goToReferences", "shift+f12"), ("references-view.findReferences", "shift+alt+f12"),
+        ("editor.action.goToImplementation", "cmd+f12"), ("workbench.action.toggleMaximizeEditorGroup", "cmd+k cmd+m"),
+        ("keybindings.editor.searchKeybindings", "cmd+f"), ("keybindings.editor.recordSearchKeys", "alt+cmd+k"),
+        ("workbench.action.maximizeEditorHideSidebar", "shift+cmd+f12"), ("editor.action.marker.nextInFiles", "f8"),
+        ("workbench.action.openEditorAtIndex1", "ctrl+1"), ("workbench.action.showAllEditors", "cmd+k cmd+p"),
+        ("actions.find", "cmd+f"), ("workbench.action.quickOpen", "cmd+p"),
+        ("workbench.action.replaceInFiles", "cmd+shift+h"),
+    ]
+    for case in cases { assert k.label(case.0) == parse_chord(case.1)?.label() }
+}
+
+test "search everywhere shows double shift until rebound" {
+    assert preset_keymap(PRESET_VSCODE).label(SEARCH_EVERYWHERE_COMMAND) == "⇧⇧"
+    let k = Keymap.new(default_bindings(PRESET_VSCODE), [Entry { key: "cmd+alt+o", command: SEARCH_EVERYWHERE_COMMAND.clone() }])
+    assert k.label(SEARCH_EVERYWHERE_COMMAND) == parse_chord("cmd+alt+o")?.label()
+}
+
+test "a label hides a key the user took" {
+    let k = Keymap.new(default_bindings(PRESET_VSCODE), [Entry { key: "f12", command: "workbench.action.togglePanel" }])
+    assert k.label("editor.action.revealDefinition") == ""
+}

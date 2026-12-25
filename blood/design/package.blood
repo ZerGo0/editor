@@ -1,0 +1,5 @@
+Package {
+    name: "design"
+    caps: []
+    deps: [Dep { name: "canvas" }]
+}

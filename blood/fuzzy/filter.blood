@@ -1,0 +1,37 @@
+namespace fuzzy
+
+pub struct Ranked {
+    pub index: u64
+    pub found: Match
+    priv length: u64
+}
+
+pub fn filter(pattern: str, count: u64, label: u64 -> view str) -> Vec<Ranked> {
+    let terms = parse(pattern)
+    let ranked: Vec<Ranked> = []
+    let text = Text {}
+    for index in 0..count {
+        if terms.is_empty() {
+            ranked.push(Ranked { index, found: Match { score: 0, positions: [] }, length: 0 })
+            continue
+        }
+        let name: view str = label(index)
+        prepare(mut text, name)
+        let .Some(found) = match_terms(terms, text) else { continue }
+        ranked.push(Ranked { index, found, length: name.len() })
+    }
+    if !terms.is_empty() {
+        ranked.sort_by { a, b => order(a, b) }
+    }
+    ranked
+}
+
+priv fn order(a: Ranked, b: Ranked) -> Ordering {
+    if a.found.score != b.found.score {
+        b.found.score.cmp(a.found.score)
+    } else if a.length != b.length {
+        a.length.cmp(b.length)
+    } else {
+        a.index.cmp(b.index)
+    }
+}

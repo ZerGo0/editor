@@ -1,0 +1,12 @@
+namespace command
+
+@derive(Eq, Show)
+pub struct Command {
+    pub id: str
+    pub title: str
+    pub category: str = ""
+}
+
+pub fn Command.label(c: Command) -> str {
+    if c.category.is_empty() { c.title.clone() } else { "${c.category}: ${c.title}" }
+}

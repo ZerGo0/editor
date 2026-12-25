@@ -1,0 +1,58 @@
+namespace settings
+
+const WRITE_BITS: u16 = 0o222
+
+priv enum Change {
+    Put(str)
+    Remove
+}
+
+pub fn Store.set(mut s: Store, scope: Scope, key: str, value: Value) needs { std.sys.Fs } fails { Error } {
+    let .Some(i) = find_def(s.all, key) else { fail Error.UnknownSetting(key.clone()) }
+    let encoded = to_json(value) catch { std.json.Bad { .. } => fail Error.Invalid { key: key.clone(), reason: "must be valid JSON" } }
+    let _ = decode(s.all[i], encoded) catch { Rejected { reason } => fail Error.Invalid { key: key.clone(), reason: reason.clone() } }
+    if scope == .Folder && s.all[i].app_wide { fail Error.AppWide(key.clone()) }
+    s.edit(scope, key, .Put(move encoded))?
+}
+
+pub fn Store.reset(mut s: Store, scope: Scope, key: str) needs { std.sys.Fs } fails { Error } { s.edit(scope, key, .Remove)? }
+
+priv fn Store.edit(mut s: Store, scope: Scope, key: str, change: Change) needs { std.sys.Fs } fails { Error } {
+    let path = match scope {
+        .User => s.user.path.clone()
+        .Folder => if s.folder is .Some(folder) { folder.path.clone() } else { fail Error.NoFolder }
+    }
+    edit_file(path, key, change)?
+    let layer = read_layer(s.all, path, scope == .Folder)
+    match scope {
+        .User => s.user = move layer
+        .Folder => s.folder = .Some(move layer)
+    }
+}
+
+priv fn edit_file(path: str, key: str, change: Change) needs { std.sys.Fs } fails { Error } {
+    let data = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: failed } => if kind is .NotFound { "" } else { fail Error.Io(std.sys.IoError { kind, path: failed.clone() }) }
+        std.Malformed => fail Error.Unparsable("$path: not UTF-8 text")
+    }
+    let edited = apply(data, key, change) catch { problem => fail Error.Unparsable("$path: ${problem.message()}") }
+    if edited == data { return }
+    write_file(path, edited)?
+}
+
+priv fn apply(data: str, key: str, change: Change) -> str fails { jsonc.Problem } {
+    match change {
+        .Put(value) => jsonc.set_key(data, key, value)?
+        .Remove => jsonc.delete_key(data, key)?
+    }
+}
+
+priv fn write_file(path: str, content: str) needs { std.sys.Fs } fails { Error } {
+    if std.sys.Fs.exists(path) catch { e => fail Error.Io(move e) } {
+        let stat = std.sys.Fs.stat(path) catch { e => fail Error.Io(move e) }
+        if stat.mode != 0 && stat.mode & WRITE_BITS == 0 { fail Error.ReadOnly(path.clone()) }
+    }
+    let dir = std.path.parent(path) ?? "."
+    std.sys.Fs.make_dir_all(dir) catch { e => fail Error.Io(move e) }
+    std.sys.Fs.write_durable(path, content, .Ordered) catch { e => fail Error.Io(move e) }
+}

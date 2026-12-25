@@ -1,0 +1,101 @@
+namespace keymap
+
+priv struct KeyName {
+    name: str
+    label: str
+}
+
+const F_BASE: u32 = 0x200000
+const NAMED_BASE: u32 = 0x300000
+const MAX_PARSED_FUNCTION_KEY: u64 = 24
+
+const ENTER: u32 = 0
+const ESCAPE: u32 = 1
+const TAB: u32 = 2
+const SPACE: u32 = 3
+const BACKSPACE: u32 = 4
+const DELETE: u32 = 5
+const INSERT: u32 = 6
+const HOME: u32 = 7
+const END: u32 = 8
+const PAGE_UP: u32 = 9
+const PAGE_DOWN: u32 = 10
+const LEFT: u32 = 11
+const RIGHT: u32 = 12
+const UP: u32 = 13
+const DOWN: u32 = 14
+
+priv const NAMED_KEYS: [KeyName; 38] = [
+    KeyName { name: "enter", label: "↩" },
+    KeyName { name: "escape", label: "⎋" },
+    KeyName { name: "tab", label: "⇥" },
+    KeyName { name: "space", label: "␣" },
+    KeyName { name: "backspace", label: "⌫" },
+    KeyName { name: "delete", label: "⌦" },
+    KeyName { name: "insert", label: "Insert" },
+    KeyName { name: "home", label: "↖" },
+    KeyName { name: "end", label: "↘" },
+    KeyName { name: "pageup", label: "⇞" },
+    KeyName { name: "pagedown", label: "⇟" },
+    KeyName { name: "left", label: "←" },
+    KeyName { name: "right", label: "→" },
+    KeyName { name: "up", label: "↑" },
+    KeyName { name: "down", label: "↓" },
+    KeyName { name: "browserback", label: "Back" },
+    KeyName { name: "browserforward", label: "Forward" },
+    KeyName { name: "contextmenu", label: "ContextMenu" },
+    KeyName { name: "numpad0", label: "Num0" },
+    KeyName { name: "numpad1", label: "Num1" },
+    KeyName { name: "numpad2", label: "Num2" },
+    KeyName { name: "numpad3", label: "Num3" },
+    KeyName { name: "numpad4", label: "Num4" },
+    KeyName { name: "numpad5", label: "Num5" },
+    KeyName { name: "numpad6", label: "Num6" },
+    KeyName { name: "numpad7", label: "Num7" },
+    KeyName { name: "numpad8", label: "Num8" },
+    KeyName { name: "numpad9", label: "Num9" },
+    KeyName { name: "numpad_multiply", label: "Num*" },
+    KeyName { name: "numpad_add", label: "Num+" },
+    KeyName { name: "numpad_separator", label: "Num," },
+    KeyName { name: "numpad_subtract", label: "Num-" },
+    KeyName { name: "numpad_decimal", label: "Num." },
+    KeyName { name: "numpad_divide", label: "Num/" },
+    KeyName { name: "numlock", label: "NumLock" },
+    KeyName { name: "pausebreak", label: "Pause" },
+    KeyName { name: "scrolllock", label: "ScrollLock" },
+    KeyName { name: "printscreen", label: "PrintScreen" },
+]
+
+const CHARACTER_KEYS: str = r"abcdefghijklmnopqrstuvwxyz0123456789-=,./;'[]\`"
+
+priv fn key_code(name: str) -> Option<u32> {
+    if name.len() == 1 && CHARACTER_KEYS.contains(name) { return .Some(name.byte(0).to_u32()) }
+    let index: u32 = 0
+    for key in NAMED_KEYS {
+        if key.name == name { return .Some(NAMED_BASE + index) }
+        index += 1
+    }
+    for n in 1..=MAX_PARSED_FUNCTION_KEY {
+        if name == "f$n" { return .Some(F_BASE + n.to_u32()) }
+    }
+    .None
+}
+
+priv fn key_name(code: u32) -> str {
+    if code >= NAMED_BASE { return NAMED_KEYS[(code - NAMED_BASE).to_u64()].name.clone() }
+    if code >= F_BASE { return "f${code - F_BASE}" }
+    character_text(code)
+}
+
+priv fn key_label(code: u32) -> str {
+    if code >= NAMED_BASE { return NAMED_KEYS[(code - NAMED_BASE).to_u64()].label.clone() }
+    if code >= F_BASE { return "F${code - F_BASE}" }
+    std.text.upper(character_text(code))
+}
+
+priv fn character_text(code: u32) -> str {
+    for i in 0..CHARACTER_KEYS.len() {
+        if CHARACTER_KEYS.byte(i).to_u32() == code { return CHARACTER_KEYS[i..i + 1].clone() }
+    }
+    ""
+}

@@ -1,4 +1,4 @@
 Workspace {
-    members: ["text", "syntax", "canvas", "editor", "shell", "app", "bench"]
+    members: ["text", "syntax", "canvas", "design", "jsonc", "settings", "command", "keymap", "fuzzy", "fileicons", "session", "applog", "editor", "quick", "menus", "explorer", "documents", "preferences", "shell", "app", "bench"]
     toolchain: "0.0.23"
 }

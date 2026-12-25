@@ -1,0 +1,22 @@
+namespace jsonc
+
+pub fn key_offsets(data: str) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    let value = parse(data) catch { jsonc.Problem { .. } => return out }
+    if !value.is_object() { return out }
+    for m in scan_object(data).members { out.insert(m.key.clone(), m.start) }
+    out
+}
+
+pub fn element_offsets(data: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let value = parse(data) catch { jsonc.Problem { .. } => return out }
+    if !value.is_array() { return out }
+    let p = skip_trivia(data, first_value(data) + 1)
+    while data.byte(p) != ']' {
+        out.push(p)
+        p = skip_trivia(data, skip_value(data, p))
+        if data.byte(p) == ',' { p = skip_trivia(data, p + 1) }
+    }
+    out
+}

@@ -6,7 +6,6 @@ const ASCII_PRINTABLE_FIRST: u8 = 0x20
 const ASCII_DELETE: u8 = 0x7F
 const UTF8_LEAD_MIN: u8 = 0x80
 const COMPOSING_UNDERLINE: f32 = 1.0
-const TRANSPARENT: canvas.Color = canvas.Color { rgb: 0, alpha: 0.0 }
 
 fn Editor.visible_text(e: Editor, line: u64) -> str {
     let buffer = e.document.buffer
@@ -16,44 +15,50 @@ fn Editor.visible_text(e: Editor, line: u64) -> str {
     buffer.slice(start, end)
 }
 
-pub fn Editor.draw(e: Editor, layout: Layout, is_focused: bool, mut frame: canvas.Frame) {
+pub fn Editor.draw(e: Editor, layout: Layout, palette: design.Palette, is_focused: bool, mut frame: canvas.Frame) {
     let gutter = e.gutter_width(layout)
     let area = canvas.Rect { x: layout.at.x + gutter, y: layout.at.y, w: layout.at.w - gutter, h: layout.at.h }
     if area.w <= 0.0 || area.h <= 0.0 { return }
     let rows = e.rows(layout)
-    frame.pane(area, canvas.theme.EDITOR)
+    frame.pane(area, palette.layer.editor)
     let tokens: Vec<syntax.Token> = []
     for row in rows {
         let line = e.visible_text(row.line)
-        e.draw_selections(row, line, layout, is_focused, mut frame)
+        e.draw_selections(row, line, layout, palette, is_focused, mut frame)
         e.highlighter.color(row.line, line, mut tokens)
-        e.draw_text(row, line, tokens, layout, area.w, mut frame)
+        e.draw_text(row, line, tokens, layout, palette, area.w, mut frame)
     }
-    e.draw_gutter(rows, layout, gutter, mut frame)
-    if is_focused { e.draw_composing(rows, layout, area, mut frame) }
+    if layout.numbers != .Off { e.draw_gutter(rows, layout, palette, gutter, mut frame) }
+    if is_focused { e.draw_composing(rows, layout, palette, area, mut frame) }
     if e.thumb(layout) is .Some(thumb) {
-        frame.pane(canvas.Rect { x: layout.at.x + thumb.x, y: layout.at.y, w: thumb.w, h: layout.at.h }, TRANSPARENT)
-        frame.fill(canvas.Rect { x: 0.0, ..thumb }, canvas.theme.SCROLLBAR)
+        frame.open(canvas.Rect { x: layout.at.x + thumb.x, y: layout.at.y, w: thumb.w, h: layout.at.h })
+        frame.fill(canvas.Rect { x: 0.0, ..thumb }, palette.control.scrollbar)
     }
 }
 
-priv fn Editor.draw_gutter(e: Editor, rows: [Row], layout: Layout, width: f32, mut frame: canvas.Frame) {
-    frame.pane(canvas.Rect { w: width, ..layout.at }, canvas.theme.EDITOR)
+priv fn Editor.draw_gutter(e: Editor, rows: [Row], layout: Layout, palette: design.Palette, width: f32, mut frame: canvas.Frame) {
+    frame.pane(canvas.Rect { w: width, ..layout.at }, palette.layer.editor)
     let active = e.document.buffer.line_at(e.document.selections.main().head)
     for row in rows {
-        let w = digits_of(row.line + 1).to_f32() * layout.cell
-        let at = canvas.Rect { x: width - GUTTER_PADDING - w, y: row.y, w, h: canvas.theme.LINE_HEIGHT }
-        frame.label("${row.line + 1}", at, if row.line == active { canvas.theme.TEXT } else { canvas.theme.TEXT_MUTED }, .Code)
+        let number = layout.number_of(row.line, active)
+        let w = digits_of(number).to_f32() * layout.cell
+        let at = canvas.Rect { x: width - GUTTER_PADDING - w, y: row.y, w, h: layout.line_height }
+        frame.label("$number", at, if row.line == active { palette.text.primary } else { palette.text.muted }, layout.font())
     }
 }
 
-priv fn Editor.draw_selections(e: Editor, row: Row, line: str, layout: Layout, is_focused: bool, mut frame: canvas.Frame) {
+priv fn Layout.number_of(l: Layout, line: u64, active: u64) -> u64 {
+    if l.numbers != .Relative || line == active { return line + 1 }
+    std.num.max(line, active) - std.num.min(line, active)
+}
+
+priv fn Editor.draw_selections(e: Editor, row: Row, line: str, layout: Layout, palette: design.Palette, is_focused: bool, mut frame: canvas.Frame) {
     let start = e.document.buffer.line_start(row.line)
     let end = e.document.buffer.line_end(row.line)
     let drawn_end = start + line.len()
     let items = e.document.selections.items.view_of()
     let first = items.partition_point({ s => s.end() < start })
-    let color = if is_focused { canvas.theme.SELECTION } else { canvas.theme.SELECTION_INACTIVE }
+    let color = if is_focused { palette.text.selection } else { palette.list.inactive_selection }
     for s in items[first..] {
         if s.start() > end { break }
         let from = std.num.max(s.start(), start)
@@ -64,11 +69,11 @@ priv fn Editor.draw_selections(e: Editor, row: Row, line: str, layout: Layout, i
             let cells = text.cell_of(line, to - start) - from_cell
             if s.end() > end && row.line + 1 < e.document.buffer.line_count() { cells += 1 }
             let x = from_cell.to_f32() * layout.cell - e.scroll.x
-            frame.fill(canvas.Rect { x, y: row.y, w: cells.to_f32() * layout.cell, h: canvas.theme.LINE_HEIGHT }, color)
+            frame.fill(canvas.Rect { x, y: row.y, w: cells.to_f32() * layout.cell, h: layout.line_height }, color)
         }
         if is_focused && s.head >= start && s.head <= drawn_end {
             let x = text.cell_of(line, s.head - start).to_f32() * layout.cell - e.scroll.x
-            frame.fill(canvas.Rect { x, y: row.y, w: canvas.theme.CARET_WIDTH, h: canvas.theme.LINE_HEIGHT }, canvas.theme.CARET)
+            frame.fill(canvas.Rect { x, y: row.y, w: design.CARET_WIDTH, h: layout.line_height }, palette.text.strong)
         }
     }
 }
@@ -78,7 +83,7 @@ priv fn is_plain(line: str, i: u64) -> bool {
     c >= ASCII_PRINTABLE_FIRST && c < ASCII_DELETE && (i + 1 == line.len() || line.byte(i + 1) < UTF8_LEAD_MIN)
 }
 
-priv fn Editor.draw_text(e: Editor, row: Row, line: str, tokens: [syntax.Token], layout: Layout, width: f32, mut frame: canvas.Frame) {
+priv fn Editor.draw_text(e: Editor, row: Row, line: str, tokens: [syntax.Token], layout: Layout, palette: design.Palette, width: f32, mut frame: canvas.Frame) {
     let first_cell = (e.scroll.x / layout.cell).to_u64()
     let last_cell = first_cell + (width / layout.cell).to_u64() + 2
     let i: u64 = 0
@@ -86,8 +91,8 @@ priv fn Editor.draw_text(e: Editor, row: Row, line: str, tokens: [syntax.Token],
     let next: u64 = 0
     while i < line.len() && cell < last_cell {
         while next < tokens.len() && tokens[next].end <= i { next += 1 }
-        let color = if next < tokens.len() { color_of(tokens[next].kind) } else { canvas.theme.TEXT }
-        while next + 1 < tokens.len() && color_of(tokens[next + 1].kind) == color { next += 1 }
+        let color = if next < tokens.len() { color_of(tokens[next].kind, palette) } else { palette.text.primary }
+        while next + 1 < tokens.len() && color_of(tokens[next + 1].kind, palette) == color { next += 1 }
         let end = if next < tokens.len() { tokens[next].end } else { line.len() }
         let from = i
         let from_cell = cell
@@ -114,23 +119,23 @@ priv fn Editor.draw_run(e: Editor, content: str, cell: u64, cells: u64, row: Row
         x: cell.to_f32() * layout.cell - e.scroll.x
         y: row.y
         w: cells.to_f32() * layout.cell
-        h: canvas.theme.LINE_HEIGHT
+        h: layout.line_height
     }
-    frame.label(content, at, color, .Code)
+    frame.label(content, at, color, layout.font())
 }
 
-priv fn Editor.draw_composing(e: Editor, rows: [Row], layout: Layout, area: canvas.Rect, mut frame: canvas.Frame) {
+priv fn Editor.draw_composing(e: Editor, rows: [Row], layout: Layout, palette: design.Palette, area: canvas.Rect, mut frame: canvas.Frame) {
     let head = e.document.selections.main().head
     let line = e.document.buffer.line_at(head)
     if rows.is_empty() || line < rows[0].line || line > rows[rows.len() - 1].line { return }
     let x = area.x + e.document.buffer.cell_at(head).to_f32() * layout.cell - e.scroll.x
     let y = area.y + rows[line - rows[0].line].y
     let w = text.cell_of(e.composing, e.composing.len()).to_f32() * layout.cell
-    frame.caret = .Some(canvas.Rect { x: x + w, y, w: canvas.theme.CARET_WIDTH, h: canvas.theme.LINE_HEIGHT })
+    frame.caret = .Some(canvas.Rect { x: x + w, y, w: design.CARET_WIDTH, h: layout.line_height })
     if e.composing.is_empty() { return }
-    let at = canvas.Rect { x: 0.0, y: 0.0, w, h: canvas.theme.LINE_HEIGHT }
-    frame.pane(canvas.Rect { x, y, w: w + canvas.theme.CARET_WIDTH, h: at.h }, canvas.theme.EDITOR)
-    frame.label(e.composing, at, canvas.theme.TEXT, .Code)
-    frame.fill(canvas.Rect { y: at.h - COMPOSING_UNDERLINE, h: COMPOSING_UNDERLINE, ..at }, canvas.theme.TEXT)
-    frame.fill(canvas.Rect { x: w, w: canvas.theme.CARET_WIDTH, ..at }, canvas.theme.CARET)
+    let at = canvas.Rect { x: 0.0, y: 0.0, w, h: layout.line_height }
+    frame.pane(canvas.Rect { x, y, w: w + design.CARET_WIDTH, h: at.h }, palette.layer.editor)
+    frame.label(e.composing, at, palette.text.primary, layout.font())
+    frame.fill(canvas.Rect { y: at.h - COMPOSING_UNDERLINE, h: COMPOSING_UNDERLINE, ..at }, palette.text.primary)
+    frame.fill(canvas.Rect { x: w, w: design.CARET_WIDTH, ..at }, palette.text.strong)
 }

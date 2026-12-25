@@ -1,0 +1,13 @@
+namespace settings
+
+pub const CATEGORY_EDITOR: str = "Text Editor"
+pub const CATEGORY_FILES: str = "Files"
+pub const CATEGORY_SEARCH: str = "Search"
+pub const CATEGORY_WORKBENCH: str = "Workbench"
+pub const CATEGORY_WINDOW: str = "Window"
+pub const CATEGORY_GIT: str = "Git"
+pub const CATEGORY_DIFF: str = "Diff Editor"
+pub const CATEGORY_GITHUB: str = "GitHub Issues"
+pub const CATEGORY_MARKDOWN: str = "Markdown"
+
+pub const CATEGORIES: [str; 9] = [CATEGORY_EDITOR, CATEGORY_FILES, CATEGORY_SEARCH, CATEGORY_WORKBENCH, CATEGORY_WINDOW, CATEGORY_GIT, CATEGORY_DIFF, CATEGORY_GITHUB, CATEGORY_MARKDOWN]

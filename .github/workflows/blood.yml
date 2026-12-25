@@ -1,0 +1,67 @@
+name: Blood editor
+
+on:
+  push:
+    branches: [zergo0/Dev-4]
+    paths:
+      - blood/**
+      - resources/fonts/**
+      - internal/icons/**
+      - internal/fileicons/svg/**
+      - .github/workflows/blood.yml
+  pull_request:
+    paths:
+      - blood/**
+      - resources/fonts/**
+      - internal/icons/**
+      - internal/fileicons/svg/**
+      - .github/workflows/blood.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned Blood release
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" "https://github.com/anomalyco/blood/raw/v$version/tools/install/install.sh"
+          echo "$BLOOD_INSTALLER_SHA256  $RUNNER_TEMP/install.sh" | shasum -a 256 -c -
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Fetch packages
+        run: |
+          blood --version
+          blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - name: Build the app
+        run: |
+          mkdir -p ../build
+          blood build app --release -o ../build/blood-editor
+          ln -s ../blood/resources ../build/resources
+      - name: Start the app and check the window
+        run: tools/check-window.sh ../build/blood-editor ../build/window
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: build/window
+          if-no-files-found: warn

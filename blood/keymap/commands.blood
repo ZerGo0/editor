@@ -1,0 +1,54 @@
+namespace keymap
+
+priv struct Pair {
+    from: str
+    to: str
+}
+
+const QUICK_OPEN_COMMAND: str = "workbench.action.quickOpen"
+const CURSOR_MOVE_COMMAND: str = "cursorMove"
+pub const RUN_COMMANDS: str = "runCommands"
+
+pub fn canonical_id(id: str) -> str {
+    if looked_up(COMMAND_ALIASES, id) is .Some(to) { to.clone() } else { id.clone() }
+}
+
+pub fn editor_title(id: str) -> Option<str> { looked_up(EDITOR_TITLES, canonical_id(id)) }
+
+priv fn looked_up(pairs: [Pair], from: str) -> Option<str> {
+    loop (low: u64 = 0, high: u64 = pairs.len()) {
+        if low >= high { break .None }
+        let middle = (low + high) / 2
+        match pairs[middle].from.cmp(from) {
+            .Less => continue(middle + 1, high)
+            .Greater => continue(low, middle)
+            .Equal => break .Some(pairs[middle].to.clone())
+        }
+    }
+}
+
+pub fn resolve_command(id: str, args: str) -> str fails { Refused } {
+    let canonical = canonical_id(id)
+    let trimmed = args.trim()
+    if trimmed.is_empty() || trimmed == "null" { return canonical }
+    match canonical {
+        c if c == QUICK_OPEN_COMMAND => quick_open_with_args(id, trimmed)?
+        c if c == RUN_COMMANDS => run_commands_with_args(trimmed)?
+        c if c == CURSOR_MOVE_COMMAND => cursor_move_with_args(trimmed)?
+        "cursorHome" | "cursorEnd" | "cursorHomeSelect" | "cursorEndSelect" => canonical
+        _ => fail Refused { reason: "$id with args is not supported" }
+    }
+}
+
+priv fn quick_open_with_args(id: str, args: str) -> str fails { Refused } {
+    let value = std.json.Value.parse(args) catch { std.json.Bad { .. } => fail Refused { reason: "$id: args must be a string" } }
+    let .Some(prefix) = value.as_str() else { fail Refused { reason: "$id: args must be a string" } }
+    match prefix {
+        "" => QUICK_OPEN_COMMAND.clone()
+        ">" => "workbench.action.showCommands"
+        ":" => "workbench.action.gotoLine"
+        "@" => "workbench.action.gotoSymbol"
+        "#" => "workbench.action.showAllSymbols"
+        _ => fail Refused { reason: "$id with the prefix ${quoted(prefix)} is not supported" }
+    }
+}

@@ -1,0 +1,19 @@
+namespace keymap
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Chord {
+    pub first: Stroke
+    pub second: Option<Stroke> = .None
+}
+
+pub fn Chord.text(c: Chord) -> str {
+    if c.second is .Some(second) { "${c.first.text()} ${second.text()}" } else { c.first.text() }
+}
+
+pub fn Chord.label(c: Chord) -> str {
+    if c.second is .Some(second) { "${c.first.label()} ${second.label()}" } else { c.first.label() }
+}
+
+pub fn Chord.has_prefix(c: Chord, prefix: Chord) -> bool {
+    c.second is .Some(_) && prefix.second is .None && c.first == prefix.first
+}

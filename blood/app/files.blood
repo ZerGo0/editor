@@ -1,79 +1,169 @@
 namespace app
 
-const BINARY_PROBE_BYTES: u64 = 8000
-const WRITE_BITS: u16 = 0o222
+const CLOSED_MAX: u64 = 20
 
-@derive(Copy, Eq, Show)
-pub struct Stamp {
-    pub len: u64
-    pub modified: std.time.Timestamp
-}
-
-pub struct Loaded {
-    pub content: str
-    pub stamp: Stamp
-}
-
-@derive(Eq, Show)
-pub enum LoadError {
-    Binary
-    NotUtf8
-    Io(std.sys.IoError)
-}
-
-@derive(Eq, Show)
-pub enum SaveError {
-    ChangedOnDisk
-    ReadOnly
-    Io(std.sys.IoError)
-}
-
-pub fn LoadError.message(e: LoadError) -> str {
-    match e {
-        .Binary => "The file is binary"
-        .NotUtf8 => "The file is not UTF-8 text"
-        .Io(cause) => cause.kind.message()
-    }
-}
-
-pub fn SaveError.message(e: SaveError) -> str {
-    match e {
-        .ChangedOnDisk => "The file changed on disk"
-        .ReadOnly => "The file is read-only"
-        .Io(cause) => cause.kind.message()
-    }
-}
-
-fn name_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
-
-priv fn stamp_of(stat: std.sys.Stat) -> Stamp { Stamp { len: stat.len, modified: stat.modified } }
-
-// TECHDEBT: Reads the file on the UI thread; load it in a task when files of hundreds of megabytes must open.
-pub fn load(path: str) -> Loaded needs { std.sys.Fs } fails { LoadError } {
-    let target = std.sys.Fs.resolve(path) catch { e => fail LoadError.Io(e) }
-    let stat = std.sys.Fs.stat(target) catch { e => fail LoadError.Io(e) }
-    let bytes = std.sys.Fs.read(target) catch { e => fail LoadError.Io(e) }
-    let probe = std.num.min(bytes.len(), BINARY_PROBE_BYTES)
-    if bytes.view_of().find_byte(0, probe, 0) < probe { fail LoadError.Binary }
-    let content = (move bytes).into_str() catch { _ => fail LoadError.NotUtf8 }
-    Loaded { content, stamp: stamp_of(stat) }
-}
-
-pub fn save(path: str, bytes: Vec<u8>, known: Stamp, overwrite: bool) -> Stamp needs { std.sys.Fs } fails { SaveError } {
-    let is_missing = false
-    let target = std.sys.Fs.resolve(path) catch {
+pub fn App.open_folder(mut a: App, path: str) -> bool needs { std.sys.Fs } {
+    let root = std.sys.Fs.resolve(path) catch {
         e => {
-            if e.kind != .NotFound { fail SaveError.Io(e) }
-            is_missing = true
-            path.clone()
+            a.fail_with("Could not open the folder $path: ${e.kind.message()}")
+            return false
         }
     }
-    if !is_missing {
-        let stat = std.sys.Fs.stat(target) catch { e => fail SaveError.Io(e) }
-        if stat.mode != 0 && stat.mode & WRITE_BITS == 0 { fail SaveError.ReadOnly }
-        if !overwrite && stamp_of(stat) != known { fail SaveError.ChangedOnDisk }
+    let tree = explorer.Tree.open(root) catch {
+        e => {
+            a.session.remove_recent(root)
+            a.fail_with("Could not open the folder $root: ${e.kind.message()}")
+            return false
+        }
     }
-    std.sys.Fs.write(target, bytes) catch { e => fail SaveError.Io(e) }
-    let saved = std.sys.Fs.stat(target) catch { e => fail SaveError.Io(e) }
-    stamp_of(saved)
+    a.root = root.clone()
+    a.tree = move tree
+    a.files = []
+    a.page = .Empty
+    a.focus = .Tree
+    a.preferences = .None
+    a.closed = []
+    a.settings.open_folder(settings.folder_file(root))
+    a.apply_settings()
+    a.restore()
+    a.session.add_recent(root)
+    true
+}
+
+pub fn App.open_file(mut a: App, path: str) needs { std.sys.Fs } {
+    if a.file_of(path) is .None && !a.load_file(path) { return }
+    if a.file_of(path) is .Some(i) { a.show_file(i) }
+    a.session.add_recent_file(path)
+}
+
+fn App.load_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
+    let name = documents.name_of(path)
+    let loaded = documents.load(path) catch {
+        e => {
+            a.fail_with("Could not open $name: ${e.message()}")
+            return false
+        }
+    }
+    a.files.push(OpenFile { path: path.clone(), editor: editor.Editor.new(loaded.content, syntax.Language.for_file(name)), stamp: loaded.stamp })
+    true
+}
+
+fn App.show_file(mut a: App, i: u64) {
+    a.page = .File(i)
+    a.focus = .Page
+}
+
+fn App.tab_count(a: App) -> u64 { a.files.len() + (if a.preferences is .Some(_) { 1 } else { 0 }) }
+
+fn App.show_beside(mut a: App, step: u64) {
+    let count = a.tab_count()
+    if count == 0 { return }
+    let at = match a.page {
+        .File(i) => i
+        .Settings => count - 1
+        .Empty => 0
+    }
+    a.show_tab((at + step) % count)
+}
+
+fn App.show_tab(mut a: App, i: u64) {
+    if i < a.files.len() { a.show_file(i) } else if i == a.files.len() && a.preferences is .Some(_) {
+        a.page = .Settings
+        a.focus = .Page
+    }
+}
+
+pub fn App.save_file(mut a: App, i: u64, overwrite: bool) -> bool needs { std.sys.Fs } {
+    let buffer = a.files[i].editor.document.buffer
+    let content = std.bytes.Bytes.with_capacity(buffer.len())
+    buffer.read_into(0, buffer.len(), mut content)
+    let bytes = (move content).into_vec()
+    let path = a.files[i].path.clone()
+    let stamp = documents.save(path, bytes, a.files[i].stamp, overwrite) catch {
+        e => {
+            a.show_file(i)
+            if e == .ChangedOnDisk {
+                a.dialog = .Some(Dialog { question: .Overwrite })
+            } else {
+                a.fail_with("Could not save ${documents.name_of(path)}: ${e.message()}. Your changes are still open.")
+            }
+            return false
+        }
+    }
+    a.files[i].stamp = stamp
+    a.files[i].editor.document.mark_saved()
+    if path == a.paths.settings() || path == a.paths.keybindings() || path == settings.folder_file(a.root) { a.reload_config() }
+    true
+}
+
+pub fn App.save_all(mut a: App) -> bool needs { std.sys.Fs } {
+    for i in 0..a.files.len() {
+        if a.files[i].editor.document.is_modified() && !a.save_file(i, false) { return false }
+    }
+    true
+}
+
+fn App.revert_file(mut a: App, i: u64) needs { std.sys.Fs } {
+    let path = a.files[i].path.clone()
+    let loaded = documents.load(path) catch {
+        e => {
+            a.fail_with("Could not read ${documents.name_of(path)}: ${e.message()}")
+            return
+        }
+    }
+    a.files[i].editor.replace(loaded.content)
+    a.files[i].stamp = loaded.stamp
+}
+
+fn App.ask_close(mut a: App, i: u64) {
+    if i < a.files.len() && a.files[i].editor.document.is_modified() {
+        a.show_file(i)
+        a.dialog = .Some(Dialog { question: .CloseFile })
+    } else {
+        a.close_tab(i)
+    }
+}
+
+fn App.close_tab(mut a: App, i: u64) {
+    let shown = match a.page {
+        .File(at) => at
+        .Settings => a.files.len()
+        .Empty => 0
+    }
+    if i < a.files.len() {
+        let path = a.files[i].path.clone()
+        a.closed.retain({ p => p != path })
+        a.closed.push(path)
+        if a.closed.len() > CLOSED_MAX { a.closed = a.closed[1..].to_vec() }
+        let _ = a.files.remove(i) catch { std.NotFound { .. } => return }
+    } else {
+        a.preferences = .None
+    }
+    let count = a.tab_count()
+    a.page = .Empty
+    if count == 0 { a.focus = .Tree } else { a.show_tab(std.num.min(if shown > i { shown - 1 } else { shown }, count - 1)) }
+}
+
+fn App.close_all(mut a: App) {
+    if a.is_modified() {
+        a.say("Save or close the files with changes first.")
+        return
+    }
+    while !a.files.is_empty() { a.close_tab(a.files.len() - 1) }
+    if a.preferences is .Some(_) { a.close_tab(0) }
+}
+
+fn App.open_config(mut a: App, path: str, start: str) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }) {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+            std.sys.Fs.write(path, std.bytes.of_str(start))?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                a.fail_with("Could not create $path: ${kind.message()}")
+                return
+            }
+        }
+    }
+    a.open_file(path)
 }

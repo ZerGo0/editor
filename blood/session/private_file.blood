@@ -1,0 +1,14 @@
+namespace session
+
+const PRIVATE_FILE_MODE: u32 = 0o600
+
+priv fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, PRIVATE_FILE_MODE)?
+    std.sys.AtomicFile.write_all(file, bytes) catch {
+        e => {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        }
+    }
+    std.sys.AtomicFile.commit_durable(move file, .Stable)?
+}

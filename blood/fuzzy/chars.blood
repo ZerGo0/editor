@@ -1,0 +1,43 @@
+namespace fuzzy
+
+const ASCII_END: u32 = 128
+const CASE_OFFSET: u32 = 32
+
+priv fn fold(c: std.text.Char) -> std.text.Char {
+    if c < ASCII_END {
+        if c >= 'A' && c <= 'Z' { std.text.Char(c + CASE_OFFSET) } else { c }
+    } else {
+        std.text.lower_char(std.text.upper_char(c))
+    }
+}
+
+priv fn is_upper(c: std.text.Char) -> bool {
+    if c < ASCII_END { c >= 'A' && c <= 'Z' } else { std.text.lower_char(c) != c }
+}
+
+priv fn is_lower(c: std.text.Char) -> bool {
+    if c < ASCII_END { c >= 'a' && c <= 'z' } else { std.text.upper_char(c) != c && std.text.lower_char(c) == c }
+}
+
+priv fn is_letter(c: std.text.Char) -> bool {
+    if c < ASCII_END { is_lower(c) || is_upper(c) } else { std.text.is_alphabetic(c) }
+}
+
+priv fn is_digit(c: std.text.Char) -> bool {
+    if c < ASCII_END { c >= '0' && c <= '9' } else { std.text.is_alphanumeric(c) && !std.text.is_alphabetic(c) }
+}
+
+priv fn decode_into(mut out: Vec<std.text.Char>, text: str) {
+    out.clear()
+    loop (at: u64 = 0) {
+        if at >= text.len() { break }
+        let byte = text.byte(at)
+        if byte.to_u32() < ASCII_END {
+            out.push(std.text.Char(byte.to_u32()))
+            continue(at + 1)
+        }
+        let decoded = std.text.decode_char(text, at)
+        out.push(decoded.c)
+        continue(at + decoded.len)
+    }
+}

@@ -1,0 +1,92 @@
+namespace fuzzy
+
+priv fn positions_of(pattern: str, text: str) -> Vec<u64> {
+    let found = fuzzy.find(pattern, text)
+    if found is .Some(hit) { hit.positions.clone() } else { [] }
+}
+
+priv fn matches(pattern: str, text: str) -> bool { fuzzy.find(pattern, text).is_some() }
+
+priv fn ranking(pattern: str, items: Vec<str>) -> Vec<str> {
+    let names: Vec<str> = []
+    for hit in fuzzy.filter(pattern, items.len(), { i => items[i] }) {
+        names.push(items[hit.index].clone())
+    }
+    names
+}
+
+priv fn score_of(pattern: str, text: str) -> i64 {
+    let found = fuzzy.find(pattern, text)
+    if found is .Some(hit) { hit.score } else { -1 }
+}
+
+test "find reports the positions of the tightest match" {
+    assert positions_of("ws", "work_space") == [0, 5]
+    assert positions_of("abc", "xaxbxc") == [1, 3, 5]
+    assert positions_of("view", "preview_list.go") == [3, 4, 5, 6]
+    assert positions_of("b", "日本b") == [2]
+    assert positions_of("é", "Café") == [3]
+    assert positions_of("ü", "Über") == [0]
+    assert positions_of("wk vw", "workspace/view.go") == [0, 3, 10, 13]
+    assert positions_of("go go", "a.go") == [2, 3]
+    assert positions_of("ab ba b", "abab") == [0, 1, 2]
+}
+
+test "find refuses text that lacks a term" {
+    assert !matches("xyz", "abc")
+    assert !matches("sw", "workspace")
+    assert !matches("aa", "a")
+    assert !matches("foo", "Fo")
+    assert !matches("a zz", "abc")
+    assert !matches("x", "")
+}
+
+test "an upper case letter makes its term case sensitive" {
+    assert matches("foo", "FOO")
+    assert matches("foo", "foo")
+    assert !matches("Foo", "foo")
+    assert matches("Foo", "Foo")
+    assert !matches("fOo", "foo")
+    assert matches("a BC", "ABC")
+    assert !matches("a Bc", "abc")
+}
+
+test "an empty pattern matches with no score" {
+    for pattern in ["", "   "] {
+        assert score_of(pattern, "anything") == 0
+        assert positions_of(pattern, "anything").is_empty()
+    }
+}
+
+test "terms match in any order" {
+    assert score_of("view work", "workspace/view.go") == score_of("work view", "workspace/view.go")
+    assert positions_of("view work", "workspace/view.go") == positions_of("work view", "workspace/view.go")
+}
+
+test "scores are the Go scores" {
+    assert score_of("ws", "work_space") == 56
+    assert score_of("abc", "xaxbxc") == 51
+    assert score_of("fb", "fooBar") == 57
+    assert score_of("view work", "workspace/view.go") == 220
+}
+
+test "filter ranks the best match first" {
+    assert ranking("ws", ["lowsy", "awxxxxxxxsx", "work_space"]) == ["work_space", "lowsy", "awxxxxxxxsx"]
+    assert ranking("view", ["preview_list.go", "view.go"]) == ["view.go", "preview_list.go"]
+    assert ranking("fb", ["afxb", "fooBar"]) == ["fooBar", "afxb"]
+    assert ranking("abc", ["xaxbxc", "xabc"]) == ["xabc", "xaxbxc"]
+    assert ranking("main", ["main/x/util.go", "x/y/main.go"]) == ["x/y/main.go", "main/x/util.go"]
+    assert ranking("a", ["aaa", "a", "aa"]) == ["a", "aa", "aaa"]
+    assert ranking("z", ["a", "z", "b"]) == ["z"]
+}
+
+test "filter breaks ties by index" {
+    let items: Vec<str> = ["ab", "ab", "ab"]
+    let hits = fuzzy.filter("ab", items.len(), { i => items[i] })
+    assert hits.len() == 3 && hits[0].index == 0 && hits[1].index == 1 && hits[2].index == 2
+}
+
+test "an empty pattern keeps every item in order" {
+    assert ranking("", ["c", "a", "b"]) == ["c", "a", "b"]
+    assert ranking("a", []).is_empty()
+}

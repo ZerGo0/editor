@@ -1,0 +1,42 @@
+namespace design.theme_tests
+
+fn check_readable(p: design.Palette) {
+    let rows = [p.layer.side_bar, p.layer.editor, design.over(p.list.hover, p.layer.side_bar)]
+    let on_rows = [p.text.primary, p.text.secondary, p.text.muted, p.text.link, p.list.highlight, p.git.modified, p.git.ignored]
+    for base in rows {
+        for c in on_rows { assert design.contrast(c, base) >= design.CONTRAST_TEXT }
+        assert design.contrast(p.severity.error, base) >= design.CONTRAST_LARGE
+        assert design.contrast(p.accent.focus, base) >= design.CONTRAST_LARGE
+    }
+    assert design.contrast(p.list.pick_selection_text, p.list.pick_selection) >= design.CONTRAST_TEXT
+    assert design.contrast(p.accent.text, p.accent.base) >= design.CONTRAST_TEXT
+    assert design.contrast(p.syntax.comment, p.layer.editor) >= design.CONTRAST_TEXT
+}
+
+test "text and focus are readable in each theme" {
+    for strong in [false, true] {
+        check_readable(design.Palette.of(.Dark, strong))
+        check_readable(design.Palette.of(.Light, strong))
+    }
+}
+
+test "high contrast gives each part a visible border" {
+    for a in [design.Appearance.Dark, .Light] {
+        let p = design.Palette.of(a, true)
+        for layer in [p.layer.side_bar, p.layer.editor, p.layer.status_bar] { assert design.contrast(p.border.base, layer) >= design.CONTRAST_LARGE }
+        assert p.list.selection_outline != design.TRANSPARENT
+        assert p.list.hover_outline != design.TRANSPARENT
+    }
+}
+
+test "derived colors are the same as in the Go app" {
+    let dark = design.Palette.of(.Dark, false)
+    assert dark.accent.focus.rgb == 0x1A86D8
+    let strong_dark = design.Palette.of(.Dark, true)
+    assert strong_dark.accent.focus.rgb == 0x4DA1E1
+    assert strong_dark.list.indent_guide.rgb == 0xA3A3A3
+    let light = design.Palette.of(.Light, false)
+    assert light.accent.focus.rgb == 0x005FB8
+    let strong_light = design.Palette.of(.Light, true)
+    assert strong_light.list.indent_guide.rgb == 0x6B6B6B
+}

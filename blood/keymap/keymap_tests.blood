@@ -1,0 +1,125 @@
+namespace keymap
+
+priv fn chord_of(s: str) -> Chord {
+    parse_chord(s) catch { Refused { .. } => Chord { first: Stroke.new(.Char(0), canvas.Mods {}) } }
+}
+
+priv fn run_by(k: Keymap, key: str) -> str { k.lookup(chord_of(key), default_context()) ?? "" }
+
+priv fn bound(key: str, command_id: str, when: str = "") -> Entry {
+    Entry { key: key.clone(), command: command_id.clone(), when: when.clone() }
+}
+
+priv fn defaults_of(entries: [Entry]) -> Vec<Binding> {
+    let out: Vec<Binding> = []
+    for e in entries {
+        let binding = new_binding(e) catch { Refused { .. } => continue }
+        out.push(binding)
+    }
+    out
+}
+
+test "user bindings win" {
+    let k = Keymap.new(defaults_of([bound("cmd+p", "workbench.action.quickOpen")]), [bound("cmd+p", "workbench.action.showCommands")])
+    assert run_by(k, "cmd+p") == "workbench.action.showCommands"
+    assert k.chords_for("workbench.action.quickOpen").is_empty()
+}
+
+test "legacy ids resolve in user entries" {
+    let k = Keymap.new([], [bound("cmd+l", "editor.goToLine")])
+    assert run_by(k, "cmd+l") == "workbench.action.gotoLine"
+    assert k.chords_for("editor.goToLine").len() == 1
+}
+
+priv struct Removal {
+    user: Vec<Entry>
+    removed: Vec<str>
+    kept: Vec<str>
+}
+
+test "removals only touch defaults" {
+    let cases: Vec<Removal> = [
+        Removal { user: [bound("", "-workbench.action.gotoLine")], removed: ["ctrl+g", "cmd+l"], kept: ["cmd+f"] },
+        Removal { user: [bound("", "-editor.goToLine")], removed: ["ctrl+g", "cmd+l"], kept: ["cmd+f"] },
+        Removal { user: [bound("ctrl+g", "-workbench.action.gotoLine")], removed: ["ctrl+g"], kept: ["cmd+l", "cmd+f"] },
+        Removal { user: [bound("", "-workbench.action.gotoLine", "editorTextFocus ")], removed: ["cmd+l"], kept: ["ctrl+g"] },
+        Removal { user: [bound("cmd+f", "-workbench.action.gotoLine")], removed: [], kept: ["ctrl+g", "cmd+f"] },
+        Removal {
+            user: [bound("cmd+j", "workbench.action.gotoLine"), bound("", "-workbench.action.gotoLine")]
+            removed: ["ctrl+g"]
+            kept: ["cmd+j"]
+        },
+    ]
+    for case in cases {
+        let defaults = defaults_of([
+            bound("ctrl+g", "workbench.action.gotoLine"),
+            bound("cmd+l", "workbench.action.gotoLine", "editorTextFocus"),
+            bound("cmd+f", "actions.find"),
+        ])
+        let k = Keymap.new(defaults, case.user)
+        assert k.problems.is_empty()
+        for key in case.removed { assert run_by(k, key) == "" }
+        for key in case.kept { assert run_by(k, key) != "" }
+    }
+}
+
+test "when clauses gate bindings" {
+    let k = Keymap.new([], [
+        bound("cmd+e", "a.always"),
+        bound("cmd+e", "b.never", "terminalFocus"),
+        bound("cmd+u", "c.unknown", "someExtensionContext"),
+        bound("cmd+i", "d.mac", "isMac && !isWeb"),
+    ])
+    assert run_by(k, "cmd+e") == "a.always"
+    assert run_by(k, "cmd+u") == ""
+    assert run_by(k, "cmd+i") == "d.mac"
+    let terminal: Map<str, Value> = Map.new()
+    terminal.insert("terminalFocus", .Bool(true))
+    assert k.lookup(chord_of("cmd+e"), terminal) == .Some("b.never")
+}
+
+test "bad user entries are reported without a position" {
+    let k = Keymap.new([], [
+        bound("cmd+p", ""),
+        bound("hyper+p", "x"),
+        bound("cmd+p", "x", "a &&"),
+        Entry { key: "cmd+p", command: "cursorMove", args: "{\"to\":\"viewPortTop\"}" },
+        bound("cmd+j", "y"),
+    ])
+    assert k.problems.len() == 4
+    assert k.problems[0].text == "entry 1: needs a key and a command"
+    assert k.problems[1].text == "entry 2: keymap: unknown modifier \"hyper\" in \"hyper+p\""
+    assert k.problems[0].at is .None
+    assert run_by(k, "cmd+j") == "y"
+}
+
+test "chords build prefixes" {
+    let k = Keymap.new([], [
+        bound("cmd+k cmd+c", "editor.action.addCommentLine"),
+        bound("cmd+k z", "workbench.action.toggleZenMode"),
+        bound("browserback", "workbench.action.navigateBack"),
+    ])
+    let first = chord_of("cmd+k").first
+    assert k.is_prefix(first, default_context())
+    assert k.completions(first, default_context()).len() == 2
+    assert run_by(k, "browserback") == "workbench.action.navigateBack"
+}
+
+test "lookups follow the context outside the editor" {
+    let k = Keymap.new([], [
+        bound("f20", "workbench.action.findInFiles"),
+        bound("f19", "workbench.action.quickOpen", "editorTextFocus"),
+        bound("f19", "workbench.action.showCommands", "!editorTextFocus && !isInEmbeddedEditor"),
+        bound("cmd+k cmd+x", "workbench.action.closeAllEditors", "sideBarFocus"),
+    ])
+    let outside: Map<str, Value> = Map.new()
+    outside.insert("sideBarFocus", .Bool(true))
+    let inside: Map<str, Value> = Map.new()
+    inside.insert("editorTextFocus", .Bool(true))
+    assert k.lookup(chord_of("f20"), outside) == .Some("workbench.action.findInFiles")
+    assert k.lookup(chord_of("f20"), inside) == .Some("workbench.action.findInFiles")
+    assert k.lookup(chord_of("f19"), outside) == .Some("workbench.action.showCommands")
+    assert k.lookup(chord_of("f19"), inside) == .Some("workbench.action.quickOpen")
+    assert k.is_prefix(chord_of("cmd+k").first, outside)
+    assert !k.is_prefix(chord_of("cmd+k").first, inside)
+}

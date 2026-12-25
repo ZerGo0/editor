@@ -1,0 +1,78 @@
+namespace keymap
+
+priv fn context() -> Map<str, Value> {
+    let c: Map<str, Value> = Map.new()
+    c.insert("editorTextFocus", .Bool(true))
+    c.insert("editorReadonly", .Bool(false))
+    c.insert("editorLangId", .Str("markdown"))
+    c.insert("quickDiffDecorationCount", .Str("3"))
+    c.insert("count", .Num(4.0))
+    c.insert("supported", .List(["go", "markdown"]))
+    c
+}
+
+priv fn evaluates(s: str, c: Map<str, Value>) -> Option<bool> {
+    let clause = parse_when(s) catch { Refused { .. } => return .None }
+    .Some(clause.eval(c))
+}
+
+test "clauses evaluate" {
+    let c = context()
+    let cases: Vec<(str, bool)> = [
+        ("", true), ("editorTextFocus", true), ("!editorTextFocus", false),
+        ("editorTextFocus && !editorReadonly", true), ("editorReadonly || editorTextFocus", true),
+        ("editorReadonly || !editorTextFocus", false), ("!(editorReadonly || !editorTextFocus)", true),
+        ("editorLangId == markdown", true), ("editorLangId == 'markdown'", true), ("editorLangId === 'markdown'", true),
+        ("editorLangId != 'go'", true), ("editorLangId !== markdown", false), ("quickDiffDecorationCount != '0'", true),
+        ("editorLangId =~ /^(markdown|prompt)$$/", true), ("editorLangId =~ /^MARK/i", true),
+        ("editorLangId =~ /^MARK/", false), ("editorLangId =~ /down$$|^go/", true), ("count > 3 && count <= 4", true),
+        ("count == 4", true), ("count < 3 || count >= 5", false), ("editorLangId in supported", true),
+        ("editorLangId not in supported", false), ("true && editorTextFocus", true), ("false || editorReadonly", false),
+        ("editorTextFocus && editorReadonly || editorLangId == markdown", true),
+    ]
+    for case in cases { assert evaluates(case.0, c) == .Some(case.1) }
+}
+
+test "unknown keys are unset" {
+    let c: Map<str, Value> = Map.new()
+    c.insert("editorTextFocus", .Bool(true))
+    let cases: Vec<(str, bool)> = [
+        ("terminalFocus", false), ("!terminalFocus", true), ("editorTextFocus && !terminalFocus", true),
+        ("editorTextFocus || terminalFocus", true), ("terminalFocus && editorTextFocus", false),
+        ("debugState == 'running'", false), ("debugState != 'running'", true), ("neverMatch =~ /doesNotMatch/", false),
+    ]
+    for case in cases {
+        let clause = parse_when(case.0)?
+        assert clause.eval(c) == case.1
+        assert !clause.unknown(c).is_empty()
+    }
+}
+
+test "keys are sorted and unique" {
+    let clause = parse_when("b && a || !b && c in list")?
+    assert clause.keys().len() == 4
+    assert clause.keys()[0] == "a" && clause.keys()[3] == "list"
+    assert clause.text() == "b && a || !b && c in list"
+}
+
+test "bad clauses are refused" {
+    let inputs: Vec<str> = ["a &&", "(a", "a == ", "a == 'x", "a =~ x", "a =~ /x", "a =~ /(/", "&& a", "a b", "a not b", "a in"]
+    for s in inputs { assert evaluates(s, context()) is .None }
+}
+
+test "an unsupported regex says so" {
+    let inputs: Vec<str> = ["a =~ /x.*/", "a =~ /[ab]/", r"a =~ /\d/", "a =~ /(a)(b)/", "a =~ /a)/"]
+    for s in inputs {
+        let reason = ""
+        try { let _ = parse_when(s)? } catch { Refused { reason: found } => reason = found.clone() }
+        assert reason.contains("unsupported pattern")
+    }
+    let escaped = parse_when(r"name =~ /\.(ts|js)$/")?
+    let c: Map<str, Value> = Map.new()
+    c.insert("name", .Str("a.js"))
+    assert escaped.eval(c)
+}
+
+test "normalize ignores whitespace" {
+    assert normalize_when(" a &&  !b ") == normalize_when("a&&!b")
+}

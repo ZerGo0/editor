@@ -1,0 +1,42 @@
+namespace explorer.tree_tests
+
+fn names(t: explorer.Tree) -> str { std.text.join([n.name.clone() for n in t.nodes], " ") }
+
+test "the tree shows folders first and opens them again after a restart" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for name in [".git", "pkg", "pkg/deep", "Zoo"] { std.sys.Fs.make_dir_all(dir.join(name)?)? }
+        for name in ["b.go", "A.txt", "pkg/c.go", "pkg/deep/d.go"] { std.sys.Fs.write(dir.join(name)?, [])? }
+        let t = explorer.Tree.open(dir.path())?
+        assert names(t) == "pkg Zoo A.txt b.go"
+        t.toggle(0)?
+        t.toggle(1)?
+        assert names(t) == "pkg deep d.go c.go Zoo A.txt b.go"
+        assert t.parent(2) == .Some(1)
+        let again = explorer.Tree.open(dir.path())?
+        again.expand(t.expanded())
+        assert names(again) == names(t)
+        assert again.index_of(dir.join("pkg/c.go")?) == .Some(3)
+        t.cursor = 2
+        t.toggle(0)?
+        assert names(t) == "pkg Zoo A.txt b.go"
+        assert t.cursor == 0
+    }
+}
+
+test "a row shows its icon, its state and a change" {
+    let t = explorer.Tree { nodes: [
+        explorer.Node { path: "/p/src", name: "src", depth: 0, is_dir: true, is_open: true }
+        explorer.Node { path: "/p/src/a.go", name: "a.go", depth: 1, is_dir: false }
+    ] }
+    let p = design.Painter { palette: design.Palette.of(.Light, false), metrics: canvas.Metrics { width: 400.0, height: 400.0 } }
+    p.open(canvas.Rect { x: 0.0, y: 0.0, w: 240.0, h: 400.0 }, p.palette.layer.side_bar)
+    t.draw(true, { path => path == "/p/src/a.go" }, mut p)
+    let icons = [p.frame.path_of(i).clone() for i in p.frame.icons]
+    assert icons[0] == "icons/chevron-down.svg"
+    assert icons[2] == "fileicons/go.svg"
+    let label = p.frame.labels[1]
+    assert p.frame.text_of(label) == "a.go" && label.color == p.palette.git.modified
+    assert p.targets.len() == 2
+}

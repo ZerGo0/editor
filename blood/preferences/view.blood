@@ -1,0 +1,138 @@
+namespace preferences
+
+pub const CONTROLS: str = "settings-control"
+pub const RESETS: str = "settings-reset"
+pub const NAVIGATION: str = "settings-category"
+pub const SCOPES: str = "settings-scope"
+pub const SEARCH: str = "settings-search"
+pub const ALL_CATEGORIES: str = "All Settings"
+
+@derive(Copy, Eq, Show)
+pub enum Focus { Search, List, Value }
+
+@derive(Eq, Show)
+pub enum Change {
+    Set { key: str, value: settings.Value }
+    Reset(str)
+    Choose(str)
+}
+
+pub struct View {
+    pub search: editor.Field
+    pub scope: settings.Scope = .User
+    pub focus: Focus = .Search
+    pub error: str = ""
+    pub value: editor.Field
+    priv category: u64 = 0
+    priv selected: u64 = 0
+    priv scroll: f32 = 0.0
+}
+
+pub fn View.type_in(mut v: View, event: canvas.Event) {
+    if v.focus == .Value { v.value.update(event) } else {
+        v.focus = .Search
+        v.search.update(event)
+        v.search_changed()
+    }
+}
+
+pub fn View.run(mut v: View, id: str, mut requests: canvas.Requests) -> bool {
+    if v.focus == .Value { return v.value.run(id, mut requests) }
+    if v.focus == .List || !v.search.run(id, mut requests) { return false }
+    v.search_changed()
+    true
+}
+
+pub fn View.new() -> View { View { search: editor.Field.new(), value: editor.Field.new() } }
+
+fn View.shown(v: View, store: settings.Store) -> Vec<u64> {
+    let words = v.search.content().lower().split_whitespace()
+    let defs = store.defs()
+    [i for i in 0..defs.len() if (v.category == 0 || defs[i].category == settings.CATEGORIES[v.category - 1]) && does_match(defs[i], words)]
+}
+
+priv fn does_match(def: settings.Def, words: [str]) -> bool {
+    if words.is_empty() { return true }
+    let content = "${def.key} ${def.category} ${def.title} ${def.description}".lower()
+    words.all({ w => content.contains(w) })
+}
+
+pub fn View.search_changed(mut v: View) {
+    v.selected = 0
+    v.scroll = 0.0
+}
+
+pub fn View.set_category(mut v: View, i: u64) {
+    v.category = i
+    v.focus = .List
+    v.search_changed()
+}
+
+pub fn View.set_scope(mut v: View, i: u64) {
+    v.scope = if i == 0 { .User } else { .Folder }
+    v.cancel()
+}
+
+pub fn View.cancel(mut v: View) {
+    v.error = ""
+    if v.focus == .Value { v.focus = .List } else { v.focus = .Search }
+}
+
+pub fn View.choose(mut v: View, row: u64, store: settings.Store) -> Option<Change> {
+    let shown = v.shown(store)
+    if row >= shown.len() { return .None }
+    let def = store.defs()[shown[row]]
+    v.selected = row
+    v.focus = .List
+    v.error = ""
+    match def.kind {
+        .Bool => return .Some(.Set { key: def.key.clone(), value: .Bool(!store.bool(def.key)) })
+        .Enum => return .Some(.Choose(def.key.clone()))
+        _ => {
+            v.value = editor.Field.new(text_of(store.value(def.key) ?? def.default.clone()))
+            v.focus = .Value
+        }
+    }
+    .None
+}
+
+pub fn View.reset(v: View, row: u64, store: settings.Store) -> Option<Change> {
+    let shown = v.shown(store)
+    if row >= shown.len() { return .None }
+    .Some(.Reset(store.defs()[shown[row]].key.clone()))
+}
+
+pub fn View.accept(mut v: View, store: settings.Store) -> Option<Change> {
+    if v.focus != .Value { return if v.focus == .List { v.choose(v.selected, store) } else { .None } }
+    let shown = v.shown(store)
+    if v.selected >= shown.len() { return .None }
+    let def = store.defs()[shown[v.selected]]
+    let .Some(value) = value_of(def.kind, v.value.content()) else {
+        v.error = hint_of(def.kind)
+        return .None
+    }
+    .Some(.Set { key: def.key.clone(), value })
+}
+
+pub fn View.move_by(mut v: View, is_down: bool, store: settings.Store, metrics: canvas.Metrics, width: f32, height: f32) {
+    let count = v.shown(store).len()
+    if count == 0 { return }
+    if v.focus == .Search && is_down { v.focus = .List } else if is_down { v.selected = std.num.min(v.selected + 1, count - 1) } else if v.selected == 0 { v.focus = .Search } else { v.selected -= 1 }
+    let rows = v.rows(store, metrics, width)
+    let row = rows[v.selected]
+    let room = std.num.max(height - HEADER_HEIGHT, design.ROW_HEIGHT)
+    if row.y < v.scroll { v.scroll = row.y }
+    if row.y + row.h > v.scroll + room { v.scroll = row.y + row.h - room }
+}
+
+pub fn View.scroll_by(mut v: View, dy: f32, store: settings.Store, metrics: canvas.Metrics, width: f32, height: f32) {
+    let rows = v.rows(store, metrics, width)
+    let content: f32 = if rows.is_empty() { 0.0 } else { rows[rows.len() - 1].y + rows[rows.len() - 1].h }
+    v.scroll = std.num.clamp(v.scroll + dy, 0.0, std.num.max(content - (height - HEADER_HEIGHT), 0.0))
+}
+
+pub fn View.click_search(mut v: View, x: f32, metrics: canvas.Metrics) {
+    v.focus = .Search
+    v.error = ""
+    v.search.click(x - design.PAD_VIEW - design.PAD_INPUT, metrics)
+}

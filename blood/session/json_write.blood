@@ -1,0 +1,65 @@
+namespace session
+
+priv fn object_value(fields: Map<str, std.json.Value>) -> std.json.Value {
+    let keys: buf<str> = std.buf.new()
+    let values: buf<std.json.Value> = std.buf.new()
+    fields.for_each { key, value =>
+        std.buf.push(mut keys, key.clone())
+        std.buf.push(mut values, value.clone())
+    }
+    .Object { keys, values }
+}
+
+priv fn put(mut fields: Map<str, std.json.Value>, key: str, move value: std.json.Value) {
+    fields.insert(key.clone(), move value)
+}
+
+priv fn put_str(mut fields: Map<str, std.json.Value>, key: str, text: str) {
+    if !text.is_empty() { put(mut fields, key, .Str(text.clone())) }
+}
+
+priv fn put_bool(mut fields: Map<str, std.json.Value>, key: str, flag: bool) {
+    if flag { put(mut fields, key, .Bool(true)) }
+}
+
+priv fn put_i64(mut fields: Map<str, std.json.Value>, key: str, number: i64) {
+    if number != 0 { put(mut fields, key, std.json.Value.from_i64(number)) }
+}
+
+priv fn put_f64(mut fields: Map<str, std.json.Value>, key: str, number: f64) {
+    if number != 0.0 { put(mut fields, key, float_value(number)) }
+}
+
+priv fn float_value(number: f64) -> std.json.Value {
+    let text = std.json.Value.from_f64(number).encode()
+    let whole: view str = if text.ends_with(".0") { text[..text.len() - 2] } else { text[..] }
+    std.json.Value.Number(std.json.Number { text: whole.to_owned() })
+}
+
+priv fn put_list(mut fields: Map<str, std.json.Value>, key: str, move items: Vec<std.json.Value>) {
+    if !items.is_empty() { put(mut fields, key, list_value(move items)) }
+}
+
+priv fn put_strings(mut fields: Map<str, std.json.Value>, key: str, items: Vec<str>) {
+    if !items.is_empty() { put(mut fields, key, strings_value(items)) }
+}
+
+priv fn put_map(mut fields: Map<str, std.json.Value>, key: str, map: Map<str, std.json.Value>) {
+    if map.len() > 0 { put(mut fields, key, object_value(map)) }
+}
+
+priv fn put_extra(mut fields: Map<str, std.json.Value>, extra: Map<str, std.json.Value>) {
+    extra.for_each { key, value => put(mut fields, key, value.clone()) }
+}
+
+priv fn list_value(move items: Vec<std.json.Value>) -> std.json.Value {
+    let values: buf<std.json.Value> = std.buf.new()
+    for item in items { std.buf.push(mut values, item.clone()) }
+    .List { items: values }
+}
+
+priv fn strings_value(items: Vec<str>) -> std.json.Value {
+    let values: Vec<std.json.Value> = []
+    for item in items { values.push(.Str(item.clone())) }
+    list_value(move values)
+}

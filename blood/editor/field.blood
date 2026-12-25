@@ -1,0 +1,74 @@
+namespace editor
+
+pub struct Field {
+    priv document: text.Document
+    priv composing: str = ""
+}
+
+pub fn Field.new(content: str = "") -> Field {
+    let document = text.Document.new(first_line(content))
+    document.select_all()
+    Field { document }
+}
+
+pub fn Field.content(f: Field) -> str { f.document.buffer.slice(0, f.document.buffer.len()) }
+
+pub fn Field.caret(f: Field) -> u64 { f.document.selections.main().head }
+
+priv fn first_line(content: str) -> str { content.replace("\r\n", "\n").split("\n")[0].clone() }
+
+pub fn Field.run(mut f: Field, id: str, mut requests: canvas.Requests) -> bool {
+    edit_with(mut f.document, id, 1, mut requests)
+}
+
+pub fn Field.update(mut f: Field, event: canvas.Event) {
+    match event {
+        .Text(content) => {
+            f.composing = ""
+            f.document.insert(first_line(content))
+        }
+        .Paste(content) => f.document.paste(first_line(content))
+        .Composing(content) => f.composing = content.clone()
+        .Blur => f.composing = ""
+        _ => {}
+    }
+}
+
+pub fn Field.click(mut f: Field, x: f32, metrics: canvas.Metrics) {
+    let content = f.content()
+    let end: u64 = 0
+    let at: u64 = 0
+    while end < content.len() {
+        end = std.text.next_grapheme(content, at)
+        if metrics.width_of(content[..end], design.BODY) > x { break }
+        at = end
+    }
+    f.document.select([text.Selection.caret(at)], 0)
+}
+
+pub fn Field.draw(f: Field, at: canvas.Rect, placeholder: str, is_focused: bool, mut p: design.Painter) {
+    let c = p.palette
+    p.outlined(at, c.layer.input, if is_focused { c.accent.focus } else { c.border.input }, design.RADIUS_CONTROL)
+    let inner = canvas.Rect { x: at.x + design.PAD_INPUT, w: at.w - 2.0 * design.PAD_INPUT, ..at }
+    let content = f.content()
+    let main = f.document.selections.main()
+    let line = canvas.Rect { h: design.ROW_HEIGHT, y: at.y + (at.h - design.ROW_HEIGHT) / 2.0, ..inner }
+    let before = p.metrics.width_of(content[..main.head], design.BODY)
+    let hidden = std.num.max(before + design.CARET_WIDTH - inner.w, 0.0)
+    if content.is_empty() && f.composing.is_empty() { p.text(placeholder, line, c.text.muted) }
+    if is_focused && !main.is_empty() {
+        let from = p.metrics.width_of(content[..main.start()], design.BODY)
+        let to = p.metrics.width_of(content[..main.end()], design.BODY)
+        let x = std.num.max(inner.x + from - hidden, inner.x)
+        p.fill(canvas.Rect { x, w: std.num.min(inner.x + to - hidden, inner.right()) - x, ..line }, c.text.selection)
+    }
+    let shown = "${content[..main.head]}${f.composing}${content[main.head..]}"
+    let start: u64 = 0
+    while hidden > 0.0 && p.metrics.width_of(shown[..start], design.BODY) < hidden { start = std.text.next_grapheme(shown, start) }
+    p.text(shown[start..], line, c.text.primary)
+    if !is_focused { return }
+    let typed = before + p.metrics.width_of(f.composing, design.BODY) - p.metrics.width_of(shown[..start], design.BODY)
+    let caret = canvas.Rect { x: std.num.min(inner.x + typed, inner.right()), w: design.CARET_WIDTH, ..line }
+    p.fill(caret, c.text.strong)
+    p.frame.caret = .Some(canvas.Rect { x: p.pane.x + caret.x, y: p.pane.y + caret.y, ..caret })
+}

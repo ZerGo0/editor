@@ -1,0 +1,58 @@
+namespace jsonc.standard_tests
+
+fn check_standard(input: str, want: str) {
+    let got = jsonc.standard(input)
+    assert got == want
+    assert got.len() == input.len()
+}
+
+test "comments and trailing commas become spaces at the same offsets" {
+    check_standard("{\"a\": 1 // c\n}", "{\"a\": 1     \n}")
+    check_standard("{/* a\nb */}", "{    \n    }")
+    check_standard("{\"a\":\"//x /* y */\"}", "{\"a\":\"//x /* y */\"}")
+    check_standard("{\"a\":\"\\\" // z\"}", "{\"a\":\"\\\" // z\"}")
+    check_standard("{\"a\":[1,], \"b\":2, }", "{\"a\":[1 ], \"b\":2  }")
+    check_standard("{\"a\":1, // c\n}", "{\"a\":1      \n}")
+    check_standard("\u{feff}{}", "   {}")
+    check_standard("/* é */{}", "        {}")
+}
+
+fn syntax_of(input: str) -> jsonc.Problem {
+    let _ = jsonc.parse(input) catch { p => return p }
+    jsonc.Problem.unlocated("parsed")
+}
+
+fn problem(text: str, line: u64, column: u64) -> jsonc.Problem {
+    jsonc.Problem { text: text.clone(), at: .Some(jsonc.Position { line, column }) }
+}
+
+test "parse errors are plain and located" {
+    assert syntax_of("{\"a\": 1") == problem("Unexpected end of file.", 0, 7)
+    assert syntax_of("{\"a\" 1}") == problem("Unexpected character '1'.", 0, 5)
+    assert syntax_of("{\n  \"é\": x\n}") == problem("Unexpected character 'x'.", 1, 7)
+    assert syntax_of("{\"a\": é}") == problem("Unexpected character 'é'.", 0, 6)
+    assert syntax_of("{\"a\": \"\\q\"}") == problem("Invalid JSON.", 0, 6)
+}
+
+test "a position counts characters from zero" {
+    let data = "{\n  \"é\": x\n}"
+    assert jsonc.position(data, 0) == jsonc.Position { line: 0, column: 0 }
+    assert jsonc.position(data, 2) == jsonc.Position { line: 1, column: 0 }
+    assert jsonc.position(data, 4) == jsonc.Position { line: 1, column: 2 }
+    assert jsonc.position(data, 999) == jsonc.Position { line: 2, column: 1 }
+    assert jsonc.Problem.located(data, 4, "x").message() == "line 2: x"
+    assert jsonc.Problem.unlocated("x").message() == "x"
+}
+
+test "offsets of keys and elements" {
+    let keys = jsonc.key_offsets("{\n  // note\n  \"a\": 1,\n  \"b\": 2,\n}")
+    assert keys.lookup("a") == .Some(14)
+    assert keys.lookup("b") == .Some(24)
+    assert jsonc.key_offsets("{\"a\": ").len() == 0
+    assert jsonc.key_offsets("[1]").len() == 0
+    let elements = jsonc.element_offsets("[\n  {\"key\": \"a\"},\n  // c\n  {\"key\": \"b\"}\n]")
+    assert elements.len() == 2
+    assert elements[0] == 4 && elements[1] == 27
+    assert jsonc.element_offsets("{}").len() == 0
+    assert jsonc.element_offsets("[1,").len() == 0
+}

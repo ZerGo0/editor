@@ -1,0 +1,104 @@
+namespace design
+
+const SHADOW_STEPS: u8 = 4
+const SHADOW_OFFSET: f32 = 2.0
+const DISABLED_ALPHA: f32 = 0.4
+
+@derive(Eq, Show)
+pub enum Hit {
+    Command(str)
+    Item { list: str, index: u64 }
+}
+
+pub struct Target {
+    pub at: canvas.Rect
+    pub hit: Hit
+    pub tooltip: str
+    pub keys: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pointer {
+    pub x: f32
+    pub y: f32
+    pub is_down: bool = false
+}
+
+pub struct Painter {
+    pub frame: canvas.Frame = canvas.Frame {}
+    pub palette: Palette
+    pub metrics: canvas.Metrics
+    pub pointer: Option<Pointer> = .None
+    pub pane: canvas.Rect = canvas.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub targets: Vec<Target> = []
+}
+
+pub fn Painter.open(mut p: Painter, at: canvas.Rect, background: canvas.Color) {
+    p.pane = at
+    p.frame.pane(at, background)
+}
+
+pub fn Painter.open_popover(mut p: Painter, at: canvas.Rect, background: canvas.Color, border: canvas.Color) {
+    let room = SHADOW_STEPS.to_f32()
+    p.frame.open(at.inset(0.0 - room))
+    for step in 0..SHADOW_STEPS {
+        let inset = step.to_f32()
+        let shade = canvas.Color { alpha: p.palette.shadow.alpha / SHADOW_STEPS, ..p.palette.shadow }
+        let box = canvas.Rect { x: 0.0, y: SHADOW_OFFSET, w: at.w + 2.0 * room, h: at.h + 2.0 * room - SHADOW_OFFSET }
+        p.frame.fill(box.inset(inset), shade, RADIUS_POPOVER + room - inset)
+    }
+    p.pane = at
+    p.frame.open(at)
+    p.outlined(canvas.Rect { x: 0.0, y: 0.0, ..at }, background, border, RADIUS_POPOVER)
+}
+
+pub fn Painter.bounds(p: Painter) -> canvas.Rect { canvas.Rect { x: 0.0, y: 0.0, ..p.pane } }
+
+pub fn Painter.is_over(p: Painter, at: canvas.Rect) -> bool {
+    if p.pointer is .Some(q) { p.pane.contains(q.x, q.y) && at.contains(q.x - p.pane.x, q.y - p.pane.y) } else { false }
+}
+
+pub fn Painter.is_pressing(p: Painter, at: canvas.Rect) -> bool {
+    if p.pointer is .Some(q) { q.is_down && p.is_over(at) } else { false }
+}
+
+pub fn Painter.fill(mut p: Painter, at: canvas.Rect, color: canvas.Color, radius: f32 = 0.0) { p.frame.fill(at, color, radius) }
+
+pub fn Painter.outlined(mut p: Painter, at: canvas.Rect, color: canvas.Color, border: canvas.Color, radius: f32 = 0.0) {
+    p.frame.fills.push(canvas.Fill { at, color, radius, border, border_width: BORDER_WIDTH })
+}
+
+pub fn Painter.focus_ring(mut p: Painter, at: canvas.Rect, radius: f32 = 0.0) { p.outlined(at, TRANSPARENT, p.palette.accent.focus, radius) }
+
+pub fn Painter.text(mut p: Painter, content: str, at: canvas.Rect, color: canvas.Color, font: canvas.Font = BODY, align: canvas.Align = .Left) {
+    p.frame.label(p.metrics.fit(content, font, at.w), at, color, font, align)
+}
+
+pub fn Painter.width_of(p: Painter, content: str, font: canvas.Font = BODY) -> f32 { std.f32.ceil(p.metrics.width_of(content, font)) }
+
+pub fn Painter.icon(mut p: Painter, name: str, at: canvas.Rect, color: canvas.Color, size: f32 = ICON_SIZE) {
+    p.frame.icon("icons/$name.svg", at.centered(size, size), .Some(color))
+}
+
+pub fn Painter.file_icon(mut p: Painter, name: str, at: canvas.Rect) { p.frame.icon("fileicons/$name", at.centered(ICON_SIZE, ICON_SIZE), .None) }
+
+pub fn disabled(c: canvas.Color) -> canvas.Color { canvas.Color { alpha: (c.alpha.to_f32() * DISABLED_ALPHA).to_u8(), ..c } }
+
+pub fn Painter.target(mut p: Painter, at: canvas.Rect, move hit: Hit, tooltip: str = "", keys: str = "") {
+    let x = std.num.max(p.pane.x + at.x, p.pane.x)
+    let y = std.num.max(p.pane.y + at.y, p.pane.y)
+    let w = std.num.min(p.pane.x + at.right(), p.pane.right()) - x
+    let h = std.num.min(p.pane.y + at.bottom(), p.pane.bottom()) - y
+    p.targets.push(Target { at: canvas.Rect { x, y, w, h }, hit: move hit, tooltip: tooltip.clone(), keys: keys.clone() })
+}
+
+pub fn Painter.item(mut p: Painter, at: canvas.Rect, list: str, index: u64) { p.target(at, .Item { list: list.clone(), index }) }
+
+pub fn Painter.target_at(p: Painter, x: f32, y: f32) -> Option<u64> {
+    let i = p.targets.len()
+    while i > 0 {
+        i -= 1
+        if p.targets[i].at.contains(x, y) { return .Some(i) }
+    }
+    .None
+}

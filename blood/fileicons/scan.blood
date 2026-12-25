@@ -1,0 +1,87 @@
+namespace fileicons
+
+const FILL: str = "fill"
+const STROKE: str = "stroke"
+const STOP_COLOR: str = "stop-color"
+const COLOR_OPENING: str = "=\"#"
+const QUOTE: u8 = '"'
+const TAG_START: u8 = '<'
+const TAG_END: u8 = '>'
+const HEX_DIGITS: u64 = 6
+const SHORT_HEX_DIGITS: u64 = 3
+
+@derive(Copy)
+priv struct ColorAttr {
+    start: u64
+    name_end: u64
+    digits_start: u64
+    digits_end: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct Tag {
+    start: u64
+    end: u64
+}
+
+priv fn next_tag(svg: str, from: u64) -> Option<Tag> {
+    loop (at: u64 = from) {
+        if at + 1 >= svg.len() { break .None }
+        if svg.byte(at) != TAG_START || !is_ascii_letter(svg.byte(at + 1)) { continue(at + 1) }
+        loop (end: u64 = at + 2) {
+            if end >= svg.len() { return .None }
+            if svg.byte(end) == TAG_END { return .Some(Tag { start: at, end: end + 1 }) }
+            continue(end + 1)
+        }
+    }
+}
+
+priv fn next_color_attr(svg: str, from: u64, limit: u64) -> Option<ColorAttr> {
+    for at in from..limit {
+        if at > 0 && is_word_byte(svg.byte(at - 1)) { continue }
+        if color_attr_at(svg, at) is .Some(attr) { return .Some(attr) }
+    }
+    .None
+}
+
+priv fn color_attr_at(svg: str, start: u64) -> Option<ColorAttr> {
+    let name_length = color_name_length(svg, start)
+    if name_length == 0 { return .None }
+    let name_end = start + name_length
+    if !has_at(svg, name_end, COLOR_OPENING) { return .None }
+    let digits_start = name_end + COLOR_OPENING.len()
+    let count = loop (count: u64 = 0) {
+        let at = digits_start + count
+        if at >= svg.len() || count > HEX_DIGITS || hex_value(svg.byte(at)).is_none() { break count }
+        continue(count + 1)
+    }
+    let digits_end = digits_start + count
+    let is_color = count == HEX_DIGITS || count == SHORT_HEX_DIGITS
+    if !is_color || digits_end >= svg.len() || svg.byte(digits_end) != QUOTE { return .None }
+    .Some(ColorAttr { start, name_end, digits_start, digits_end, end: digits_end + 1 })
+}
+
+priv fn color_name_length(svg: str, at: u64) -> u64 {
+    if has_at(svg, at, FILL) {
+        FILL.len()
+    } else if has_at(svg, at, STROKE) {
+        STROKE.len()
+    } else if has_at(svg, at, STOP_COLOR) {
+        STOP_COLOR.len()
+    } else {
+        0
+    }
+}
+
+priv fn has_at(text: str, at: u64, part: str) -> bool {
+    if at + part.len() > text.len() { return false }
+    for offset in 0..part.len() {
+        if text.byte(at + offset) != part.byte(offset) { return false }
+    }
+    true
+}
+
+priv fn is_ascii_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn is_word_byte(b: u8) -> bool { is_ascii_letter(b) || (b >= '0' && b <= '9') || b == '_' }

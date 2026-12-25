@@ -1,0 +1,97 @@
+namespace session
+
+pub struct Project {
+    pub sidebar_width: f64 = 0.0
+    pub sidebar_hidden: bool = false
+    pub expanded: Vec<str> = []
+    pub layout: Option<Node> = .None
+    pub active_group: i64 = 0
+    pub side_view: str = ""
+    pub panel_open: bool = false
+    pub panel: str = ""
+    pub panel_percent: f64 = 0.0
+    pub search: Option<std.json.Value> = .None
+    pub panel_right: bool = false
+    pub open_editors: bool = false
+    pub collapsed: Vec<str> = []
+    pub hidden_views: Vec<str> = []
+    pub status_hidden: Vec<str> = []
+    pub last_edit: Option<Location> = .None
+    pub recent_files: Vec<str> = []
+    pub panel_side_percent: f64 = 0.0
+    pub panel_maximized: bool = false
+    pub tree_top: i64 = 0
+    pub closed_tabs: Vec<Tab> = []
+    pub views: Map<str, std.json.Value> = Map.new()
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn project_of(value: std.json.Value) -> Project fails { Invalid } {
+    let fields = object_of(value, "projects")?
+    let layout: Option<Node> = .None
+    let raw_layout = take(mut fields, "layout")
+    if !raw_layout.is_null() { layout = .Some(node_of(raw_layout)?) }
+    let last_edit: Option<Location> = .None
+    let raw_edit = take(mut fields, "lastEdit")
+    if !raw_edit.is_null() { last_edit = .Some(location_of(raw_edit)?) }
+    let closed_tabs: Vec<Tab> = []
+    for tab in take_list(mut fields, "closedTabs")? {
+        closed_tabs.push(tab_of(tab)?)
+    }
+    let search = fields.shift_remove("search")
+    Project {
+        sidebar_width: take_f64(mut fields, "sidebarWidth")?
+        sidebar_hidden: take_bool(mut fields, "sidebarHidden")?
+        expanded: take_strings(mut fields, "expanded")?
+        layout
+        active_group: take_i64(mut fields, "activeGroup")?
+        side_view: take_str(mut fields, "sideView")?
+        panel_open: take_bool(mut fields, "panelOpen")?
+        panel: take_str(mut fields, "panel")?
+        panel_percent: take_f64(mut fields, "panelPercent")?
+        search
+        panel_right: take_bool(mut fields, "panelRight")?
+        open_editors: take_bool(mut fields, "openEditors")?
+        collapsed: take_strings(mut fields, "collapsed")?
+        hidden_views: take_strings(mut fields, "hiddenViews")?
+        status_hidden: take_strings(mut fields, "statusHidden")?
+        last_edit
+        recent_files: take_strings(mut fields, "recentFiles")?
+        panel_side_percent: take_f64(mut fields, "panelSidePercent")?
+        panel_maximized: take_bool(mut fields, "panelMaximized")?
+        tree_top: take_i64(mut fields, "treeTop")?
+        closed_tabs
+        views: take_map(mut fields, "views")?
+        extra: fields
+    }
+}
+
+priv fn project_value(project: Project) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    put_f64(mut fields, "sidebarWidth", project.sidebar_width)
+    put_bool(mut fields, "sidebarHidden", project.sidebar_hidden)
+    put_strings(mut fields, "expanded", project.expanded)
+    if project.layout is .Some(layout) { put(mut fields, "layout", node_value(layout)) }
+    put_i64(mut fields, "activeGroup", project.active_group)
+    put_str(mut fields, "sideView", project.side_view)
+    put_bool(mut fields, "panelOpen", project.panel_open)
+    put_str(mut fields, "panel", project.panel)
+    put_f64(mut fields, "panelPercent", project.panel_percent)
+    if project.search is .Some(search) { put(mut fields, "search", search.clone()) }
+    put_bool(mut fields, "panelRight", project.panel_right)
+    put_bool(mut fields, "openEditors", project.open_editors)
+    put_strings(mut fields, "collapsed", project.collapsed)
+    put_strings(mut fields, "hiddenViews", project.hidden_views)
+    put_strings(mut fields, "statusHidden", project.status_hidden)
+    if project.last_edit is .Some(location) { put(mut fields, "lastEdit", location_value(location)) }
+    put_strings(mut fields, "recentFiles", project.recent_files)
+    put_f64(mut fields, "panelSidePercent", project.panel_side_percent)
+    put_bool(mut fields, "panelMaximized", project.panel_maximized)
+    put_i64(mut fields, "treeTop", project.tree_top)
+    let closed: Vec<std.json.Value> = []
+    for tab in project.closed_tabs { closed.push(tab_value(tab)) }
+    put_list(mut fields, "closedTabs", move closed)
+    put_map(mut fields, "views", project.views)
+    put_extra(mut fields, project.extra)
+    object_value(fields)
+}

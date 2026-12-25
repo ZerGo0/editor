@@ -1,0 +1,148 @@
+namespace app
+
+fn App.forget_hover(mut a: App) {
+    a.hovered = .None
+    a.has_tooltip = false
+}
+
+priv fn App.hit_at(a: App, x: f32, y: f32, metrics: canvas.Metrics) -> Option<design.Hit> {
+    let painter = a.compose(metrics)
+    let i = painter.target_at(x, y)?
+    .Some(painter.targets[i].hit.clone())
+}
+
+fn App.point_down(mut a: App, x: f32, y: f32, clicks: u32, mods: canvas.Mods, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    a.forget_hover()
+    a.pending = .None
+    a.pointer = .Some(design.Pointer { x, y, is_down: true })
+    if a.hit_at(x, y, metrics) is .Some(hit) {
+        if hit is .Item { list, index } { a.choose(list, index, x, metrics, mut requests) } else { a.armed = .Some(hit) }
+        return
+    }
+    if a.dialog is .Some(_) { return }
+    if a.picker is .Some(_) {
+        a.close_picker()
+        return
+    }
+    let areas = a.areas(metrics)
+    if areas.sash.contains(x, y) {
+        a.pressed = .Some(.Sash)
+    } else if areas.editor.at.contains(x, y) && a.page != .Empty {
+        a.focus = .Page
+        a.pressed = .Some(.Page)
+        a.edit(.Down { x, y, clicks, mods }, metrics, mut requests)
+    } else if areas.tree.contains(x, y) {
+        a.focus = .Tree
+    }
+}
+
+fn App.point_to(mut a: App, x: f32, y: f32, metrics: canvas.Metrics, mut requests: canvas.Requests) {
+    let is_down = if a.pointer is .Some(p) { p.is_down } else { false }
+    a.pointer = .Some(design.Pointer { x, y, is_down })
+    if a.pressed == .Some(.Sash) {
+        a.sidebar_width = std.num.clamp(x, design.SIDEBAR_MIN_WIDTH, sidebar_room(metrics))
+        return
+    }
+    if a.pressed == .Some(.Page) {
+        a.edit(.Move { x, y }, metrics, mut requests)
+        return
+    }
+    let hit = a.hit_at(x, y, metrics)
+    if a.menu is .Some(open) && hit is .Some(.Item { list, index }) {
+        if list == menus.ENTRIES {
+            let chosen = open.clone()
+            chosen.chosen = .Some(index)
+            a.menu = .Some(move chosen)
+        } else if list == menus.TITLES && index != open.menu {
+            a.menu = .Some(a.menu_at(index))
+        }
+    }
+    if hit == a.hovered { return }
+    a.has_tooltip = false
+    if hit is .Some(_) { requests.wake_ms = .Some(design.TOOLTIP_DELAY_MS) }
+    a.hovered = hit
+}
+
+fn App.point_up(mut a: App, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    let was_pressed = a.pressed
+    let armed = std.mem.replace(mut a.armed, .None)
+    a.pressed = .None
+    let .Some(pointer) = a.pointer else { return }
+    a.pointer = .Some(design.Pointer { is_down: false, ..pointer })
+    if was_pressed == .Some(.Page) { a.edit(.Up, metrics, mut requests) }
+    if armed is .Some(.Command(id)) && a.hit_at(pointer.x, pointer.y, metrics) == .Some(.Command(id.clone())) { let _ = a.run(id, metrics, mut requests) }
+}
+
+fn App.scroll_at(mut a: App, x: f32, y: f32, dx: f32, dy: f32, metrics: canvas.Metrics, mut requests: canvas.Requests) {
+    a.forget_hover()
+    if a.dialog is .Some(_) || a.menu is .Some(_) { return }
+    if a.take_picker() is .Some(taken) {
+        let picker = taken
+        if picker.input.frame(metrics).contains(x, y) { picker.input.scroll_by(dy) }
+        a.picker = .Some(move picker)
+        return
+    }
+    let areas = a.areas(metrics)
+    if a.has_sidebar && areas.tree.contains(x, y) {
+        a.tree.scroll_by(dy, areas.tree.h)
+    } else if areas.editor.at.contains(x, y) {
+        a.edit(.Wheel { x, y, dx, dy }, metrics, mut requests)
+        if a.page == .Settings && a.take_preferences() is .Some(taken) {
+            let view = taken
+            view.scroll_by(dy, a.settings, metrics, areas.editor.at.w, areas.editor.at.h)
+            a.preferences = .Some(move view)
+        }
+    }
+}
+
+priv fn App.choose(mut a: App, list: str, index: u64, x: f32, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    match list {
+        _ if list == explorer.ROWS => {
+            a.focus = .Tree
+            a.tree.cursor = index
+            a.activate(metrics)
+        }
+        _ if list == TABS => a.show_tab(index)
+        _ if list == TAB_CLOSES => a.ask_close(index)
+        _ if list == RECENT => a.switch_folder(a.session.state.recent[index].clone(), metrics)
+        _ if list == ANSWERS => if a.dialog is .Some(dialog) { a.answer(dialog.answers()[index], mut requests) }
+        _ if list == quick.ROWS => a.accept(index, metrics, mut requests)
+        _ if list == quick.FIELD => if a.take_picker() is .Some(taken) {
+            let picker = taken
+            picker.input.click_field(x, metrics)
+            a.picker = .Some(move picker)
+        }
+        _ if list == menus.TITLES => a.menu = if a.menu is .Some(open) && open.menu == index { .None } else { .Some(a.menu_at(index)) }
+        _ if list == menus.OUTSIDE => a.menu = .None
+        _ if list == menus.ENTRIES => a.choose_entry(index, metrics, mut requests)
+        _ => a.choose_in_settings(list, index, x, metrics)
+    }
+}
+
+fn App.choose_entry(mut a: App, index: u64, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(open) = a.menu else { return }
+    let .Some(id) = open.id_at(index) else { return }
+    a.menu = .None
+    a.run_chosen(id, metrics, mut requests)
+}
+
+fn App.run_chosen(mut a: App, id: str, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    if editor.has_command(id) { a.focus = .Page }
+    let _ = a.run(id, metrics, mut requests)
+}
+
+priv fn App.choose_in_settings(mut a: App, list: str, index: u64, x: f32, metrics: canvas.Metrics) needs { std.sys.Fs } {
+    let .Some(view) = a.take_preferences() else { return }
+    let change: Option<preferences.Change> = .None
+    a.focus = .Page
+    match list {
+        _ if list == preferences.CONTROLS => change = view.choose(index, a.settings)
+        _ if list == preferences.RESETS => change = view.reset(index, a.settings)
+        _ if list == preferences.NAVIGATION => view.set_category(index)
+        _ if list == preferences.SCOPES => view.set_scope(index)
+        _ if list == preferences.SEARCH => view.click_search(x - a.areas(metrics).editor.at.x, metrics)
+        _ => {}
+    }
+    a.preferences = .Some(move view)
+    a.apply_change(move change)
+}

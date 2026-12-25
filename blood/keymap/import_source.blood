@@ -1,0 +1,26 @@
+namespace keymap
+
+priv const PRODUCTS: [str; 3] = ["Code", "Code - Insiders", "VSCodium"]
+const APP_SUPPORT_DIR: str = "Library/Application Support"
+const USER_DIR: str = "User"
+const BACKUP_SUFFIX: str = ".backup-"
+
+@derive(Eq, Show)
+pub struct Source {
+    pub product: str
+    pub dir: str
+}
+
+pub fn vscode_sources(home: str) -> Vec<Source> {
+    let out: Vec<Source> = []
+    for product in PRODUCTS {
+        out.push(Source { product: product.clone(), dir: "$home/$APP_SUPPORT_DIR/$product/$USER_DIR" })
+    }
+    out
+}
+
+pub fn Source.keybindings_path(s: Source) -> str { "${s.dir}/keybindings.json" }
+
+pub fn Source.settings_path(s: Source) -> str { "${s.dir}/settings.json" }
+
+pub fn backup_path(path: str, stamp: str) -> str { "$path$BACKUP_SUFFIX$stamp" }

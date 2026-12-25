@@ -1,0 +1,32 @@
+namespace settings
+
+priv fn editor_defs() -> Vec<Def> {
+    [
+        line_of_text(.{ key: FONT_FAMILY, title: "Font Family", category: CATEGORY_EDITOR, description: "Controls the font families of the text editor, separated by commas, for example 'Fira Code', Menlo. The first installed family is used. Empty, or no installed family, uses the bundled OpenMono Nerd." }, "")
+        whole(.{ key: FONT_SIZE, title: "Font Size", category: CATEGORY_EDITOR, description: "Controls the font size of the text editor, in points." }, DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE)
+        toggle(.{ key: FONT_LIGATURES, title: "Font Ligatures", category: CATEGORY_EDITOR, description: "Controls whether the font joins characters such as => and != into one symbol." }, false)
+        decimal(.{ key: LINE_HEIGHT, title: "Line Height", category: CATEGORY_EDITOR, description: "Controls the height of a line as a multiple of the font size." }, DEFAULT_LINE_HEIGHT, MIN_LINE_HEIGHT, MAX_LINE_HEIGHT)
+        toggle(.{ key: DETECT_INDENTATION, title: "Detect Indentation", category: CATEGORY_EDITOR, description: "Controls whether to use the indentation of the language and the file. When off, Tab Size and Insert Spaces apply." }, true)
+        whole(.{ key: TAB_SIZE, title: "Tab Size", category: CATEGORY_EDITOR, description: "Controls the number of columns a tab takes." }, DEFAULT_TAB_SIZE, 1, MAX_TAB_SIZE)
+        toggle(.{ key: INSERT_SPACES, title: "Insert Spaces", category: CATEGORY_EDITOR, description: "Controls whether to insert spaces when Tab is pressed." }, true)
+        choice(.{ key: WORD_WRAP, title: "Word Wrap", category: CATEGORY_EDITOR, description: "Controls how long lines wrap. Wrap at Column wraps at Word Wrap Column. Bounded wraps at the narrower of the editor width and Word Wrap Column." }, "off", [("off", "Off"), ("on", "On"), ("wordWrapColumn", "Wrap at Column"), ("bounded", "Bounded")])
+        whole(.{ key: WORD_WRAP_COLUMN, title: "Word Wrap Column", category: CATEGORY_EDITOR, description: "Controls the column at which lines wrap when Word Wrap is Wrap at Column or Bounded." }, DEFAULT_WRAP_COLUMN, MIN_WRAP_COLUMN, MAX_WRAP_COLUMN)
+        choice(.{ key: DIFF_WORD_WRAP, title: "Diff Editor Word Wrap", category: CATEGORY_EDITOR, description: "Controls how long lines wrap in diff editors. Inherit uses the Word Wrap setting." }, "inherit", [("off", "Off"), ("on", "On"), ("inherit", "Inherit")])
+        choice(.{ key: LINE_NUMBERS, title: "Line Numbers", category: CATEGORY_EDITOR, description: "Controls whether and how line numbers show in the gutter." }, "on", [("on", "On"), ("relative", "Relative"), ("off", "Off")])
+        choice(.{ key: RENDER_WHITESPACE, title: "Render Whitespace", category: CATEGORY_EDITOR, description: "Controls where spaces and tabs show as dots and arrows." }, "selection", [("none", "None"), ("selection", "Selection"), ("trailing", "Trailing"), ("all", "All")])
+        int_list(.{ key: RULERS, title: "Rulers", category: CATEGORY_EDITOR, description: "Controls the columns at which vertical guides show, for example 80, 120." }, [])
+        toggle(.{ key: INDENT_GUIDES, title: "Indent Guides", category: CATEGORY_EDITOR, description: "Controls whether guides show at each indentation level." }, true)
+        toggle(.{ key: SCROLL_BEYOND_LAST_LINE, title: "Scroll Beyond Last Line", category: CATEGORY_EDITOR, description: "Controls whether the editor scrolls until the last line is at the top." }, true)
+        toggle(.{ key: AUTO_CLOSING_BRACKETS, title: "Auto Closing Brackets", category: CATEGORY_EDITOR, description: "Controls whether brackets and quotes close as they are typed." }, true)
+        toggle(.{ key: FOLDING, title: "Folding", category: CATEGORY_EDITOR, description: "Controls whether fold markers show in the gutter." }, true)
+        toggle(.{ key: BRACKET_COLORS, title: "Bracket Pair Colorization", category: CATEGORY_EDITOR, description: "Controls whether matching brackets are colored by how deep they nest." }, true)
+        toggle(.{ key: CONTROL_CHARACTERS, title: "Render Control Characters", category: CATEGORY_EDITOR, description: "Controls whether control characters, such as the bidirectional text controls of Trojan Source attacks, show as visible marks." }, true)
+        toggle(.{ key: UNICODE_INVISIBLE, title: "Highlight Invisible Characters", category: CATEGORY_EDITOR, description: "Controls whether characters that take space or change the text but show nothing, such as zero-width spaces, are boxed." }, true)
+        toggle(.{ key: UNICODE_AMBIGUOUS, title: "Highlight Ambiguous Characters", category: CATEGORY_EDITOR, description: "Controls whether characters that look like basic ASCII characters, such as the Cyrillic с, are boxed. Words in one script are left alone." }, true)
+        choice(.{ key: UNICODE_NON_BASIC_ASCII, title: "Highlight Non-Basic ASCII Characters", category: CATEGORY_EDITOR, description: "Controls whether every character that is not basic ASCII is boxed. In Untrusted Workspace is off, because every folder is trusted." }, "inUntrustedWorkspace", [("true", "true"), ("false", "false"), ("inUntrustedWorkspace", "inUntrustedWorkspace")])
+        raw_json(.{ key: UNICODE_ALLOWED_CHARS, title: "Allowed Characters", category: CATEGORY_EDITOR, description: "Controls the characters that are never highlighted, as an object such as {\"с\": true}." }, "{}")
+        raw_json(.{ key: UNICODE_ALLOWED_LOCALE, title: "Allowed Locales", category: CATEGORY_EDITOR, description: "Controls the locales whose letters are not ambiguous, as an object such as {\"ru\": true}. _os is the languages of macOS; _vscode is the language of the app." }, "{\"_os\": true, \"_vscode\": true}")
+        toggle(.{ key: LINE_HIGHLIGHT, title: "Highlight Current Line", category: CATEGORY_EDITOR, description: "Controls whether the lines that have a cursor are highlighted." }, true)
+        choice(.{ key: CURSOR_STYLE, title: "Cursor Style", category: CATEGORY_EDITOR, description: "Controls the shape of the cursor." }, "line", [("line", "Line"), ("block", "Block"), ("underline", "Underline")])
+    ]
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "explorer"
+    caps: [.Fs]
+    test_caps: [.Env]
+    deps: [Dep { name: "canvas" }, Dep { name: "design" }, Dep { name: "fileicons" }]
+}

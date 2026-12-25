@@ -1,0 +1,112 @@
+namespace design
+
+const STRONG_BORDER: f32 = 0.45
+const STRONG_TEXT: f32 = 0.4
+const STRONG_FILL: f32 = 0.15
+
+@derive(Copy, Eq, Show)
+pub enum Appearance { Dark, Light }
+
+pub fn Palette.of(appearance: Appearance, is_high_contrast: bool) -> Palette {
+    let p = match appearance {
+        .Dark => dark_colors()
+        .Light => light_colors()
+    }
+    if is_high_contrast { p.strengthen() }
+    p.enforce_contrast()
+    p
+}
+
+priv fn Palette.enforce_contrast(mut p: Palette) {
+    let side = p.layer.side_bar
+    let rows = [side, p.layer.editor, over(p.list.hover, side), over(p.list.inactive_selection, side)]
+    let surfaces = [
+        p.layer.input, p.layer.widget, p.layer.menu, p.layer.panel, p.layer.section_header, p.layer.quick_input
+        rows[0], rows[1], rows[2], rows[3]
+    ]
+    let key = p.key.background
+    let key_bases = [
+        over(key, p.layer.widget), over(key, p.list.pick_selection)
+        over(key, rows[0]), over(key, rows[1]), over(key, rows[2]), over(key, rows[3])
+    ]
+    p.text.secondary = ensure(p.text.secondary, CONTRAST_TEXT, surfaces)
+    p.text.link = ensure(p.text.link, CONTRAST_TEXT, rows)
+    p.key.text = ensure(p.key.text, CONTRAST_TEXT, key_bases)
+    p.syntax.operator = p.text.primary
+    p.syntax.punctuation = p.text.secondary
+    let editor = [p.layer.editor]
+    p.syntax.change({ c => ensure(c, CONTRAST_TEXT, editor) })
+    p.list.highlight = ensure(p.list.highlight, CONTRAST_TEXT, rows)
+    p.accent.focus = ensure(p.accent.focus, CONTRAST_LARGE, surfaces)
+    p.accent.hover = ensure(p.accent.hover, CONTRAST_TEXT, [p.accent.text])
+    p.severity.error = ensure(p.severity.error, CONTRAST_LARGE, rows)
+    p.severity.warning = ensure(p.severity.warning, CONTRAST_LARGE, rows)
+    p.severity.info = ensure(p.severity.info, CONTRAST_LARGE, rows)
+    p.severity.success = ensure(p.severity.success, CONTRAST_LARGE, rows)
+    p.git.change({ c => ensure(c, CONTRAST_TEXT, rows) })
+}
+
+priv fn Syntax.change(mut s: Syntax, f: |canvas.Color| -> canvas.Color) {
+    s.keyword = f(s.keyword)
+    s.type_name = f(s.type_name)
+    s.function = f(s.function)
+    s.property = f(s.property)
+    s.constant = f(s.constant)
+    s.number = f(s.number)
+    s.string = f(s.string)
+    s.escape = f(s.escape)
+    s.regexp = f(s.regexp)
+    s.comment = f(s.comment)
+    s.operator = f(s.operator)
+    s.punctuation = f(s.punctuation)
+    s.tag = f(s.tag)
+    s.attribute = f(s.attribute)
+    s.meta = f(s.meta)
+    s.heading = f(s.heading)
+}
+
+priv fn GitColors.change(mut g: GitColors, f: |canvas.Color| -> canvas.Color) {
+    g.added = f(g.added)
+    g.modified = f(g.modified)
+    g.deleted = f(g.deleted)
+    g.renamed = f(g.renamed)
+    g.untracked = f(g.untracked)
+    g.ignored = f(g.ignored)
+    g.conflict = f(g.conflict)
+    g.submodule = f(g.submodule)
+}
+
+priv fn Palette.visible(p: Palette, color: canvas.Color, bases: [canvas.Color]) -> canvas.Color {
+    ensure(mix(color, p.text.primary, STRONG_BORDER), CONTRAST_LARGE, bases)
+}
+
+priv fn Palette.fill(p: Palette, color: canvas.Color) -> canvas.Color { mix(over(color, p.layer.side_bar), p.text.primary, STRONG_FILL) }
+
+priv fn Palette.strengthen(mut p: Palette) {
+    let layer = p.layer
+    p.border.base = p.visible(p.border.base, [layer.side_bar, layer.editor, layer.panel, layer.tab_bar, layer.status_bar, layer.title_bar])
+    p.border.input = p.visible(p.border.input, [layer.input, layer.editor, layer.side_bar])
+    p.border.widget = p.visible(p.border.widget, [layer.widget, layer.quick_input, layer.editor])
+    p.border.section = p.visible(p.border.section, [layer.side_bar, layer.panel])
+    p.tab.border = p.visible(p.tab.border, [layer.tab_bar, p.tab.active])
+    p.menu.border = p.visible(p.menu.border, [layer.menu, layer.editor])
+    p.control.button_border = p.visible(p.control.button_border, [p.control.secondary, layer.editor, layer.widget])
+    p.bar.command_center_border = p.visible(p.bar.command_center_border, [layer.title_bar])
+    p.key.border = p.visible(p.key.border, [layer.widget])
+    p.list.hover = p.fill(p.list.hover)
+    p.list.inactive_selection = p.fill(p.list.inactive_selection)
+    p.control.hover = p.fill(p.control.hover)
+    let rows = [layer.side_bar, layer.editor, layer.panel, layer.quick_input, p.list.hover, p.list.inactive_selection]
+    p.list.focus_outline = ensure(p.list.focus_outline, CONTRAST_LARGE, [rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], p.list.active_selection])
+    p.list.selection_outline = ensure(p.accent.base, CONTRAST_LARGE, rows)
+    p.list.hover_outline = ensure(p.border.widget, CONTRAST_LARGE, rows)
+    p.text.primary = p.text.strong
+    p.icon = p.text.strong
+    p.list.indent_guide = mix(p.list.indent_guide, p.text.primary, STRONG_BORDER)
+    let strong = p.text.primary
+    p.text.secondary = mix(p.text.secondary, strong, STRONG_TEXT)
+    p.text.muted = mix(p.text.muted, strong, STRONG_TEXT)
+    p.tab.inactive_text = mix(p.tab.inactive_text, strong, STRONG_TEXT)
+    p.key.text = mix(p.key.text, strong, STRONG_TEXT)
+    p.syntax.change({ c => mix(c, strong, STRONG_TEXT) })
+}

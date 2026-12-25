@@ -30,6 +30,13 @@ pub enum Language { PlainText, Go }
 
 pub fn Language.for_file(name: str) -> Language { if name.ends_with(".go") { .Go } else { .PlainText } }
 
+pub fn Language.id(l: Language) -> str {
+    match l {
+        .PlainText => "plaintext"
+        .Go => "go"
+    }
+}
+
 pub fn Language.label(l: Language) -> str {
     match l {
         .PlainText => "Plain Text"

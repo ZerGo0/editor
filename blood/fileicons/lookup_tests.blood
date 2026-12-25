@@ -1,0 +1,90 @@
+namespace fileicons
+
+priv struct Expected {
+    name: str
+    icon: str
+}
+
+priv const FILE_CASES: [Expected; 24] = [
+    Expected { name: "go.mod", icon: "go-mod" },
+    Expected { name: "package.json", icon: "nodejs" },
+    Expected { name: "data.json", icon: "json" },
+    Expected { name: "Dockerfile", icon: "docker" },
+    Expected { name: "DOCKERFILE", icon: "docker" },
+    Expected { name: ".gitignore", icon: "git" },
+    Expected { name: "README.md", icon: "readme" },
+    Expected { name: "notes.md", icon: "markdown" },
+    Expected { name: "main.go", icon: "go" },
+    Expected { name: "app.test.ts", icon: "test-ts" },
+    Expected { name: "App.Spec.TS", icon: "test-ts" },
+    Expected { name: "index.d.ts", icon: "typescript-def" },
+    Expected { name: "index.ts", icon: "typescript" },
+    Expected { name: "a.b.c.ts", icon: "typescript" },
+    Expected { name: "src/pkg/go.mod", icon: "go-mod" },
+    Expected { name: "image.PNG", icon: "image" },
+    Expected { name: "Makefile", icon: "makefile" },
+    Expected { name: "MA\u{212A}EF\u{130}LE", icon: "makefile" },
+    Expected { name: "\u{dc}n\u{ef}.GO", icon: "go" },
+    Expected { name: ".env", icon: "tune" },
+    Expected { name: "unknown.zzzzz", icon: "file" },
+    Expected { name: "noextension", icon: "file" },
+    Expected { name: "", icon: "file" },
+    Expected { name: ".", icon: "file" },
+]
+
+priv const FOLDER_CASES: [Expected; 11] = [
+    Expected { name: "src", icon: "folder-src" },
+    Expected { name: "SRC", icon: "folder-src" },
+    Expected { name: "node_modules", icon: "folder-node" },
+    Expected { name: ".github", icon: "folder-github" },
+    Expected { name: "_src", icon: "folder-src" },
+    Expected { name: "__tests__", icon: "folder-test" },
+    Expected { name: "docs/", icon: "folder-docs" },
+    Expected { name: "repo/internal/src", icon: "folder-src" },
+    Expected { name: ".github/workflows", icon: "folder-gh-workflows" },
+    Expected { name: "no-such-folder", icon: "folder" },
+    Expected { name: "", icon: "folder" },
+]
+
+test "file names resolve by exact name, then by the longest extension" {
+    for case in FILE_CASES {
+        assert for_file(case.name) == case.icon
+    }
+}
+
+test "the language is used only when the file name has no icon" {
+    assert for_file_with_language("script", "python") == "python"
+    assert for_file_with_language("main.go", "python") == "go"
+    assert for_file_with_language("script", "no-such-language") == "file"
+    assert for_file_with_language("", "TypeScript") == "typescript"
+    assert for_file_with_language("", "") == "file"
+}
+
+test "folder names have closed and open icons" {
+    for case in FOLDER_CASES {
+        assert for_folder(case.name, false) == case.icon
+        assert for_folder(case.name, true) == "${case.icon}-open"
+    }
+}
+
+test "the root folder has its own icons" {
+    assert for_root_folder(false) == "folder-root"
+    assert for_root_folder(true) == "folder-root-open"
+}
+
+test "long names still resolve" {
+    let long = ""
+    for _ in 0..256 {
+        long.push("Z")
+    }
+    assert for_folder(long, false) == "folder"
+    long.push(".GO")
+    assert for_file(long) == "go"
+}
+
+test "the light variant is used only when the icon has one" {
+    assert svg_name(for_file("config.toml"), false) == "toml.svg"
+    assert svg_name(for_file("config.toml"), true) == "toml_light.svg"
+    assert svg_name(for_file("main.go"), true) == "go.svg"
+    assert svg_name("no-such-icon", false) == ""
+}

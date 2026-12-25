@@ -1,0 +1,40 @@
+namespace fileicons
+
+priv fn assert_sorted(pairs: [Pair]) {
+    for i in 1..pairs.len() {
+        assert pairs[i - 1].from.cmp(pairs[i].from) is .Less
+    }
+}
+
+priv fn assert_entries(pairs: [Pair]) {
+    for pair in pairs {
+        assert pair.from == std.text.ascii_lower_str(pair.from)
+        assert !svg_name(pair.to, false).is_empty()
+    }
+}
+
+test "tables are sorted for the binary search" {
+    assert_sorted(FILE_NAME_ICONS)
+    assert_sorted(EXTENSION_ICONS)
+    assert_sorted(FOLDER_NAME_ICONS)
+    assert_sorted(LANGUAGE_ICONS)
+    for i in 1..ICONS.len() {
+        assert ICONS[i - 1].name.cmp(ICONS[i].name) is .Less
+    }
+}
+
+test "table keys are lower case and point to icons" {
+    assert_entries(FILE_NAME_ICONS)
+    assert_entries(EXTENSION_ICONS)
+    assert_entries(FOLDER_NAME_ICONS)
+    assert_entries(LANGUAGE_ICONS)
+}
+
+test "folder and default icons exist" {
+    for pair in FOLDER_NAME_ICONS {
+        assert !svg_name("${pair.to}-open", false).is_empty()
+    }
+    assert !svg_name(for_file(""), false).is_empty()
+    assert !svg_name(for_folder("", true), false).is_empty()
+    assert !svg_name(for_root_folder(true), false).is_empty()
+}

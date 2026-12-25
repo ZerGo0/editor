@@ -1,0 +1,173 @@
+namespace app
+
+const OPEN_THIS_FOLDER: str = "Open this folder"
+const RECENT_GROUP: str = "recently used"
+const OTHER_GROUP: str = "other commands"
+
+@derive(Eq, Show)
+pub enum Pick {
+    Commands
+    Themes
+    Editors
+    RecentFolders
+    RecentFiles
+    Line
+    Setting(str)
+    Browse { wants_folder: bool }
+}
+
+pub struct Picker {
+    pub pick: Pick
+    pub input: quick.Input
+}
+
+fn App.pick(mut a: App, move pick: Pick) needs { std.sys.Fs } {
+    let input = match pick {
+        .Commands => quick.Input.new("Type the name of a command to run", "No matching commands", a.command_items())
+        .Themes => quick.Input.new("Select Color Theme", "No matching themes", a.choice_items(settings.COLOR_THEME))
+        .Editors => quick.Input.new("Search open editors", "No matching editors", [a.file_item(f.path) for f in a.files])
+        .RecentFolders => quick.Input.new("Search recent folders", "No recent folders", [folder_item(a.paths, path) for path in a.session.state.recent if path != a.root])
+        .RecentFiles => quick.Input.new("Search recent files", "No recent files", [a.file_item(path) for path in a.session.state.recent_files])
+        .Line => quick.Input.new("Type a line number, with an optional column, for example 12:5", "Type a line number", [])
+        .Setting(key) => quick.Input.new("Select a value", "No matching values", a.choice_items(key))
+        .Browse { wants_folder } => {
+            let start = if a.root.is_empty() { a.paths.home.clone() } else { a.root.clone() }
+            let input = quick.Input.new(if wants_folder { "Type the path of a folder" } else { "Type the path of a file" }, "Nothing in this folder matches", [], "$start/")
+            let requests = canvas.Requests {}
+            let _ = input.field.run("cursorEnd", mut requests)
+            input.set_items(a.browse_items(input.query(), wants_folder))
+            input
+        }
+    }
+    let current = match pick {
+        .Themes => a.settings.str(settings.COLOR_THEME)
+        .Setting(key) => a.settings.str(key)
+        _ => ""
+    }
+    input.select_id(current)
+    a.menu = .None
+    a.picker = .Some(Picker { pick, input })
+}
+
+priv fn App.command_items(a: App) -> Vec<quick.Item> {
+    let items: Vec<quick.Item> = []
+    let recent = a.registry.recent()
+    for id in recent {
+        if a.registry.get(id) is .Some(c) && a.is_enabled(id) { items.push(a.command_item(c, RECENT_GROUP)) }
+    }
+    for c in a.registry.all() {
+        if a.is_enabled(c.id) && !recent.any({ id => id == c.id }) { items.push(a.command_item(c, if recent.is_empty() { "" } else { OTHER_GROUP })) }
+    }
+    items
+}
+
+priv fn App.command_item(a: App, c: command.Command, group: str) -> quick.Item {
+    quick.Item { id: c.id.clone(), label: c.label(), keys: a.keymap.label(c.id), group: group.clone() }
+}
+
+priv fn App.choice_items(a: App, key: str) -> Vec<quick.Item> {
+    for def in a.settings.defs() {
+        if def.key == key { return [quick.Item { id: o.value.clone(), label: o.label.clone() } for o in def.options] }
+    }
+    []
+}
+
+priv fn App.file_item(a: App, path: str) -> quick.Item {
+    let name = documents.name_of(path)
+    let folder = std.path.parent(a.relative(path)) ?? ""
+    quick.Item { id: path.clone(), icon: a.file_icon(name), label: name, detail: a.paths.display(folder) }
+}
+
+fn App.file_icon(a: App, name: str) -> str { fileicons.svg_name(fileicons.for_file(name), !a.palette.is_dark) }
+
+priv fn folder_item(paths: Paths, path: str) -> quick.Item {
+    quick.Item { id: path.clone(), icon: "folder", label: documents.name_of(path), detail: paths.display(std.path.parent(path) ?? "") }
+}
+
+priv fn App.browse_items(a: App, query: str, wants_folder: bool) -> Vec<quick.Item> needs { std.sys.Fs } {
+    let folder = if query.ends_with("/") { query } else { std.path.parent(query) ?? "/" }
+    let typed = if query.ends_with("/") { "" } else { documents.name_of(query).lower() }
+    let items: Vec<quick.Item> = []
+    if wants_folder && query.ends_with("/") { items.push(quick.Item { id: query.clone(), icon: "folder-open", label: OPEN_THIS_FOLDER.clone(), detail: query.clone() }) }
+    let nodes = explorer.Tree.open(folder) catch { std.sys.IoError { .. } => return items }
+    for node in nodes.nodes {
+        if (wants_folder && !node.is_dir) || !node.name.lower().starts_with(typed) { continue }
+        items.push(quick.Item { id: if node.is_dir { "${node.path}/" } else { node.path.clone() }, icon: if node.is_dir { "folder" } else { a.file_icon(node.name) }, label: node.name.clone() })
+    }
+    items
+}
+
+fn App.query_changed(mut a: App, mut picker: Picker) needs { std.sys.Fs } {
+    match picker.pick {
+        .Line => {
+            let query = picker.input.query()
+            let label = if line_of(query) is .Some((line, column)) { "Go to line $line, column $column" } else { "" }
+            picker.input.set_items(if label.is_empty() { [] } else { [quick.Item { id: query, label }] })
+        }
+        .Browse { wants_folder } => picker.input.set_items(a.browse_items(picker.input.query(), wants_folder))
+        _ => picker.input.filter()
+    }
+    a.preview_theme(picker)
+}
+
+fn App.preview_theme(mut a: App, picker: Picker) {
+    if picker.pick != .Themes { return }
+    if picker.input.item(picker.input.selected) is .Some(item) { a.palette = palette_of(item.id) }
+}
+
+priv fn line_of(query: str) -> Option<(u64, u64)> {
+    let parts = query.split(":")
+    let line = std.num.parse_u64(parts[0].trim()) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let column: u64 = if parts.len() > 1 { std.num.parse_u64(parts[1].trim()) ?? 1 } else { 1 }
+    .Some((std.num.max(line, 1), std.num.max(column, 1)))
+}
+
+fn App.take_picker(mut a: App) -> Option<Picker> { std.mem.replace(mut a.picker, .None) }
+
+fn App.close_picker(mut a: App) {
+    a.picker = .None
+    a.palette = palette_of(a.settings.str(settings.COLOR_THEME))
+}
+
+fn App.accept(mut a: App, row: u64, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(picker) = a.take_picker() else { return }
+    let .Some(item) = picker.input.item(row) else {
+        a.picker = .Some(move picker)
+        return
+    }
+    match picker.pick {
+        .Commands => {
+            a.registry.mark_used(item.id)
+            a.run_chosen(item.id, metrics, mut requests)
+        }
+        .Themes => { let _ = a.change_setting(settings.COLOR_THEME, .Text(item.id), .User) }
+        .Setting(key) => { let _ = a.change_setting(key, .Text(item.id), if a.preferences is .Some(view) { view.scope } else { .User }) }
+        .Editors | .RecentFiles => a.open_file(item.id)
+        .RecentFolders => a.switch_folder(item.id, metrics)
+        .Line => if line_of(item.id) is .Some((line, column)) && a.active() is .Some(i) { a.files[i].editor.go_to(line - 1, column - 1, a.areas(metrics).editor) }
+        .Browse { wants_folder } => {
+            let is_choice = wants_folder && item.label == OPEN_THIS_FOLDER
+            if is_choice { a.switch_folder(item.id, metrics) } else if item.id.ends_with("/") {
+                picker.input.field = editor.Field.new(item.id)
+                let ignored = canvas.Requests {}
+                let _ = picker.input.field.run("cursorEnd", mut ignored)
+                a.query_changed(mut picker)
+                a.picker = .Some(move picker)
+            } else {
+                a.open_file(item.id)
+            }
+        }
+    }
+}
+
+fn App.switch_folder(mut a: App, path: str, metrics: canvas.Metrics) needs { std.sys.Fs } {
+    if a.is_modified() {
+        a.say("Save or close the files with changes before you open another folder.")
+        return
+    }
+    a.remember(metrics)
+    if a.open_folder(path) { a.save_session() }
+}

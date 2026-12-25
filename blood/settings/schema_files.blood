@@ -1,0 +1,21 @@
+namespace settings
+
+priv fn files_defs() -> Vec<Def> {
+    [
+        choice(.{ key: AUTO_SAVE, title: "Auto Save", category: CATEGORY_FILES, description: "Controls when modified files save automatically: after a delay, or when the editor loses focus." }, "off", [("off", "Off"), ("afterDelay", "After Delay"), ("onFocusChange", "On Focus Change")])
+        whole(.{ key: AUTO_SAVE_DELAY, title: "Auto Save Delay", category: CATEGORY_FILES, description: "Controls the milliseconds to wait after a change before a file saves, when Auto Save is After Delay." }, DEFAULT_AUTO_SAVE_DELAY, MIN_AUTO_SAVE_DELAY, MAX_AUTO_SAVE_DELAY)
+        toggle(.{ key: TRIM_TRAILING, title: "Trim Trailing Whitespace", category: CATEGORY_FILES, description: "Controls whether spaces and tabs at the end of lines are removed when a file saves." }, false)
+        toggle(.{ key: FINAL_NEWLINE, title: "Insert Final Newline", category: CATEGORY_FILES, description: "Controls whether a file ends with a newline when it saves." }, false)
+        choice(.{ key: HOT_EXIT, title: "Hot Exit", category: CATEGORY_FILES, description: "Controls whether unsaved files are remembered between sessions, so the save prompt is skipped on exit. On Exit applies when the app quits. On Exit and Window Close also applies when a single window closes." }, "onExit", [("off", "Off"), ("onExit", "On Exit"), ("onExitAndWindowClose", "On Exit and Window Close")])
+        text_list(.{ key: EXCLUDE, title: "Excluded Files and Folders", category: CATEGORY_FILES, description: "Controls the glob patterns of files and folders to hide, for example **/node_modules." }, ["**/.git", "**/.DS_Store"])
+        toggle(.{ key: CONFIRM_DELETE, title: "Confirm Delete", category: CATEGORY_FILES, description: "Controls whether the Explorer asks for confirmation before it deletes a file or folder." }, true)
+        text_list(.{ key: SEARCH_EXCLUDE, title: "Skipped Files and Folders", category: CATEGORY_SEARCH, description: "Controls the glob patterns of files and folders that Search skips, besides Excluded Files and Folders, for example **/node_modules." }, ["**/node_modules", "**/bower_components"])
+        toggle(.{ key: SEARCH_USE_IGNORE_FILES, title: "Use Ignore Files", category: CATEGORY_SEARCH, description: "Controls whether Search skips the files that .gitignore lists when it uses the exclude settings." }, true)
+        toggle(.{ key: SEARCH_SMART_CASE, title: "Smart Case", category: CATEGORY_SEARCH, description: "Controls whether Search ignores case when the text has no capital letters, and matches case when it has." }, false)
+        app_wide(choice(.{ key: COLOR_THEME, title: "Color Theme", category: CATEGORY_WORKBENCH, description: "Controls the appearance of the windows. System follows the macOS appearance." }, "System", [("System", "System"), ("Light", "Light"), ("Dark", "Dark"), ("High Contrast Dark", "High Contrast Dark"), ("High Contrast Light", "High Contrast Light")]))
+        toggle(.{ key: ENABLE_PREVIEW, title: "Enable Preview", category: CATEGORY_WORKBENCH, description: "Controls whether a single click opens a file in a preview tab, which the next file replaces until you edit or pin it." }, true)
+        app_wide(toggle(.{ key: RESTORE_WINDOWS, title: "Restore Windows", category: CATEGORY_WINDOW, description: "Controls whether the projects of the last session open when the app starts." }, true))
+        app_wide(toggle(.{ key: AUTO_DETECT_CONTRAST, title: "Auto Detect High Contrast", category: CATEGORY_WINDOW, description: "Use a High Contrast theme while macOS Increase Contrast is on." }, true))
+        app_wide(whole(.{ key: ZOOM_LEVEL, title: "Zoom Level", category: CATEGORY_WINDOW, description: "Controls the zoom of all windows. 0 is 100%, each step up or down zooms 20% larger or smaller." }, 0, -MAX_ZOOM_LEVEL, MAX_ZOOM_LEVEL))
+    ]
+}

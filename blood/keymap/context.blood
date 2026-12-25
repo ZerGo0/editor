@@ -1,0 +1,42 @@
+namespace keymap
+
+priv const SET_KEYS: [str; 21] = [
+    "textInputFocus", "editorTextFocus", "editorFocus", "editorIsOpen", "editorHasSelection",
+    "editorHasMultipleSelections", "editorHasCompletionItemProvider", "foldingEnabled", "hasSearchResult",
+    "canNavigateBack", "canNavigateForward", "isMac", "isMacNative", "openFolderWorkspaceSupport",
+    "workbench.panel.markers.view.active", "viewContainer.workbench.view.explorer.enabled", "workbench.scm.active",
+    "sideBarVisible", "emptyWorkspaceSupport", "breadcrumbsPossible", "breadcrumbsVisible",
+]
+
+priv const UNSET_KEYS: [str; 46] = [
+    "editorReadonly", "editorTabMovesFocus", "editorHasDefinitionProvider", "editorHasReferenceProvider",
+    "editorHasImplementationProvider", "editorHasTypeDefinitionProvider", "referenceSearchVisible",
+    "inReferenceSearchEditor", "isInEmbeddedEditor", "config.editor.stablePeek", "findInputFocussed",
+    "replaceInputFocussed", "findWidgetVisible", "suggestWidgetVisible", "isComposing", "isWeb", "isWindows", "isLinux",
+    "textCompareEditorActive", "isInDiffEditor", "isInDiffRightEditor", "inSearchEditor", "multipleEditorGroups",
+    "isSessionsWindow", "accessibilityHelpIsShown", "accessibleViewIsShown", "accessibilityModeEnabled",
+    "activeEditorIsPinned", "layoutMode", "notebookEditorFocused", "inQuickOpen", "sideBarFocus", "panelFocus",
+    "listFocus", "inputFocus", "terminalFocus", "explorerViewletFocus", "filesExplorerFocus",
+    "explorerResourceIsFolder", "notificationCenterVisible", "reviewEditorActive", "inKeybindings",
+    "inKeybindingsSearch", "inSettingsEditor", "editorPartMultipleEditorGroups", "editorPartMaximizedEditorGroup",
+]
+
+pub fn default_context() -> Map<str, Value> {
+    let context: Map<str, Value> = Map.new()
+    for key in SET_KEYS { context.insert(key.clone(), .Bool(true)) }
+    for key in UNSET_KEYS { context.insert(key.clone(), .Bool(false)) }
+    context.insert("quickDiffDecorationCount", .Str("1"))
+    context.insert("resourceScheme", .Str(""))
+    context.insert("editorLangId", .Str(""))
+    context.insert("workbenchState", .Str("folder"))
+    context
+}
+
+pub fn label_context() -> Map<str, Value> {
+    let context = default_context()
+    for key in ["editorHasDefinitionProvider", "editorHasReferenceProvider", "editorHasImplementationProvider",
+        "editorHasTypeDefinitionProvider", "multipleEditorGroups", "editorPartMultipleEditorGroups"] {
+        context.insert(key.clone(), .Bool(true))
+    }
+    context
+}

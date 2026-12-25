@@ -1,0 +1,23 @@
+namespace keymap
+
+pub const SETTING_DISPATCH: str = "keyboard.dispatch"
+pub const PRESET_VSCODE: str = "vscode"
+pub const PRESET_VSCODE_WINDOWS: str = "vscode-windows"
+
+@derive(Copy, Eq, Show)
+pub enum Dispatch { Code, KeyCode }
+
+pub fn Dispatch.from_setting(value: str) -> Option<Dispatch> {
+    match value {
+        "code" => .Some(.Code)
+        "keyCode" => .Some(.KeyCode)
+        _ => .None
+    }
+}
+
+pub fn Dispatch.setting(d: Dispatch) -> str {
+    match d {
+        .Code => "code"
+        .KeyCode => "keyCode"
+    }
+}

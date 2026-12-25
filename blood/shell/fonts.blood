@@ -1,0 +1,39 @@
+namespace shell
+
+const MEASURE_SIZE: f32 = 13.0
+const SAMPLE_COUNT: u64 = 16
+
+fn font_of(font: canvas.Font, height: f32, code_face: u8) -> ui.Font {
+    let face = if font.is_code {
+        code_face
+    } else {
+        match font.weight {
+            .Regular => ui.FACE_REGULAR
+            .Semibold => ui.FACE_SEMIBOLD
+            .Bold => ui.FACE_BOLD
+        }
+    }
+    ui.Font { line_height: height, trim_line_height: false, ..ui.Font.sized(font.size, face) }
+}
+
+priv fn advance(mut v: ui.View<Msg>, letter: str, font: ui.Font) -> f32 {
+    v.measure_text(std.text.repeat(letter, SAMPLE_COUNT), font) / SAMPLE_COUNT.to_f32() / MEASURE_SIZE
+}
+
+fn measure_letters(mut v: ui.View<Msg>, code_face: u8) -> canvas.Metrics {
+    let metrics = canvas.Metrics {}
+    let body = font_of(canvas.Font { size: MEASURE_SIZE }, MEASURE_SIZE, code_face)
+    for i in 0..canvas.LETTER_COUNT {
+        metrics.letters[i] = advance(mut v, std.text.from_scalar(canvas.LETTER_FIRST.to_u32() + i.to_u32()), body)
+    }
+    let sample = std.text.from_scalar('n')
+    let heavy = font_of(canvas.Font { size: MEASURE_SIZE, weight: .Bold }, MEASURE_SIZE, code_face)
+    metrics.heavy = advance(mut v, sample, heavy) / advance(mut v, sample, body)
+    metrics.code_letter = advance(mut v, "0", font_of(canvas.Font { size: MEASURE_SIZE, is_code: true }, MEASURE_SIZE, code_face))
+    metrics
+}
+
+fn sized(letters: canvas.Metrics, mut v: ui.View<Msg>) -> canvas.Metrics {
+    let size = v.vp()
+    canvas.Metrics { width: size.w, height: size.h, ..letters.clone() }
+}

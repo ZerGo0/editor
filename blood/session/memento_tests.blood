@@ -1,0 +1,25 @@
+namespace session
+
+@derive(std.Json, Copy, Eq, Show)
+priv struct PaneSizes {
+    width: f64
+    open: bool
+}
+
+test "a memento keeps set values and keys that nobody reads" {
+    let memento = session.Memento.new(Map.new())
+    memento.set("pane", PaneSizes { width: 240.0, open: true })
+    memento.set("later", 7u64)
+    let back = session.Memento.new(memento.snapshot())
+    back.set("other", 1u64)
+    let again = session.Memento.new(back.snapshot())
+    assert again.load<PaneSizes>("pane")? == .Some(PaneSizes { width: 240.0, open: true })
+    assert again.load<u64>("later")? == .Some(7)
+    assert again.load<u64>("missing")? == .None
+}
+
+test "a memento value of another shape is an error" {
+    let memento = session.Memento.new(Map.new())
+    memento.set("n", "text")
+    assert (try memento.load<u64>("n")).is_err()
+}

@@ -2,11 +2,24 @@ Package {
     name: "app"
     entry: "app.main"
     deps: [
+        Dep { name: "applog", caps: [.Fs, .Clock, .Stdio] }
         Dep { name: "canvas" }
+        Dep { name: "command" }
+        Dep { name: "design" }
+        Dep { name: "documents", caps: [.Fs] }
         Dep { name: "editor" }
+        Dep { name: "explorer", caps: [.Fs] }
+        Dep { name: "fileicons" }
+        Dep { name: "jsonc" }
+        Dep { name: "keymap" }
+        Dep { name: "menus" }
+        Dep { name: "preferences", caps: [.Fs] }
+        Dep { name: "quick" }
+        Dep { name: "session", caps: [.Fs] }
+        Dep { name: "settings", caps: [.Fs] }
+        Dep { name: "shell", allow_ffi: true }
         Dep { name: "syntax" }
         Dep { name: "text" }
-        Dep { name: "shell", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
 }

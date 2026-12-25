@@ -1,0 +1,44 @@
+namespace jsonc
+
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub line: u64
+    pub column: u64
+}
+
+@derive(Eq, Show)
+pub struct Problem {
+    pub text: str
+    pub at: Option<Position>
+}
+
+pub fn Problem.unlocated(text: str) -> Problem { Problem { text: text.clone(), at: .None } }
+
+pub fn Problem.located(data: str, offset: u64, text: str) -> Problem {
+    Problem { text: text.clone(), at: .Some(position(data, offset)) }
+}
+
+pub fn Problem.message(p: Problem) -> str {
+    if p.at is .Some(at) { "line ${at.line + 1}: ${p.text}" } else { p.text.clone() }
+}
+
+pub fn position(data: str, offset: u64) -> Position {
+    let end = std.num.min(offset, data.len())
+    let line: u64 = 0
+    let column: u64 = 0
+    for i in 0..end {
+        let c = data.byte(i)
+        if c == '\n' {
+            line += 1
+            column = 0
+        } else if starts_char(c) {
+            column += 1
+        }
+    }
+    Position { line, column }
+}
+
+priv fn starts_char(c: u8) -> bool { c & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_BITS }
+
+const UTF8_CONTINUATION_MASK: u8 = 0xC0
+const UTF8_CONTINUATION_BITS: u8 = 0x80

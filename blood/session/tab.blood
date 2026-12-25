@@ -1,0 +1,102 @@
+namespace session
+
+@derive(Copy)
+pub struct Selection {
+    pub anchor: i64
+    pub head: i64
+}
+
+pub struct Tab {
+    pub path: str = ""
+    pub title: str = ""
+    pub preview: bool = false
+    pub line: i64 = 0
+    pub col: i64 = 0
+    pub scroll_y: f64 = 0.0
+    pub selections: Vec<Selection> = []
+    pub folds: Vec<i64> = []
+    pub pinned: bool = false
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+pub struct Location {
+    pub path: str = ""
+    pub line: i64 = 0
+    pub col: i64 = 0
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn tab_of(value: std.json.Value) -> Tab fails { Invalid } {
+    let fields = object_of(value, "tab")?
+    let selections: Vec<Selection> = []
+    for pair in take_list(mut fields, "selections")? {
+        selections.push(selection_of(pair)?)
+    }
+    let folds: Vec<i64> = []
+    for fold in take_list(mut fields, "folds")? {
+        folds.push(i64_of(fold, "folds")?)
+    }
+    Tab {
+        path: take_str(mut fields, "path")?
+        title: take_str(mut fields, "title")?
+        preview: take_bool(mut fields, "preview")?
+        line: take_i64(mut fields, "line")?
+        col: take_i64(mut fields, "col")?
+        scroll_y: take_f64(mut fields, "scrollY")?
+        selections
+        folds
+        pinned: take_bool(mut fields, "pinned")?
+        extra: fields
+    }
+}
+
+priv fn tab_value(tab: Tab) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    put(mut fields, "path", .Str(tab.path.clone()))
+    put_str(mut fields, "title", tab.title)
+    put_bool(mut fields, "preview", tab.preview)
+    put_i64(mut fields, "line", tab.line)
+    put_i64(mut fields, "col", tab.col)
+    put_f64(mut fields, "scrollY", tab.scroll_y)
+    let selections: Vec<std.json.Value> = []
+    for selection in tab.selections { selections.push(selection_value(selection)) }
+    put_list(mut fields, "selections", move selections)
+    let folds: Vec<std.json.Value> = []
+    for fold in tab.folds { folds.push(std.json.Value.from_i64(fold)) }
+    put_list(mut fields, "folds", move folds)
+    put_bool(mut fields, "pinned", tab.pinned)
+    put_extra(mut fields, tab.extra)
+    object_value(fields)
+}
+
+priv fn selection_of(value: std.json.Value) -> Selection fails { Invalid } {
+    let ends = list_of(value, "selections")?
+    let anchor: i64 = 0
+    let head: i64 = 0
+    if ends.len() > 0 { anchor = i64_of(ends[0].clone(), "selections")? }
+    if ends.len() > 1 { head = i64_of(ends[1].clone(), "selections")? }
+    Selection { anchor, head }
+}
+
+priv fn selection_value(selection: Selection) -> std.json.Value {
+    list_value([std.json.Value.from_i64(selection.anchor), std.json.Value.from_i64(selection.head)])
+}
+
+priv fn location_of(value: std.json.Value) -> Location fails { Invalid } {
+    let fields = object_of(value, "location")?
+    Location {
+        path: take_str(mut fields, "path")?
+        line: take_i64(mut fields, "line")?
+        col: take_i64(mut fields, "col")?
+        extra: fields
+    }
+}
+
+priv fn location_value(location: Location) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    put(mut fields, "path", .Str(location.path.clone()))
+    put_i64(mut fields, "line", location.line)
+    put_i64(mut fields, "col", location.col)
+    put_extra(mut fields, location.extra)
+    object_value(fields)
+}

@@ -1,0 +1,79 @@
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum Variant { Primary, Secondary, Ghost }
+
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub is_focused: bool = false
+    pub is_disabled: bool = false
+}
+
+pub fn Painter.button_width(p: Painter, label: str) -> f32 { p.width_of(label) + 2.0 * PAD_BUTTON }
+
+pub fn Painter.button(mut p: Painter, label: str, at: canvas.Rect, variant: Variant, look: Look = Look {}) {
+    let c = p.palette
+    let is_hot = p.is_over(at) && !look.is_disabled
+    let (idle, hot, color, border) = match variant {
+        .Primary => (c.accent.base, c.accent.hover, c.accent.text, TRANSPARENT)
+        .Secondary => (c.control.secondary, c.control.secondary_hover, c.control.secondary_text, c.control.button_border)
+        .Ghost => (TRANSPARENT, if p.is_pressing(at) { c.control.pressed } else { c.control.hover }, c.text.primary, TRANSPARENT)
+    }
+    let fill = if is_hot { hot } else { idle }
+    p.outlined(at, if look.is_disabled { disabled(fill) } else { fill }, border, RADIUS_CONTROL)
+    p.text(label, at.inset(0.0), if look.is_disabled { disabled(color) } else { color }, BODY, .Center)
+    if look.is_focused { p.focus_ring(at.inset(0.0 - OFFSET_POPOVER), RADIUS_CONTROL + OFFSET_POPOVER) }
+}
+
+pub fn Painter.icon_button(mut p: Painter, icon: str, at: canvas.Rect, is_active: bool = false, look: Look = Look {}) {
+    let c = p.palette
+    if !look.is_disabled {
+        if p.is_pressing(at) { p.fill(at, c.control.pressed, RADIUS_CONTROL) } else if p.is_over(at) { p.fill(at, c.control.hover, RADIUS_CONTROL) } else if is_active { p.fill(at, c.control.toggled, RADIUS_CONTROL) }
+    }
+    p.icon(icon, at, if look.is_disabled { c.text.disabled } else { c.icon })
+    if look.is_focused { p.focus_ring(at, RADIUS_CONTROL) }
+}
+
+pub fn Painter.switch(mut p: Painter, is_on: bool, at: canvas.Rect, look: Look = Look {}) {
+    let c = p.palette
+    let track = canvas.Rect { w: SWITCH_WIDTH, h: SWITCH_HEIGHT, ..at }
+    let border = if is_on { c.accent.base } else if p.is_over(track) { c.text.secondary } else { c.text.muted }
+    p.outlined(track, if is_on { c.accent.base } else { c.control.checkbox }, border, SWITCH_HEIGHT / 2.0)
+    let inset = (SWITCH_HEIGHT - SWITCH_KNOB) / 2.0
+    let x = if is_on { track.right() - SWITCH_KNOB - inset } else { track.x + inset }
+    p.fill(canvas.Rect { x, y: track.y + inset, w: SWITCH_KNOB, h: SWITCH_KNOB }, if is_on { c.accent.text } else { c.text.secondary }, SWITCH_KNOB / 2.0)
+    if look.is_focused { p.focus_ring(track.inset(0.0 - OFFSET_POPOVER), SWITCH_HEIGHT / 2.0 + OFFSET_POPOVER) }
+}
+
+pub fn Painter.select(mut p: Painter, value: str, at: canvas.Rect, look: Look = Look {}) {
+    let c = p.palette
+    p.outlined(at, if p.is_over(at) { over(c.control.hover, c.layer.input) } else { c.layer.input }, if look.is_focused { c.accent.focus } else { c.border.input }, RADIUS_CONTROL)
+    p.text(value, canvas.Rect { x: at.x + PAD_CONTROL, w: at.w - 2.0 * PAD_CONTROL - ICON_SIZE_GLYPH, ..at }, c.text.primary)
+    p.icon("chevron-down", canvas.Rect { x: at.right() - PAD_CONTROL - ICON_SIZE_GLYPH, w: ICON_SIZE_GLYPH, ..at }, c.icon, ICON_SIZE_GLYPH)
+}
+
+priv fn Painter.key_width(p: Painter, key: str) -> f32 { std.num.max(p.width_of(key, CAPTION) + 2.0 * PAD_KEY, KEY_CAP_MIN_WIDTH) }
+
+pub fn Painter.keys_width(p: Painter, keys: str) -> f32 {
+    if keys.is_empty() { return 0.0 }
+    let w: f32 = 0.0
+    for key in keys.split(" ") { w += p.key_width(key) + GAP_TIGHT }
+    w
+}
+
+pub fn Painter.keys(mut p: Painter, keys: str, right: f32, row: canvas.Rect) -> f32 {
+    if keys.is_empty() { return right }
+    let x = right
+    let caps = keys.split(" ")
+    let i = caps.len()
+    while i > 0 {
+        i -= 1
+        let w = p.key_width(caps[i])
+        x -= w
+        let at = canvas.Rect { x, w, ..row }.centered(w, KEY_CAP_HEIGHT)
+        p.outlined(at, p.palette.key.background, p.palette.key.border, RADIUS_CONTROL)
+        p.text(caps[i], at, p.palette.key.text, CAPTION, .Center)
+        x -= GAP_TIGHT
+    }
+    x
+}

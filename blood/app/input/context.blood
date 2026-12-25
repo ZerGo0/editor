@@ -1,0 +1,42 @@
+namespace app
+
+fn App.context(a: App) -> Map<str, keymap.Value> {
+    let context = keymap.default_context()
+    let is_picking = a.picker is .Some(_)
+    let is_editing = !is_picking && a.focus == .Page && a.active() is .Some(_)
+    let is_in_settings = !is_picking && a.focus == .Page && a.page == .Settings
+    let is_in_tree = !is_picking && a.focus == .Tree
+    let flags: Vec<(str, bool)> = [
+        ("textInputFocus", is_editing || is_picking || is_in_settings)
+        ("inputFocus", is_editing || is_picking || is_in_settings)
+        ("editorTextFocus", is_editing)
+        ("editorFocus", is_editing)
+        ("editorIsOpen", a.page != .Empty)
+        ("inQuickOpen", is_picking)
+        ("inSettingsEditor", is_in_settings)
+        ("sideBarFocus", is_in_tree)
+        ("sideBarVisible", a.has_sidebar)
+        ("listFocus", is_in_tree)
+        ("explorerViewletFocus", is_in_tree)
+        ("filesExplorerFocus", is_in_tree)
+        ("explorerResourceIsFolder", a.tree.cursor < a.tree.nodes.len() && a.tree.nodes[a.tree.cursor].is_dir)
+        ("notificationToastsVisible", a.notice is .Some(_))
+        ("canNavigateBack", false)
+        ("canNavigateForward", false)
+        ("hasSearchResult", false)
+        ("foldingEnabled", false)
+    ]
+    for (name, value) in flags { context.insert(name.clone(), .Bool(value)) }
+    context.insert("workbenchState", .Str(if a.root.is_empty() { "empty" } else { "folder" }))
+    if a.active() is .Some(i) {
+        let selections = a.files[i].editor.document.selections
+        context.insert("editorHasSelection", .Bool(selections.items.any({ s => !s.is_empty() })))
+        context.insert("editorHasMultipleSelections", .Bool(selections.items.len() > 1))
+        context.insert("editorLangId", .Str(a.files[i].editor.language().id()))
+        context.insert("resourceScheme", .Str("file"))
+    } else {
+        context.insert("editorHasSelection", .Bool(false))
+        context.insert("editorHasMultipleSelections", .Bool(false))
+    }
+    context
+}

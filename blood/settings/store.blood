@@ -1,0 +1,76 @@
+namespace settings
+
+const FOLDER_SETTINGS: str = ".editor/settings.json"
+
+@derive(Copy, Eq, Show)
+pub enum Scope {
+    User
+    Folder
+}
+
+pub struct Store {
+    priv all: Vec<Def>
+    priv user: Layer
+    priv folder: Option<Layer> = .None
+}
+
+pub fn folder_file(root: str) -> str { std.path.join(root, FOLDER_SETTINGS) }
+
+pub fn Store.open(user_path: str) -> Store needs { std.sys.Fs } {
+    let all = defs()
+    let user = read_layer(all, user_path, false)
+    Store { all, user }
+}
+
+pub fn Store.open_folder(mut s: Store, path: str) needs { std.sys.Fs } { s.folder = .Some(read_layer(s.all, path, true)) }
+
+pub fn Store.has_folder(s: Store) -> bool { s.folder is .Some(_) }
+
+pub fn Store.reload(mut s: Store) needs { std.sys.Fs } {
+    s.user = read_layer(s.all, s.user.path, false)
+    if s.folder is .Some(folder) { s.folder = .Some(read_layer(s.all, folder.path, true)) }
+}
+
+pub fn Store.defs(s: Store) -> [Def] { s.all }
+
+pub fn Store.value(s: Store, key: str) -> Option<Value> {
+    if s.folder is .Some(folder) && folder.values.get_view(key) is .Some(v) { return .Some(v.to_owned()) }
+    if s.user.values.get_view(key) is .Some(v) { return .Some(v.to_owned()) }
+    let .Some(i) = find_def(s.all, key) else { return .None }
+    .Some(s.all[i].default.clone())
+}
+
+pub fn Store.bool(s: Store, key: str) -> bool { if s.value(key) is .Some(.Bool(v)) { v } else { false } }
+
+pub fn Store.int(s: Store, key: str) -> i64 { if s.value(key) is .Some(.Int(v)) { v } else { 0 } }
+
+pub fn Store.number(s: Store, key: str) -> f64 { if s.value(key) is .Some(.Number(v)) { v } else { 0.0 } }
+
+pub fn Store.str(s: Store, key: str) -> str { if s.value(key) is .Some(.Text(v)) { v.clone() } else { "" } }
+
+pub fn Store.ints(s: Store, key: str) -> Vec<i64> { if s.value(key) is .Some(.Ints(v)) { v.clone() } else { [] } }
+
+pub fn Store.list(s: Store, key: str) -> Vec<str> { if s.value(key) is .Some(.List(v)) { v.clone() } else { [] } }
+
+pub fn Store.json(s: Store, key: str) -> str { if s.value(key) is .Some(.Json(v)) { v.clone() } else { "" } }
+
+pub fn Store.is_set(s: Store, scope: Scope, key: str) -> bool {
+    match scope {
+        .User => s.user.values.contains(key)
+        .Folder => if s.folder is .Some(folder) { folder.values.contains(key) } else { false }
+    }
+}
+
+pub fn Store.problems(s: Store, scope: Scope) -> Vec<jsonc.Problem> {
+    match scope {
+        .User => s.user.problems.clone()
+        .Folder => if s.folder is .Some(folder) { folder.problems.clone() } else { [] }
+    }
+}
+
+pub fn Store.is_broken(s: Store, scope: Scope) -> bool {
+    match scope {
+        .User => s.user.is_broken
+        .Folder => if s.folder is .Some(folder) { folder.is_broken } else { false }
+    }
+}

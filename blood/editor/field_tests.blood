@@ -1,0 +1,53 @@
+namespace editor.field_tests
+
+fn run(mut f: editor.Field, id: str) -> canvas.Requests {
+    let requests = canvas.Requests {}
+    assert f.run(id, mut requests)
+    requests
+}
+
+test "a new field selects its content, so that typing replaces it" {
+    let f = editor.Field.new("old")
+    f.update(.Text("n"))
+    f.update(.Text("ew"))
+    assert f.content() == "new"
+    let _ = run(mut f, "undo")
+    assert f.content() == "old"
+}
+
+test "a field keeps one line" {
+    let f = editor.Field.new()
+    f.update(.Paste("one\r\ntwo"))
+    assert f.content() == "one"
+    let requests = canvas.Requests {}
+    assert !f.run("editor.newline", mut requests)
+}
+
+test "a field moves, deletes and copies like the editor" {
+    let f = editor.Field.new("one two")
+    assert run(mut f, "editor.action.clipboardCopyAction").copy == .Some("one two")
+    let _ = run(mut f, "cursorEnd")
+    let _ = run(mut f, "deleteWordLeft")
+    assert f.content() == "one "
+    let _ = run(mut f, "cursorLeftSelect")
+    assert run(mut f, "editor.action.clipboardCutAction").copy == .Some(" ")
+    assert f.caret() == 3
+    assert run(mut f, "editor.action.clipboardCopyAction").copy is .None
+}
+
+test "a click puts the caret between letters" {
+    let f = editor.Field.new("abcd")
+    let metrics = canvas.Metrics { letters: [0.5; 95] }
+    f.click(2.2 * 0.5 * design.BODY.size, metrics)
+    assert f.caret() == 2
+}
+
+test "the end of a long text stays visible" {
+    let f = editor.Field.new(std.text.repeat("x", 200))
+    let _ = run(mut f, "cursorEnd")
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: canvas.Metrics { width: 800.0, height: 600.0 } }
+    p.open(canvas.Rect { x: 0.0, y: 0.0, w: 200.0, h: 40.0 }, design.TRANSPARENT)
+    f.draw(canvas.Rect { x: 10.0, y: 5.0, w: 100.0, h: 26.0 }, "", true, mut p)
+    let caret = p.frame.caret ?? canvas.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    assert caret.x > 90.0 && caret.x <= 104.0
+}

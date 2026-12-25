@@ -1,5 +1,5 @@
 Package {
     name: "editor"
     caps: []
-    deps: [Dep { name: "canvas" }, Dep { name: "syntax" }, Dep { name: "text" }]
+    deps: [Dep { name: "canvas" }, Dep { name: "design" }, Dep { name: "syntax" }, Dep { name: "text" }]
 }

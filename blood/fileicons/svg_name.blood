@@ -1,0 +1,23 @@
+namespace fileicons
+
+priv struct IconDef {
+    name: str
+    dark: str
+    light: str
+}
+
+pub fn svg_name(icon: str, is_light: bool) -> str {
+    loop (low: u64 = 0, high: u64 = ICONS.len()) {
+        if low >= high { break "" }
+        let middle = (low + high) / 2
+        match ICONS[middle].name.cmp(icon) {
+            .Less => continue(middle + 1, high)
+            .Greater => continue(low, middle)
+            .Equal => break variant(ICONS[middle], is_light)
+        }
+    }
+}
+
+priv fn variant(icon: IconDef, is_light: bool) -> str {
+    if is_light && !icon.light.is_empty() { icon.light.clone() } else { icon.dark.clone() }
+}

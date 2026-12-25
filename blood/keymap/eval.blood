@@ -1,0 +1,71 @@
+namespace keymap
+
+pub fn Clause.eval(c: Clause, context: Map<str, Value>) -> bool {
+    c.nodes.is_empty() || eval_node(c.nodes[..], c.nodes.len() - 1, context)
+}
+
+priv fn eval_node(nodes: [Node], at: u64, context: Map<str, Value>) -> bool {
+    match nodes[at] {
+        .Or { left, right } => eval_node(nodes, left, context) || eval_node(nodes, right, context)
+        .And { left, right } => eval_node(nodes, left, context) && eval_node(nodes, right, context)
+        .Not(inner) => !eval_node(nodes, inner, context)
+        .Constant(value) => value
+        .Key(key) => truthy(context, key)
+        .Compare { key, comparison, value } => compare(context, key, comparison, value)
+        .Matches { key, pattern } => pattern_matches(pattern, value_text(context, key))
+    }
+}
+
+priv fn truthy(context: Map<str, Value>, key: str) -> bool {
+    let .Some(found) = context.get_view(key.clone()) else { return false }
+    match found {
+        .Bool(value) => value
+        .Str(value) => !value.is_empty()
+        .Num(value) => value != 0.0
+        .List(_) => true
+    }
+}
+
+priv fn value_text(context: Map<str, Value>, key: str) -> str {
+    let .Some(found) = context.get_view(key.clone()) else { return "" }
+    match found {
+        .Bool(value) => if value { "true" } else { "false" }
+        .Str(value) => value.clone()
+        .Num(value) => number_text(value)
+        .List(_) => ""
+    }
+}
+
+priv fn number_text(n: f64) -> str {
+    let text = "$n"
+    if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+}
+
+priv fn compare(context: Map<str, Value>, key: str, comparison: Comparison, value: str) -> bool {
+    match comparison {
+        .Equal => value_text(context, key) == value
+        .NotEqual => value_text(context, key) != value
+        .In => listed(context, value, value_text(context, key))
+        .NotIn => !listed(context, value, value_text(context, key))
+        .Less | .LessOrEqual | .Greater | .GreaterOrEqual => ordered(value_text(context, key), comparison, value)
+    }
+}
+
+priv fn listed(context: Map<str, Value>, list: str, item: str) -> bool {
+    let .Some(found) = context.get_view(list.clone()) else { return false }
+    match found {
+        .List(items) => items.contains(item)
+        _ => false
+    }
+}
+
+priv fn ordered(left: str, comparison: Comparison, right: str) -> bool {
+    let a = std.num.parse_f64(left) catch { std.Malformed { .. } => return false }
+    let b = std.num.parse_f64(right) catch { std.Malformed { .. } => return false }
+    match comparison {
+        .Less => a < b
+        .LessOrEqual => a <= b
+        .Greater => a > b
+        _ => a >= b
+    }
+}

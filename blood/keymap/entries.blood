@@ -1,0 +1,79 @@
+namespace keymap
+
+pub fn parse_entries(data: str, name: str) -> Vec<Entry> fails { jsonc.Problem } {
+    let value = jsonc.parse(data) catch {
+        jsonc.Problem { text, at } => fail jsonc.Problem { text: "${file_name(name)}: $text", at }
+    }
+    if value.is_null() { return [] }
+    if !value.is_array() {
+        fail jsonc.Problem.located(
+            data,
+            first_value_offset(data),
+            "${file_name(name)}: expected a list, but found ${kind_name(value)}.",
+        )
+    }
+    let entries: Vec<Entry> = []
+    for i in 0..value.len() {
+        if value.at_view(i) is .Some(item) {
+            entries.push(entry_of(item) catch {
+                Mistyped { field, expected } => fail entry_problem(data, name, i, field, expected)
+            })
+        }
+    }
+    entries
+}
+
+priv struct Mistyped {
+    field: str
+    expected: str
+}
+
+priv fn entry_of(item: std.json.Value) -> Entry fails { Mistyped } {
+    if item.is_null() { return Entry {} }
+    if !item.is_object() { fail Mistyped { field: "", expected: "an object" } }
+    let entry = Entry {
+        key: text_field(item, "key")?
+        command: text_field(item, "command")?
+        when: text_field(item, "when")?
+    }
+    if item.get_view("args") is .Some(args) { entry.args = args.encode() }
+    entry
+}
+
+priv fn text_field(item: std.json.Value, field: str) -> str fails { Mistyped } {
+    let .Some(value) = item.get_view(field) else { return "" }
+    if value.is_null() { return "" }
+    let .Some(text) = value.as_str() else { fail Mistyped { field: field.clone(), expected: "a string" } }
+    text.clone()
+}
+
+priv fn entry_problem(data: str, name: str, index: u64, field: str, expected: str) -> jsonc.Problem {
+    let subject = if field.is_empty() { "" } else { " ${quoted(field)}" }
+    let link = if field.is_empty() { " " } else { ":" }
+    let text = "${file_name(name)}, entry ${index + 1}$link$subject must be $expected."
+    let offsets = jsonc.element_offsets(data)
+    if index < offsets.len() {
+        jsonc.Problem.located(data, offsets[index], text)
+    } else {
+        jsonc.Problem.unlocated(text)
+    }
+}
+
+priv fn kind_name(value: std.json.Value) -> str {
+    if value.is_object() { return "an object" }
+    if value.is_str() { return "a string" }
+    if value.is_number() { return "a number" }
+    "true or false"
+}
+
+priv fn first_value_offset(data: str) -> u64 {
+    let standard = jsonc.standard(data)
+    standard.len() - std.text.trim_start(standard).len()
+}
+
+priv fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn is_blank(data: str) -> bool { jsonc.standard(data).trim().is_empty() }

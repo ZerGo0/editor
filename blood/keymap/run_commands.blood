@@ -1,0 +1,50 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub struct RunItem {
+    pub id: str
+    pub resolved: str = ""
+    pub refused: Option<str> = .None
+}
+
+priv fn needs_commands() -> Refused { Refused { reason: "$RUN_COMMANDS needs the args {\"commands\": [...]}" } }
+
+pub fn run_command_items(args: str) -> Vec<RunItem> fails { Refused } {
+    let value = std.json.Value.parse(args) catch { std.json.Bad { .. } => fail needs_commands() }
+    let .Some(list) = value.get_view("commands") else { fail needs_commands() }
+    if !list.is_array() { fail needs_commands() }
+    let items: Vec<RunItem> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) { items.push(run_item(item)) }
+    }
+    items
+}
+
+priv fn run_item(item: std.json.Value) -> RunItem {
+    let id = ""
+    let args = ""
+    if item.as_str() is .Some(text) {
+        id = text.clone()
+    } else if item.get_view("command") is .Some(command_value) && command_value.as_str() is .Some(text) && !text.is_empty() {
+        id = text.clone()
+        if item.get_view("args") is .Some(found) { args = found.encode() }
+    } else {
+        return RunItem {
+            id: item.encode()
+            refused: .Some("$RUN_COMMANDS items must be a command ID or {\"command\": ID}")
+        }
+    }
+    let resolved = resolve_command(id, args) catch {
+        Refused { reason } => return RunItem { id: id.clone(), refused: .Some(reason.clone()) }
+    }
+    RunItem { id, resolved }
+}
+
+priv fn run_commands_with_args(args: str) -> str fails { Refused } {
+    let items = run_command_items(args)?
+    let ids: Vec<str> = []
+    for item in items {
+        if item.refused is .None { ids.push(item.resolved.clone()) }
+    }
+    command.sequence_id(ids)
+}

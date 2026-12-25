@@ -1,0 +1,87 @@
+namespace settings
+
+const A_STRING: str = "a string"
+const A_NUMBER: str = "a number"
+const A_WHOLE_NUMBER: str = "a whole number"
+const A_LIST: str = "a list"
+const TRUE_OR_FALSE: str = "true or false"
+
+priv struct Rejected {
+    reason: str
+}
+
+priv fn decode(def: Def, raw: [u8]) -> Value fails { Rejected } {
+    let json = std.json.Value.parse_bytes(raw) catch { std.json.Bad { .. } => fail Rejected { reason: "must be valid JSON" } }
+    match def.kind {
+        .Bool => .Bool(json.as_bool() ?? fail mismatch(TRUE_OR_FALSE, json))
+        .Int => .Int(decode_whole(def, json)?)
+        .Number => .Number(clamped(def, json.as_f64() ?? fail mismatch(A_NUMBER, json)))
+        .String => .Text(decode_text(json)?)
+        .Enum => .Text(decode_choice(def, json)?)
+        .IntList => .Ints(decode_ints(json)?)
+        .StringList => .List(decode_texts(json)?)
+        .Json => .Json(std.bytes.to_str(raw) ?? "")
+    }
+}
+
+priv fn clamped(def: Def, x: f64) -> f64 {
+    if def.min == 0.0 && def.max == 0.0 { return x }
+    std.num.clamp(x, def.min, def.max)
+}
+
+priv fn decode_whole(def: Def, json: std.json.Value) -> i64 fails { Rejected } {
+    let x = json.as_f64() ?? fail mismatch(A_NUMBER, json)
+    if x.trunc() != x { fail Rejected { reason: "must be a whole number" } }
+    clamped(def, x).to_i64()
+}
+
+priv fn decode_text(json: std.json.Value) -> str fails { Rejected } { json.as_str() ?? fail mismatch(A_STRING, json) }
+
+priv fn decode_choice(def: Def, json: std.json.Value) -> str fails { Rejected } {
+    let picked = if json.as_bool() is .Some(flag) { "$flag" } else { decode_text(json)? }
+    for choice in def.options {
+        if choice.value == picked { return picked }
+    }
+    let allowed = std.text.join([c.value.clone() for c in def.options], ", ")
+    fail Rejected { reason: "must be one of $allowed" }
+}
+
+priv fn items_of(json: std.json.Value) -> Vec<std.json.Value> fails { Rejected } {
+    if !json.is_array() { fail mismatch(A_LIST, json) }
+    let items: Vec<std.json.Value> = []
+    for i in 0..json.len() {
+        if json.at_view(i) is .Some(item) { items.push(item.to_owned()) }
+    }
+    items
+}
+
+priv fn decode_ints(json: std.json.Value) -> Vec<i64> fails { Rejected } {
+    let out: Vec<i64> = []
+    for item in items_of(json)? {
+        out.push(item.as_i64() ?? fail mismatch(A_WHOLE_NUMBER, item))
+    }
+    out
+}
+
+priv fn decode_texts(json: std.json.Value) -> Vec<str> fails { Rejected } {
+    let out: Vec<str> = []
+    for item in items_of(json)? { out.push(decode_text(item)?) }
+    out
+}
+
+priv fn mismatch(expected: str, found: std.json.Value) -> Rejected {
+    let is_wrong_number = expected == A_WHOLE_NUMBER && found.kind() is .Number
+    let what = if is_wrong_number { found.encode() } else { describe_kind(found) }
+    Rejected { reason: "expected $expected, but found $what" }
+}
+
+priv fn describe_kind(json: std.json.Value) -> str {
+    match json.kind() {
+        .Null => "null"
+        .Bool => TRUE_OR_FALSE
+        .Number => A_NUMBER
+        .Str => A_STRING
+        .Array => A_LIST
+        .Object => "an object"
+    }
+}

@@ -1,49 +1,53 @@
 namespace shell
 
-const CODE_SIZE: f32 = 16.0
-const BODY_SIZE: f32 = 13.0
-const CAPTION_SIZE: f32 = 12.0
 const CUT_SLACK: f32 = 16.0
-const SAMPLE: str = "0000000000000000"
+const LINE_PER_SIZE: f32 = 1.6
 const ROOT: str = "root"
-
-priv fn font_of(font: canvas.Font, height: f32) -> ui.Font {
-    let sized = match font {
-        .Body => ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR)
-        .Caption => ui.Font.sized(CAPTION_SIZE, ui.FACE_REGULAR)
-        .Code => ui.Font.sized(CODE_SIZE, ui.FACE_MONO)
-    }
-    ui.Font { line_height: height, trim_line_height: false, ..sized }
-}
 
 priv fn rect_of(r: canvas.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, r.w, r.h) }
 
+priv fn line_height_of(l: canvas.Label) -> f32 { std.num.min(l.at.h, LINE_PER_SIZE * l.font.size) }
+
 priv fn label_rect(l: canvas.Label) -> ui.Rect {
-    ui.Rect.new(l.at.x, l.at.y, if l.font == .Code { l.at.w + CUT_SLACK } else { l.at.w }, l.at.h)
+    let h = line_height_of(l)
+    ui.Rect.new(l.at.x, l.at.y + (l.at.h - h) / 2.0, if l.align == .Left { l.at.w + CUT_SLACK } else { l.at.w }, h)
 }
 
-priv fn color_of(c: canvas.Color) -> ui.Color { ui.Color.from_rgb(c.rgb, c.alpha) }
+priv fn color_of(c: canvas.Color) -> ui.Color { ui.Color.from_rgb(c.rgb, c.alpha.to_f32() / u8.MAX.to_f32()) }
 
-fn metrics_of(mut v: ui.View<Msg>) -> canvas.Metrics {
-    let size = v.vp()
-    let cell = v.measure_text(SAMPLE, font_of(.Code, canvas.theme.LINE_HEIGHT)) / SAMPLE.len().to_f32()
-    canvas.Metrics { width: size.w, height: size.h, cell }
+priv fn align_of(a: canvas.Align) -> ui.TextAlign {
+    match a {
+        .Left => .Left
+        .Center => .Center
+        .Right => .Right
+    }
 }
 
-fn paint(frame: canvas.Frame, mut v: ui.View<Msg>) {
+fn paint(frame: canvas.Frame, code_face: u8, images: Images, mut v: ui.View<Msg>) {
     let clipped = v.style(ui.Style { clip_children: true })
     for i in 0..frame.panes.len() {
         let at = frame.panes[i].at
-        let place = ui.Box { w: .Fixed(at.x + at.w), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }
-        v.stack_ix(i, place) { v =>
+        v.stack_ix(i, box_at(at)) { v =>
             v.stack("pane", ui.Box { style: clipped, w: .Fixed(at.w), h: .Fixed(at.h) }) { v =>
                 for f in frame.fills_of(i) {
-                    let _ = v.paint_rect(ui.PaintRect { at: rect_of(f.at), fill: color_of(f.color), radius: f.radius })
+                    let _ = v.paint_rect(ui.PaintRect { at: rect_of(f.at), fill: color_of(f.color), radius: f.radius, border_w: f.border_width, border_color: color_of(f.border) })
                 }
                 for l in frame.labels_of(i) {
-                    let _ = v.paint_text(frame.text_of(l), ui.PaintText { at: label_rect(l), color: color_of(l.color), font: font_of(l.font, l.at.h) })
+                    let font = ui.Font { align: align_of(l.align), ..font_of(l.font, line_height_of(l), code_face) }
+                    let _ = v.paint_text(frame.text_of(l), ui.PaintText { at: label_rect(l), color: color_of(l.color), font })
+                }
+                let icons = frame.icons_of(i)
+                for n in 0..icons.len() {
+                    let icon = icons[n]
+                    let id = images.find(frame.path_of(icon), icon, frame.is_dark)
+                    if id.is_none() { continue }
+                    v.stack_ix(n, box_at(icon.at)) { v => v.image("icon", ui.Size { w: icon.at.w, h: icon.at.h }, id) }
                 }
             }
         }
     }
+}
+
+priv fn box_at(at: canvas.Rect) -> ui.Box {
+    ui.Box { w: .Fixed(at.x + at.w), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }
 }

@@ -1,0 +1,53 @@
+namespace quick.input_tests
+
+fn items(count: u64) -> Vec<quick.Item> { [quick.Item { id: "$i", label: "Item $i" } for i in 0..count] }
+
+fn metrics() -> canvas.Metrics { canvas.Metrics { width: 1000.0, height: 700.0 } }
+
+test "typing filters the items and selects the best match" {
+    let input = quick.Input.new("Type", "Nothing", [quick.Item { id: "a", label: "Toggle Side Bar" }, quick.Item { id: "b", label: "Save All" }])
+    assert input.count() == 2
+    input.field.update(.Text("sall"))
+    input.filter()
+    assert input.count() == 1
+    assert (input.item(0) ?? quick.Item { id: "", label: "" }).id == "b"
+    input.field.update(.Text("zz"))
+    input.filter()
+    assert input.count() == 0
+    assert input.item(input.selected) is .None
+}
+
+test "arrows wrap around and pages stop at the ends" {
+    let input = quick.Input.new("", "", items(50))
+    let _ = input.press(.Up)
+    assert input.selected == 49
+    let _ = input.press(.Down)
+    assert input.selected == 0
+    let _ = input.press(.PageDown)
+    assert input.selected == design.QUICK_INPUT_ROWS
+    let _ = input.press(.PageUp)
+    assert input.selected == 0
+    assert !input.press(.Left)
+}
+
+test "the selected row stays visible, and only visible rows are drawn" {
+    let input = quick.Input.new("", "", items(1000))
+    input.select_id("500")
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: metrics() }
+    input.draw(true, mut p)
+    let rows = [t.hit.clone() for t in p.targets if t.hit is .Item { list, .. } && list == quick.ROWS]
+    assert rows.len() == design.QUICK_INPUT_ROWS
+    assert rows.contains(design.Hit.Item { list: quick.ROWS.clone(), index: 500 })
+    input.scroll_by(-100000.0)
+    input.scroll_by(1.0)
+    let top = design.Painter { palette: design.Palette.of(.Dark, false), metrics: metrics() }
+    input.draw(true, mut top)
+    assert top.targets[1].hit == design.Hit.Item { list: quick.ROWS.clone(), index: 1 }
+}
+
+test "an empty list shows its message" {
+    let input = quick.Input.new("", "No matching commands", [])
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: metrics() }
+    input.draw(true, mut p)
+    assert p.frame.labels.any({ l => p.frame.text_of(l) == "No matching commands" })
+}

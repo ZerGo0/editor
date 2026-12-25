@@ -2,32 +2,37 @@ namespace shell
 
 const TICK_MS: i64 = 16
 
-@derive(Copy)
 pub struct Host<S> {
     pub state: S
     pub metrics: canvas.Metrics = canvas.Metrics {}
+    priv screenshot: Option<str> = .None
     priv is_ticking: bool = false
+    priv wakes: u64 = 0
 }
 
-fn Host.receive<S>(mut host: Host<S>, move msg: Msg) -> canvas.Event {
+fn Host.receive<S>(mut host: Host<S>, move msg: Msg) -> Option<canvas.Event> {
     match move msg {
-        .Event { event, metrics } => {
-            host.metrics = metrics
-            event
-        }
+        .Event(event) => .Some(event)
         .Tick => {
             host.is_ticking = false
-            .Tick
+            .Some(.Tick)
         }
-        .Close => .Close
+        .Wake(n) => if n == host.wakes { .Some(.Wake) } else { .None }
+        .Shown => .Some(.Shown)
+        .Close => .Some(.Close)
     }
 }
 
 fn Host.fulfil<S>(mut host: Host<S>, move requests: canvas.Requests, mut cmds: ui.Cmds<Msg>, window: u64) -> Option<canvas.Event> needs { ui.WindowHost } {
     if requests.copy is .Some(content) { let _ = ui.engine.host_clipboard_write(window, content) }
+    if requests.screenshot is .Some(path) { host.screenshot = .Some(path.clone()) }
     if requests.tick && !host.is_ticking {
         host.is_ticking = true
         cmds.after(std.time.millis(TICK_MS), .Tick)
+    }
+    if requests.wake_ms is .Some(delay) {
+        host.wakes += 1
+        cmds.after(std.time.millis(delay.to_i64()), .Wake(host.wakes))
     }
     if requests.quit { cmds.quit() }
     if !requests.paste { return .None }

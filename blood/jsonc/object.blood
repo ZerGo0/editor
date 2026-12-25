@@ -1,0 +1,52 @@
+namespace jsonc
+
+priv struct Member {
+    key: str
+    start: u64
+    value_start: u64
+    value_end: u64
+    comma: Option<u64>
+}
+
+priv struct Object {
+    open: u64
+    members: Vec<Member>
+}
+
+priv fn find_member(object: Object, key: str) -> Option<u64> {
+    let i = object.members.len()
+    while i > 0 {
+        i -= 1
+        if object.members[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn load_object(data: str) -> Option<Object> fails { Problem } {
+    if standard(data).trim().is_empty() { return .None }
+    let value = parse(data)?
+    if !value.is_object() { fail Problem.located(data, first_value(data), "top-level value must be an object") }
+    .Some(scan_object(data))
+}
+
+priv fn scan_object(data: str) -> Object {
+    let open = first_value(data)
+    let members: Vec<Member> = []
+    let p = skip_trivia(data, open + 1)
+    while data.byte(p) != '}' {
+        let start = p
+        let key_end = skip_string(data, p)
+        let key = std.json.decode<str>(data[start..key_end]) ?? ""
+        let colon = skip_trivia(data, key_end)
+        let value_start = skip_trivia(data, colon + 1)
+        let value_end = skip_value(data, value_start)
+        p = skip_trivia(data, value_end)
+        let comma: Option<u64> = .None
+        if data.byte(p) == ',' {
+            comma = .Some(p)
+            p = skip_trivia(data, p + 1)
+        }
+        members.push(Member { key, start, value_start, value_end, comma })
+    }
+    Object { open, members }
+}

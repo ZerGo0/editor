@@ -1,0 +1,31 @@
+namespace settings.schema_tests
+
+fn def_of(key: str) -> settings.Def {
+    let found = [d.clone() for d in settings.defs() if d.key == key]
+    assert found.len() == 1
+    found[0].clone()
+}
+
+test "keys and titles are unique and categories are known" {
+    let keys: Set<str> = Set.new()
+    let titles: Set<str> = Set.new()
+    for d in settings.defs() {
+        assert keys.insert(d.key.clone())
+        assert titles.insert(d.title.clone())
+        assert [c.clone() for c in settings.CATEGORIES if c == d.category].len() == 1
+    }
+    assert keys.len() == 93
+}
+
+test "option labels" {
+    for d in settings.defs() {
+        for c in d.options { assert !d.option_label(c.value).is_empty() }
+    }
+    assert def_of(settings.WORD_WRAP).option_label("wordWrapColumn") == "Wrap at Column"
+    assert def_of(settings.GIT_PULL_MODE).option_label("ff-only") == "Fast-Forward Only"
+    assert def_of(settings.COLOR_THEME).option_label("Dark") == "Dark"
+}
+
+test "templates keep their variables" {
+    assert def_of(settings.GIT_BLAME_STATUS_BAR_TEMPLATE).default == .Text("$${authorName} ($${authorDateAgo})")
+}

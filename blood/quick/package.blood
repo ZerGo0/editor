@@ -1,0 +1,5 @@
+Package {
+    name: "quick"
+    caps: []
+    deps: [Dep { name: "canvas" }, Dep { name: "design" }, Dep { name: "editor" }, Dep { name: "fuzzy" }]
+}

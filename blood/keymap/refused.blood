@@ -1,0 +1,6 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }

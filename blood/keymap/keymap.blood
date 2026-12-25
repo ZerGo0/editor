@@ -1,0 +1,75 @@
+namespace keymap
+
+pub const REMOVE_PREFIX: str = "-"
+
+pub struct Keymap {
+    pub problems: Vec<jsonc.Problem> = []
+    priv bindings: Vec<Binding> = []
+    priv by_chord: Map<Chord, Vec<u64>> = []
+    priv by_first: Map<Stroke, Vec<u64>> = []
+    priv by_command: Map<str, Vec<Chord>> = []
+}
+
+@derive(Eq, Show)
+priv struct EntryProblem {
+    index: u64
+    text: str
+}
+
+pub fn Keymap.new(move defaults: Vec<Binding>, user: [Entry]) -> Keymap {
+    let k = Keymap {}
+    let problems: Vec<EntryProblem> = []
+    build_keymap(mut k, move defaults, user, mut problems)
+    for p in problems { k.problems.push(jsonc.Problem.unlocated(p.text)) }
+    k
+}
+
+priv fn build_keymap(mut k: Keymap, move defaults: Vec<Binding>, user: [Entry], mut problems: Vec<EntryProblem>) {
+    let base = defaults
+    let added: Vec<Binding> = []
+    for i in 0..user.len() {
+        if user[i].command.starts_with(REMOVE_PREFIX) {
+            remove_defaults(mut base, user[i]) catch {
+                Refused { reason } => problems.push(EntryProblem { index: i, text: "entry ${i + 1}: $reason" })
+            }
+            continue
+        }
+        if user[i].key.is_empty() || user[i].command.is_empty() {
+            problems.push(EntryProblem { index: i, text: "entry ${i + 1}: needs a key and a command" })
+            continue
+        }
+        let binding = new_binding(user[i]) catch {
+            Refused { reason } => {
+                problems.push(EntryProblem { index: i, text: "entry ${i + 1}: $reason" })
+                continue
+            }
+        }
+        binding.user = true
+        added.push(binding)
+    }
+    base.append_move(move added)
+    k.bindings = base
+    index_chords(mut k)
+    index_labels(mut k)
+}
+
+priv fn remove_defaults(mut base: Vec<Binding>, e: Entry) fails { Refused } {
+    let chord: Option<Chord> = .None
+    if !e.key.is_empty() { chord = .Some(parse_chord(e.key)?) }
+    let _ = parse_when(e.when)?
+    let id = canonical_id(e.command[REMOVE_PREFIX.len()..].clone())
+    let when = normalize_when(e.when)
+    base.retain { b =>
+        b.command != id
+            || (chord is .Some(wanted) && b.chord != wanted)
+            || (!e.when.is_empty() && normalize_when(b.when.text()) != when)
+    }
+}
+
+priv fn index_chords(mut k: Keymap) {
+    for i in 0..k.bindings.len() {
+        let chord = k.bindings[i].chord
+        k.by_chord.push_entry(chord, i)
+        if chord.second is .Some(_) { k.by_first.push_entry(chord.first, i) }
+    }
+}

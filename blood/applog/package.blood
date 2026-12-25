@@ -1,0 +1,5 @@
+Package {
+    name: "applog"
+    caps: [.Fs, .Clock, .Stdio]
+    test_caps: [.Env]
+}

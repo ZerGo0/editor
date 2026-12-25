@@ -1,0 +1,86 @@
+namespace keymap
+
+const MAX_STROKES: u64 = 2
+const SCAN_CODE_LETTER: str = "key"
+const SCAN_CODE_DIGIT: str = "digit"
+
+priv struct Alias {
+    from: str
+    to: str
+}
+
+priv const KEY_ALIASES: [Alias; 3] = [
+    Alias { from: "esc", to: "escape" },
+    Alias { from: "back", to: "browserback" },
+    Alias { from: "forward", to: "browserforward" },
+]
+
+priv const SCAN_CODES: [Alias; 11] = [
+    Alias { from: "minus", to: "-" },
+    Alias { from: "equal", to: "=" },
+    Alias { from: "bracketleft", to: "[" },
+    Alias { from: "bracketright", to: "]" },
+    Alias { from: "backslash", to: r"\" },
+    Alias { from: "semicolon", to: ";" },
+    Alias { from: "quote", to: "'" },
+    Alias { from: "comma", to: "," },
+    Alias { from: "period", to: "." },
+    Alias { from: "slash", to: "/" },
+    Alias { from: "backquote", to: "`" },
+]
+
+pub fn parse_chord(s: str) -> Chord fails { Refused } {
+    let fields = std.text.split_whitespace(s)
+    if fields.is_empty() { fail Refused { reason: "keymap: empty chord" } }
+    if fields.len() > MAX_STROKES {
+        fail Refused { reason: "keymap: chord ${quoted(s)} has more than $MAX_STROKES strokes" }
+    }
+    let first = parse_stroke(fields[0])?
+    let second: Option<Stroke> = .None
+    if fields.len() == MAX_STROKES { second = .Some(parse_stroke(fields[1])?) }
+    Chord { first, second }
+}
+
+priv fn parse_stroke(s: str) -> Stroke fails { Refused } {
+    let parts = std.text.lower(s).split("+")
+    let last = parts.len() - 1
+    let name = parts[last].clone()
+    for alias in KEY_ALIASES {
+        if alias.from == name { name = alias.to.clone() }
+    }
+    if scan_code_key(name) is .Some(key) { name = key.clone() }
+    let .Some(code) = key_code(name) else {
+        fail Refused { reason: "keymap: unknown key ${quoted(parts[last])} in ${quoted(s)}" }
+    }
+    let mods: u8 = 0
+    for i in 0..last {
+        let .Some(bit) = modifier_bit(parts[i]) else {
+            fail Refused { reason: "keymap: unknown modifier ${quoted(parts[i])} in ${quoted(s)}" }
+        }
+        if mods & bit != 0 { fail Refused { reason: "keymap: duplicate modifier ${quoted(parts[i])} in ${quoted(s)}" } }
+        mods |= bit
+    }
+    Stroke { code, mods }
+}
+
+priv fn modifier_bit(name: str) -> Option<u8> {
+    match name {
+        "cmd" | "meta" | "win" => .Some(CMD)
+        "ctrl" => .Some(CTRL)
+        "alt" | "option" => .Some(ALT)
+        "shift" => .Some(SHIFT)
+        _ => .None
+    }
+}
+
+priv fn scan_code_key(s: str) -> Option<str> {
+    if s.len() < 2 || !s.starts_with("[") || !s.ends_with("]") { return .None }
+    let name = s[1..s.len() - 1].clone()
+    for code in SCAN_CODES {
+        if code.from == name { return .Some(code.to.clone()) }
+    }
+    for prefix in [SCAN_CODE_LETTER, SCAN_CODE_DIGIT] {
+        if name.len() == prefix.len() + 1 && name.starts_with(prefix) { return .Some(name[prefix.len()..].clone()) }
+    }
+    .None
+}

@@ -1,0 +1,106 @@
+namespace keymap
+
+@derive(Eq, Show)
+priv struct Branch {
+    literal: str
+    from_start: bool
+    to_end: bool
+}
+
+// TECHDEBT: Only literals, escaped punctuation, ^, $, | and one (a|b) group per branch compile, which covers the default tables; replace with a std regex engine once std has one.
+@derive(Eq, Show)
+priv struct Pattern {
+    branches: Vec<Branch>
+    ignore_case: bool
+}
+
+const UNSUPPORTED_METACHARACTERS: str = ".*+?[]{}"
+
+priv fn pattern_matches(p: Pattern, text: str) -> bool {
+    let subject = if p.ignore_case { std.text.lower(text) } else { text.clone() }
+    for b in p.branches {
+        let found = if b.from_start && b.to_end {
+            subject == b.literal
+        } else if b.from_start {
+            subject.starts_with(b.literal)
+        } else if b.to_end {
+            subject.ends_with(b.literal)
+        } else {
+            subject.contains(b.literal)
+        }
+        if found { return true }
+    }
+    false
+}
+
+priv struct PatternParser {
+    body: str
+    at: u64 = 0
+}
+
+priv fn compile_pattern(body: str, ignore_case: bool) -> Pattern fails { Refused } {
+    let p = PatternParser { body: if ignore_case { std.text.lower(body) } else { body.clone() } }
+    let branches: Vec<Branch> = []
+    loop {
+        p.parse_branch(mut branches) catch {
+            Refused { .. } => fail Refused { reason: "regex: unsupported pattern /$body/; only literals, ^, $$, | and one (a|b) group are supported" }
+        }
+        if !p.eat('|') { break }
+    }
+    if p.at < p.body.len() { fail Refused { reason: "regex: unsupported pattern /$body/; unexpected )" } }
+    Pattern { branches, ignore_case }
+}
+
+priv fn PatternParser.eat(mut p: PatternParser, c: u8) -> bool {
+    if p.at >= p.body.len() || p.body.byte(p.at) != c { return false }
+    p.at += 1
+    true
+}
+
+priv fn PatternParser.parse_branch(mut p: PatternParser, mut branches: Vec<Branch>) fails { Refused } {
+    let from_start = p.eat('^')
+    let prefix = p.literal()?
+    let literals: Vec<str> = []
+    if p.eat('(') {
+        let alternatives: Vec<str> = []
+        loop {
+            alternatives.push(p.literal()?)
+            if !p.eat('|') { break }
+        }
+        if !p.eat(')') { fail Refused { reason: "group" } }
+        let suffix = p.literal()?
+        for alternative in alternatives { literals.push("$prefix$alternative$suffix") }
+    } else {
+        literals.push(prefix)
+    }
+    let to_end = p.eat('$')
+    if p.at < p.body.len() && p.body.byte(p.at) != '|' && p.body.byte(p.at) != ')' { fail Refused { reason: "syntax" } }
+    for literal in literals { branches.push(Branch { literal: literal.clone(), from_start, to_end }) }
+}
+
+priv fn PatternParser.literal(mut p: PatternParser) -> str fails { Refused } {
+    let out = ""
+    while p.at < p.body.len() {
+        let c = p.body.byte(p.at)
+        if c == '(' || c == ')' || c == '|' || c == '^' || c == '$' { break }
+        if is_metacharacter(c) { fail Refused { reason: "metacharacter" } }
+        if c == '\\' {
+            p.at += 1
+            if p.at >= p.body.len() || is_word_byte(p.body.byte(p.at)) { fail Refused { reason: "escape" } }
+        }
+        let end = p.at + 1
+        while !p.body.is_char_boundary(end) { end += 1 }
+        out.push(p.body[p.at..end])
+        p.at = end
+    }
+    out
+}
+
+priv fn is_metacharacter(c: u8) -> bool {
+    for i in 0..UNSUPPORTED_METACHARACTERS.len() {
+        if UNSUPPORTED_METACHARACTERS.byte(i) == c { return true }
+    }
+    false
+}
+
+priv fn is_word_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }

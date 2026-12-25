@@ -1,0 +1,49 @@
+namespace preferences
+
+const SEPARATOR: str = ", "
+
+fn text_of(value: settings.Value) -> str {
+    match value {
+        .Bool(v) => "$v"
+        .Int(v) => "$v"
+        .Number(v) => "$v"
+        .Text(v) => v.clone()
+        .Ints(v) => std.text.join(["$n" for n in v], SEPARATOR)
+        .List(v) => std.text.join(v, SEPARATOR)
+        .Json(v) => v.clone()
+    }
+}
+
+priv fn parts_of(content: str) -> Vec<str> { [part.trim() for part in content.split(",") if !part.trim().is_empty()] }
+
+priv fn whole_of(content: str) -> Option<i64> {
+    .Some(std.num.parse_i64(content) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    })
+}
+
+fn value_of(kind: settings.Kind, content: str) -> Option<settings.Value> {
+    match kind {
+        .Bool => .None
+        .Int => .Some(.Int(whole_of(content.trim())?))
+        .Number => .Some(.Number(std.num.parse_f64(content.trim()) catch { std.Malformed { .. } => return .None }))
+        .String | .Enum => .Some(.Text(content.clone()))
+        .IntList => {
+            let items: Vec<i64> = []
+            for part in parts_of(content) { items.push(whole_of(part)?) }
+            .Some(.Ints(items))
+        }
+        .StringList => .Some(.List(parts_of(content)))
+        .Json => .Some(.Json(content.clone()))
+    }
+}
+
+fn hint_of(kind: settings.Kind) -> str {
+    match kind {
+        .Int => "Enter a whole number."
+        .Number => "Enter a number."
+        .IntList => "Enter whole numbers, separated by commas."
+        _ => "Enter a valid value."
+    }
+}

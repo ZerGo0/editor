@@ -1,0 +1,50 @@
+namespace shell
+
+const RASTER_SCALE: f32 = 2.0
+const HEX_DIGITS: u64 = 6
+const CHANNELS: u64 = 4
+const ALPHA_CHANNEL: u64 = 3
+const CURRENT_COLOR: str = "currentColor"
+
+struct Images {
+    priv ids: Map<str, ui.ImageId> = Map.new()
+}
+
+fn key_of_icon(path: str, icon: canvas.Icon, is_dark: bool) -> str {
+    if icon.tint is .Some(c) { "$path ${icon.at.w} ${c.rgb} ${c.alpha}" } else { "$path ${icon.at.w} $is_dark" }
+}
+
+fn Images.has(images: Images, key: str) -> bool { images.ids.contains(key.clone()) }
+
+fn Images.find(images: Images, path: str, icon: canvas.Icon, is_dark: bool) -> ui.ImageId {
+    images.ids.lookup(key_of_icon(path, icon, is_dark)) ?? ui.ImageId.none()
+}
+
+priv fn tinted(source: str, tint: Option<canvas.Color>) -> str {
+    let .Some(c) = tint else { return source.clone() }
+    let hex = std.bytes.Bytes.new()
+    hex.push_hex(c.rgb.to_u64(), HEX_DIGITS, .Lower)
+    source.replace(CURRENT_COLOR, "#${(move hex).into_str() catch { std.Malformed { .. } => return source.clone() }}")
+}
+
+priv fn fade(mut pixels: Vec<u8>, alpha: u8) {
+    if alpha == u8.MAX { return }
+    let i = ALPHA_CHANNEL
+    while i < pixels.len() {
+        pixels[i] = (pixels[i].to_u32() * alpha.to_u32() / u8.MAX.to_u32()).to_u8()
+        i += CHANNELS
+    }
+}
+
+fn Images.add(mut images: Images, key: str, icon: canvas.Icon, source: Option<str>, window: u64) needs { ui.WindowHost } {
+    let id = ui.ImageId.none()
+    if source is .Some(svg_text) {
+        let side = (icon.at.w * RASTER_SCALE).to_u64()
+        let picture = svg.render(std.bytes.of_str(tinted(svg_text, icon.tint)).view_of(), side, side) catch {
+            svg.Error.InvalidDimension | svg.Error.LimitExceeded | svg.Error.CanvasTooLarge { .. } => svg.Surface { width: 0, height: 0, pixels: [] }
+        }
+        if icon.tint is .Some(c) { fade(mut picture.pixels, c.alpha) }
+        if picture.width > 0 { id = ui.ImageId { raw: ui.WindowHost.image(window, 0, picture.pixels, picture.width, picture.height).to_u32() } }
+    }
+    images.ids.insert(key.clone(), id)
+}

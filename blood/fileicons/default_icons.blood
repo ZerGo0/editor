@@ -1,0 +1,5 @@
+namespace fileicons
+
+priv const DEFAULT_FILE_ICON: str = "file"
+priv const DEFAULT_FOLDER_ICON: str = "folder"
+priv const ROOT_FOLDER_ICON: str = "folder-root"

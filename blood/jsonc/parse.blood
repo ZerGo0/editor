@@ -1,0 +1,20 @@
+namespace jsonc
+
+pub fn parse(data: str) -> std.json.Value fails { Problem } {
+    std.json.Value.parse(standard(data)) catch { bad => fail syntax_problem(data, bad) }
+}
+
+priv fn syntax_problem(data: str, bad: std.json.Bad) -> Problem {
+    if bad.found is .End { return Problem.located(data, data.len(), "Unexpected end of file.") }
+    let at = std.num.min(bad.at, data.len())
+    let is_broken_string = bad.expected == "str" && bad.found is .Str
+    let is_unclear = at == data.len() || is_broken_string || (data.byte(at) == '"' && bad.found is .Other)
+    let text = if is_unclear { "Invalid JSON." } else { "Unexpected character '${char_at(data, at)}'." }
+    Problem.located(data, at, text)
+}
+
+priv fn char_at(data: str, at: u64) -> str {
+    let end = at + 1
+    while !data.is_char_boundary(end) { end += 1 }
+    data[at..end].clone()
+}

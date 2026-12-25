@@ -3,7 +3,7 @@ namespace canvas
 @derive(Copy, Eq, Show)
 pub struct Color {
     pub rgb: u32
-    pub alpha: f32 = 1.0
+    pub alpha: u8 = 255
 }
 
 @derive(Copy, Eq, Show)
@@ -18,14 +18,34 @@ pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.
 
 pub fn Rect.inset(r: Rect, by: f32) -> Rect { Rect { x: r.x + by, y: r.y + by, w: r.w - 2.0 * by, h: r.h - 2.0 * by } }
 
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+
+pub fn Rect.centered(r: Rect, w: f32, h: f32) -> Rect {
+    Rect { x: std.f32.floor(r.x + (r.w - w) / 2.0), y: std.f32.floor(r.y + (r.h - h) / 2.0), w, h }
+}
+
 @derive(Copy, Eq, Show)
-pub enum Font { Body, Caption, Code }
+pub enum Align { Left, Center, Right }
+
+@derive(Copy, Eq, Show)
+pub enum Weight { Regular, Semibold, Bold }
+
+@derive(Copy, Eq, Show)
+pub struct Font {
+    pub size: f32
+    pub weight: Weight = .Regular
+    pub is_code: bool = false
+}
 
 @derive(Copy, Eq, Show)
 pub struct Fill {
     pub at: Rect
     pub color: Color
-    pub radius: f32
+    pub radius: f32 = 0.0
+    pub border: Color = Color { rgb: 0, alpha: 0 }
+    pub border_width: f32 = 0.0
 }
 
 @derive(Copy, Eq, Show)
@@ -33,6 +53,15 @@ pub struct Label {
     pub at: Rect
     pub color: Color
     pub font: Font
+    pub align: Align
+    pub from: u64
+    pub to: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Icon {
+    pub at: Rect
+    pub tint: Option<Color>
     pub from: u64
     pub to: u64
 }
@@ -42,6 +71,7 @@ pub struct Pane {
     pub at: Rect
     pub first_fill: u64
     pub first_label: u64
+    pub first_icon: u64
 }
 
 pub struct Frame {
@@ -49,31 +79,53 @@ pub struct Frame {
     pub panes: Vec<Pane> = []
     pub fills: Vec<Fill> = []
     pub labels: Vec<Label> = []
+    pub icons: Vec<Icon> = []
     pub caret: Option<Rect> = .None
+    pub title: str = ""
+    pub is_dark: bool = true
+    pub zoom: f32 = 1.0
+}
+
+pub fn Frame.open(mut f: Frame, at: Rect) {
+    f.panes.push(Pane { at, first_fill: f.fills.len(), first_label: f.labels.len(), first_icon: f.icons.len() })
 }
 
 pub fn Frame.pane(mut f: Frame, at: Rect, background: Color) {
-    f.panes.push(Pane { at, first_fill: f.fills.len(), first_label: f.labels.len() })
-    f.fill(Rect { x: 0.0, y: 0.0, w: at.w, h: at.h }, background)
+    f.open(at)
+    f.fill(Rect { x: 0.0, y: 0.0, ..at }, background)
 }
 
 pub fn Frame.fill(mut f: Frame, at: Rect, color: Color, radius: f32 = 0.0) { f.fills.push(Fill { at, color, radius }) }
 
-pub fn Frame.label(mut f: Frame, content: str, at: Rect, color: Color, font: Font) {
+pub fn Frame.label(mut f: Frame, content: str, at: Rect, color: Color, font: Font, align: Align = .Left) {
     if content.is_empty() { return }
     let from = f.content.len()
     f.content.push(content)
-    f.labels.push(Label { at, color, font, from, to: f.content.len() })
+    f.labels.push(Label { at, color, font, align, from, to: f.content.len() })
+}
+
+pub fn Frame.icon(mut f: Frame, path: str, at: Rect, tint: Option<Color>) {
+    let from = f.content.len()
+    f.content.push(path)
+    f.icons.push(Icon { at, tint, from, to: f.content.len() })
+}
+
+priv fn Frame.end_of(f: Frame, pane: u64, next: |Pane| -> u64, all: u64) -> u64 {
+    if pane + 1 < f.panes.len() { next(f.panes[pane + 1]) } else { all }
 }
 
 pub fn Frame.fills_of(f: Frame, pane: u64) -> [Fill] from { f } {
-    let to = if pane + 1 < f.panes.len() { f.panes[pane + 1].first_fill } else { f.fills.len() }
-    f.fills[f.panes[pane].first_fill..to]
+    f.fills[f.panes[pane].first_fill..f.end_of(pane, { p => p.first_fill }, f.fills.len())]
 }
 
 pub fn Frame.labels_of(f: Frame, pane: u64) -> [Label] from { f } {
-    let to = if pane + 1 < f.panes.len() { f.panes[pane + 1].first_label } else { f.labels.len() }
-    f.labels[f.panes[pane].first_label..to]
+    f.labels[f.panes[pane].first_label..f.end_of(pane, { p => p.first_label }, f.labels.len())]
+}
+
+pub fn Frame.icons_of(f: Frame, pane: u64) -> [Icon] from { f } {
+    f.icons[f.panes[pane].first_icon..f.end_of(pane, { p => p.first_icon }, f.icons.len())]
 }
 
 pub fn Frame.text_of(f: Frame, label: Label) -> str from { f } { f.content[label.from..label.to] }
+
+pub fn Frame.path_of(f: Frame, icon: Icon) -> str from { f } { f.content[icon.from..icon.to] }

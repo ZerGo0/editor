@@ -1,0 +1,44 @@
+namespace keymap
+
+const EMPTY_ARRAY: str = "[]"
+const INDENT: str = "\t"
+
+// TECHDEBT: Writes the whole file, so comments in keybindings.json are lost on edits from the UI; edit the array in place once jsonc can edit arrays.
+pub fn write_entries(entries: [Entry]) -> str {
+    if entries.is_empty() { return "$EMPTY_ARRAY\n" }
+    "[\n${rendered_entries(entries)}\n]\n"
+}
+
+priv fn rendered_entries(entries: [Entry]) -> str {
+    let out = ""
+    for i in 0..entries.len() {
+        if i > 0 { out.push(",\n") }
+        out.push(INDENT)
+        out.push(rendered_entry(entries[i]).replace("\n", "\n$INDENT"))
+    }
+    out
+}
+
+priv fn rendered_entry(e: Entry) -> str {
+    let compact = "{\"key\":${quoted(e.key)},\"command\":${quoted(e.command)}"
+    if !e.when.is_empty() { compact.push(",\"when\":${quoted(e.when)}") }
+    if !e.args.is_empty() { compact.push(",\"args\":${e.args}") }
+    compact.push("}")
+    let pretty = std.json.format_pretty_with(compact, std.json.PrettyOptions { indent: 1 }) catch {
+        std.json.Bad { .. } => return compact
+    }
+    tab_indented(pretty)
+}
+
+priv fn tab_indented(pretty: str) -> str {
+    let lines = pretty.split("\n")
+    for line in mut lines {
+        let text = std.text.trim_start(line)
+        let depth = line.len() - text.len()
+        let indented = ""
+        for _ in 0..depth { indented.push(INDENT) }
+        indented.push(text)
+        line = indented
+    }
+    std.text.join(lines, "\n")
+}

@@ -1,0 +1,30 @@
+namespace command
+
+test "a sequence id round trips" {
+    let ids: Vec<str> = ["a", "b.c", "d"]
+    assert parse_sequence_id(sequence_id(ids)) == .Some(ids)
+    for id in ["a", "runCommands", "runCommands:", "runCommands:{}"] { assert parse_sequence_id(id) is .None }
+}
+
+test "a sequence plans in order and reports an unknown command once" {
+    let r = Registry.new()
+    r.add([Command { id: "first", title: "First" }, Command { id: "second", title: "Second" }])?
+    let id = sequence_id(["first", "missing", "second", "missing"])
+    let once = r.plan(id) ?? RunPlan { ids: [], unknown: [] }
+    let again = r.plan(id) ?? RunPlan { ids: [], unknown: [] }
+    assert once.ids == ["first", "second"]
+    assert again.ids == once.ids
+    assert once.unknown == ["missing"]
+    assert again.unknown.is_empty()
+}
+
+test "a sequence nests and has a title" {
+    let r = Registry.new()
+    r.add([Command { id: "a", title: "A" }])?
+    let inner = sequence_id(["a", "a"])
+    let plan = r.plan(sequence_id([inner.clone(), "a"])) ?? RunPlan { ids: [], unknown: [] }
+    assert plan.ids.len() == 3
+    let found = r.get(sequence_id(["a", "b"])) ?? Command { id: "", title: "" }
+    assert found.title == "Run a, b"
+    assert r.plan("missing") is .None
+}

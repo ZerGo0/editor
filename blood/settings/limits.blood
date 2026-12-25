@@ -1,0 +1,23 @@
+namespace settings
+
+priv const DEFAULT_FONT_SIZE: i64 = 16
+priv const MIN_FONT_SIZE: i64 = 6
+priv const MAX_FONT_SIZE: i64 = 72
+priv const DEFAULT_LINE_HEIGHT: f64 = 1.5
+priv const MIN_LINE_HEIGHT: f64 = 1.0
+priv const MAX_LINE_HEIGHT: f64 = 3.0
+priv const DEFAULT_TAB_SIZE: i64 = 4
+priv const MAX_TAB_SIZE: i64 = 16
+priv const DEFAULT_WRAP_COLUMN: i64 = 80
+priv const MIN_WRAP_COLUMN: i64 = 1
+priv const MAX_WRAP_COLUMN: i64 = 1000
+priv const DEFAULT_AUTO_SAVE_DELAY: i64 = 1000
+priv const MIN_AUTO_SAVE_DELAY: i64 = 100
+priv const MAX_AUTO_SAVE_DELAY: i64 = 60000
+priv const MAX_ZOOM_LEVEL: i64 = 8
+priv const MAX_AUTO_FETCH_MINUTES: i64 = 1440
+priv const MIN_SHORT_HASH_LENGTH: i64 = 7
+priv const MAX_SHORT_HASH_LENGTH: i64 = 40
+priv const DEFAULT_LOG_PAGE_SIZE: i64 = 300
+priv const MIN_LOG_PAGE_SIZE: i64 = 50
+priv const MAX_LOG_PAGE_SIZE: i64 = 5000

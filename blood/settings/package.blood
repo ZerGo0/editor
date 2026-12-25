@@ -1,0 +1,4 @@
+Package {
+    name: "settings"
+    deps: [Dep { name: "jsonc" }]
+}

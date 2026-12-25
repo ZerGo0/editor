@@ -1,0 +1,28 @@
+namespace session
+
+const MAX_RECENT: u64 = 20
+const MAX_RECENT_FILES: u64 = 50
+
+pub fn Store.add_recent(mut store: Store, root: str) {
+    push_front(mut store.state.recent, root, MAX_RECENT)
+}
+
+pub fn Store.remove_recent(mut store: Store, root: str) {
+    store.state.recent.retain { item => item != root }
+}
+
+pub fn Store.add_recent_file(mut store: Store, path: str) {
+    push_front(mut store.state.recent_files, path, MAX_RECENT_FILES)
+}
+
+pub fn Store.remove_recent_file(mut store: Store, path: str) {
+    store.state.recent_files.retain { item => item != path }
+}
+
+priv fn push_front(mut list: Vec<str>, item: str, limit: u64) {
+    let out: Vec<str> = [item.clone()]
+    for other in list {
+        if other != item && out.len() < limit { out.push(other.clone()) }
+    }
+    list = out
+}

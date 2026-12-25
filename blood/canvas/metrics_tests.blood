@@ -1,0 +1,22 @@
+namespace canvas.metrics_tests
+
+const BODY: canvas.Font = canvas.Font { size: 10.0 }
+
+fn metrics() -> canvas.Metrics { canvas.Metrics { code_letter: 0.6, letters: [0.5; 95] } }
+
+test "a text that is too wide ends with an ellipsis" {
+    assert metrics().fit("abcdef", BODY, 30.0) == "abcdef"
+    assert metrics().fit("abcdefgh", BODY, 36.0) == "abcde…"
+    assert metrics().fit("abc", BODY, 0.0) == "…"
+}
+
+test "words wrap at the width and at line breaks" {
+    assert metrics().wrap("one two three", BODY, 40.0) == ["one two", "three"]
+    assert metrics().wrap("one\ntwo", BODY, 100.0) == ["one", "two"]
+    assert metrics().wrap("a-very-long-word b", BODY, 20.0) == ["a-very-long-word", "b"]
+}
+
+test "code text uses the width of the code font" {
+    let width = metrics().width_of("iiii", canvas.Font { size: 10.0, is_code: true })
+    assert std.num.max(width, 24.0) - std.num.min(width, 24.0) < 0.01
+}

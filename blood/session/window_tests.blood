@@ -1,0 +1,49 @@
+namespace session
+
+priv fn state_at(x: i64, width: i64) -> session.WindowState {
+    session.WindowState { bounds: session.Rect { x, y: 10, width, height: 600 } }
+}
+
+test "the active window wins unless it is full screen" {
+    let states: Map<str, session.WindowState> = Map.new()
+    states.insert(session.project_state_key("/b"), state_at(1, 0))
+    states.insert(session.project_state_key("/c"), state_at(3, 800))
+    let recent: Vec<str> = ["/a", "/b", "/c"]
+    assert session.last_window_state(.Some(state_at(5, 700)), recent, states) == .Some(state_at(5, 700))
+    let full = session.WindowState { full_screen: true, ..state_at(5, 700) }
+    assert session.last_window_state(.Some(full), recent, states) == .Some(state_at(3, 800))
+    assert session.last_window_state(.None, [], states) == .None
+}
+
+const GO_STATES: str = """
+    {
+      "project:/a": {
+        "x": 0,
+        "y": 25,
+        "width": 800,
+        "height": 600,
+        "maximized": true
+      },
+      "project:/b": {
+        "x": -5,
+        "y": 1,
+        "width": 2,
+        "height": 3,
+        "pixelWidth": 4
+      }
+    }
+    """
+
+test "the window state file is read and written as Go does" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("window-state.json")?
+        assert session.load_window_states(path)?.len() == 0
+        std.sys.Fs.write(path, std.bytes.of_str(GO_STATES.trim()))?
+        let states = session.load_window_states(path)?
+        assert states.len() == 2
+        session.save_window_states(path, states)?
+        assert std.sys.Fs.read_text(path)? == GO_STATES.trim()
+    }
+}

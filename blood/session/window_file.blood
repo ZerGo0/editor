@@ -1,0 +1,69 @@
+namespace session
+
+pub fn load_window_states(path: str) -> Map<str, WindowState> needs { std.sys.Fs } fails { LoadError } {
+    let bytes = std.sys.Fs.read(path) catch {
+        e => {
+            if e.kind == .NotFound { return Map.new() }
+            fail LoadError.Io(e)
+        }
+    }
+    let value = std.json.Value.parse_bytes(bytes.view_of()) catch { e => fail LoadError.Json(e) }
+    states_of(value) catch { e => fail LoadError.Shape(e) }
+}
+
+priv fn states_of(value: std.json.Value) -> Map<str, WindowState> fails { Invalid } {
+    let states: Map<str, WindowState> = Map.new()
+    let entries = object_of(value, "window states")?
+    for key in entries.keys_view() {
+        states.insert(key.clone(), window_state_of(entries.get(key) ?? .Null)?)
+    }
+    states
+}
+
+pub fn save_window_states(path: str, states: Map<str, WindowState>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let keys: Vec<str> = []
+    for key in states.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    let entries: Map<str, std.json.Value> = Map.new()
+    for key in keys {
+        if states.lookup(key) is .Some(state) { put(mut entries, key, window_state_value(state)) }
+    }
+    let text = object_value(entries).encode()
+    let pretty = std.json.format_pretty(text) catch { std.json.Bad { .. } => text.clone() }
+    std.sys.Fs.write_durable(path, std.bytes.of_str(pretty).view_of(), .Ordered)?
+}
+
+priv fn window_state_of(value: std.json.Value) -> WindowState fails { Invalid } {
+    let fields = object_of(value, "window state")?
+    WindowState {
+        bounds: Rect {
+            x: take_i64(mut fields, "x")?
+            y: take_i64(mut fields, "y")?
+            width: take_i64(mut fields, "width")?
+            height: take_i64(mut fields, "height")?
+        }
+        maximized: take_bool(mut fields, "maximized")?
+        full_screen: take_bool(mut fields, "fullScreen")?
+        pixels: Rect {
+            x: take_i64(mut fields, "pixelX")?
+            y: take_i64(mut fields, "pixelY")?
+            width: take_i64(mut fields, "pixelWidth")?
+            height: take_i64(mut fields, "pixelHeight")?
+        }
+    }
+}
+
+priv fn window_state_value(state: WindowState) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    put(mut fields, "x", std.json.Value.from_i64(state.bounds.x))
+    put(mut fields, "y", std.json.Value.from_i64(state.bounds.y))
+    put(mut fields, "width", std.json.Value.from_i64(state.bounds.width))
+    put(mut fields, "height", std.json.Value.from_i64(state.bounds.height))
+    put_bool(mut fields, "maximized", state.maximized)
+    put_bool(mut fields, "fullScreen", state.full_screen)
+    put_i64(mut fields, "pixelX", state.pixels.x)
+    put_i64(mut fields, "pixelY", state.pixels.y)
+    put_i64(mut fields, "pixelWidth", state.pixels.width)
+    put_i64(mut fields, "pixelHeight", state.pixels.height)
+    object_value(fields)
+}

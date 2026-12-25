@@ -1,0 +1,94 @@
+namespace session
+
+pub struct Group {
+    pub tabs: Vec<Tab> = []
+    pub active: i64 = 0
+    pub back: Vec<Location> = []
+    pub forward: Vec<Location> = []
+    pub recent: Vec<str> = []
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+pub struct Node {
+    pub group: Option<Group> = .None
+    pub vertical: bool = false
+    pub percent: f64 = 0.0
+    pub first: Option<Box<Node>> = .None
+    pub second: Option<Box<Node>> = .None
+    pub extra: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn group_of(value: std.json.Value) -> Group fails { Invalid } {
+    let fields = object_of(value, "group")?
+    let tabs: Vec<Tab> = []
+    for tab in take_list(mut fields, "tabs")? {
+        tabs.push(tab_of(tab)?)
+    }
+    Group {
+        tabs
+        active: take_i64(mut fields, "active")?
+        back: take_locations(mut fields, "back")?
+        forward: take_locations(mut fields, "forward")?
+        recent: take_strings(mut fields, "recent")?
+        extra: fields
+    }
+}
+
+priv fn take_locations(mut fields: Map<str, std.json.Value>, key: str) -> Vec<Location> fails { Invalid } {
+    let out: Vec<Location> = []
+    for item in take_list(mut fields, key)? {
+        out.push(location_of(item)?)
+    }
+    out
+}
+
+priv fn group_value(group: Group) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    let tabs: Vec<std.json.Value> = []
+    for tab in group.tabs { tabs.push(tab_value(tab)) }
+    put(mut fields, "tabs", list_value(move tabs))
+    put(mut fields, "active", std.json.Value.from_i64(group.active))
+    put_locations(mut fields, "back", group.back)
+    put_locations(mut fields, "forward", group.forward)
+    put_strings(mut fields, "recent", group.recent)
+    put_extra(mut fields, group.extra)
+    object_value(fields)
+}
+
+priv fn put_locations(mut fields: Map<str, std.json.Value>, key: str, locations: Vec<Location>) {
+    let items: Vec<std.json.Value> = []
+    for location in locations { items.push(location_value(location)) }
+    put_list(mut fields, key, move items)
+}
+
+priv fn node_of(value: std.json.Value) -> Node fails { Invalid } {
+    let fields = object_of(value, "layout")?
+    let group: Option<Group> = .None
+    let raw_group = take(mut fields, "group")
+    if !raw_group.is_null() { group = .Some(group_of(raw_group)?) }
+    Node {
+        group
+        vertical: take_bool(mut fields, "vertical")?
+        percent: take_f64(mut fields, "percent")?
+        first: take_child(mut fields, "first")?
+        second: take_child(mut fields, "second")?
+        extra: fields
+    }
+}
+
+priv fn take_child(mut fields: Map<str, std.json.Value>, key: str) -> Option<Box<Node>> fails { Invalid } {
+    let value = take(mut fields, key)
+    if value.is_null() { return .None }
+    .Some(Box.new(node_of(value)?))
+}
+
+priv fn node_value(node: Node) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    if node.group is .Some(group) { put(mut fields, "group", group_value(group)) }
+    put_bool(mut fields, "vertical", node.vertical)
+    put_f64(mut fields, "percent", node.percent)
+    if node.first is .Some(first) { put(mut fields, "first", node_value(first.view())) }
+    if node.second is .Some(second) { put(mut fields, "second", node_value(second.view())) }
+    put_extra(mut fields, node.extra)
+    object_value(fields)
+}

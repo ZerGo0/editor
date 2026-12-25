@@ -3,6 +3,8 @@ namespace bench
 const LINE_COUNTS: [u64; 2] = [1000, 1000000]
 const SAMPLES: u64 = 400
 const OPEN_SAMPLES: u64 = 7
+const START_SAMPLES: u64 = 40
+const START_FILES: u64 = 200
 const WIDTH: f32 = 1600.0
 const HEIGHT: f32 = 1000.0
 const CARETS: u64 = 100
@@ -36,14 +38,14 @@ fn report(name: str, move samples: Vec<u64>) needs { std.sys.Stdio } fails { std
     std.sys.Stdio.write_out("  $name: median ${micros_at(samples, 50)} us, p95 ${micros_at(samples, 95)} us, max ${micros_at(samples, 100)} us\n")?
 }
 
-fn handle(mut h: shell.Headless<app.App>, input: ui.Input) needs { std.sys.Fs } {
+fn handle(mut h: shell.Headless<app.App>, input: ui.Input) needs { std.sys.Fs, std.sys.Clock } {
     let requests = canvas.Requests {}
     for event in h.input(input, app.view) {
         h.session.host.state.update(event, h.session.host.metrics, mut requests)
     }
 }
 
-fn time_inputs(mut h: shell.Headless<app.App>, name: str, inputs: [ui.Input]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn time_inputs(mut h: shell.Headless<app.App>, name: str, inputs: [ui.Input]) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let samples: Vec<u64> = []
     for i in 0..SAMPLES {
         let start = std.perf.now_ns()
@@ -64,7 +66,7 @@ fn place_carets(mut h: shell.Headless<app.App>, first_line: u64, count: u64) {
     h.session.host.state.files[0].editor.document.select(move carets, 0)
 }
 
-fn finish_colors(mut h: shell.Headless<app.App>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn finish_colors(mut h: shell.Headless<app.App>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let samples: Vec<u64> = []
     let requests = canvas.Requests { tick: true }
     while requests.tick {
@@ -77,22 +79,55 @@ fn finish_colors(mut h: shell.Headless<app.App>) needs { std.sys.Fs, std.sys.Std
     report("one color tick", move samples)?
 }
 
-fn run(dir: str, lines: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let path = std.path.join(dir, "file.go")
+fn open_app(dir: str) -> app.App needs { std.sys.Fs } {
+    let state = app.App.new(app.Paths.in(std.path.join(dir, "data")))
+    let _ = state.open_folder(std.path.join(dir, "work"))
+    state
+}
+
+fn window() -> canvas.Metrics { canvas.Metrics { width: WIDTH, height: HEIGHT } }
+
+fn run_app(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("the app with a folder of $START_FILES files\n")?
+    let samples: Vec<u64> = []
+    for _ in 0..START_SAMPLES {
+        let start = std.perf.now_ns()
+        let state = open_app(dir)
+        let _ = app.view(state, window())
+        samples.push(std.perf.now_ns() - start)
+    }
+    report("start without the window: settings, keys, session, folder, first frame", move samples)?
+    let h = shell.Headless.open(open_app(dir), WIDTH, HEIGHT)
+    h.step(app.view)
+    let requests = canvas.Requests {}
+    let palette: Vec<u64> = []
+    for _ in 0..START_SAMPLES {
+        let start = std.perf.now_ns()
+        let _ = h.session.host.state.run("workbench.action.showCommands", h.session.host.metrics, mut requests)
+        h.step(app.view)
+        palette.push(std.perf.now_ns() - start)
+    }
+    report("open the command palette", move palette)?
+    time_inputs(mut h, "filter the command palette: type or delete a letter", [.Commit { text: "e" }, .Key { key: .Backspace }])?
+    time_inputs(mut h, "arrow down in the command palette", [.Key { key: .Down }])?
+}
+
+fn run(dir: str, lines: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "work/file.go")
     let bytes = source(lines)
     std.sys.Stdio.write_out("$lines lines, ${bytes.len()} bytes\n")?
     std.sys.Fs.write(path, bytes)?
     let samples: Vec<u64> = []
     for _ in 0..OPEN_SAMPLES {
-        let state = app.App.open(dir)?
+        let state = open_app(dir)
         let start = std.perf.now_ns()
         state.open_file(path)
-        let _ = app.view(state, canvas.Metrics { width: WIDTH, height: HEIGHT, cell: 10.0 })
+        let _ = app.view(state, window())
         samples.push(std.perf.now_ns() - start)
     }
     report("open file and describe the first frame", move samples)?
 
-    let state = app.App.open(dir)?
+    let state = open_app(dir)
     state.open_file(path)
     let h = shell.Headless.open(move state, WIDTH, HEIGHT)
     h.step(app.view)
@@ -120,6 +155,9 @@ pub fn main() fails { std.sys.IoError } {
     provide { ui.WindowHost, std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
+        std.sys.Fs.make_dir_all(dir.join("work")?)?
+        for i in 0..START_FILES { std.sys.Fs.write(dir.join("work/start$i.go")?, source(BLOCK.len()))? }
+        run_app(dir.path())?
         for lines in LINE_COUNTS { run(dir.path(), lines)? }
     }
 }

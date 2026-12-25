@@ -1,0 +1,231 @@
+namespace settings.store_tests
+
+const READ_ONLY_MODE: u32 = 0o400
+
+fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, content)?
+}
+
+fn set_error(mut store: settings.Store, scope: settings.Scope, key: str, value: settings.Value) -> Option<settings.Error> needs { std.sys.Fs } {
+    store.set(scope, key, value) catch { e => return .Some(e) }
+    .None
+}
+
+fn reset_error(mut store: settings.Store, scope: settings.Scope, key: str) -> Option<settings.Error> needs { std.sys.Fs } {
+    store.reset(scope, key) catch { e => return .Some(e) }
+    .None
+}
+
+fn problem(text: str, line: u64, column: u64) -> jsonc.Problem {
+    jsonc.Problem { text: text.clone(), at: .Some(jsonc.Position { line, column }) }
+}
+
+test "a missing file gives the defaults" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = settings.Store.open(dir.join("missing.json")?)
+        assert store.int(settings.FONT_SIZE) == 16
+        assert store.number(settings.LINE_HEIGHT) == 1.5
+        assert store.bool(settings.FOLDING)
+        assert store.str(settings.WORD_WRAP) == "off"
+        assert store.ints(settings.RULERS).len() == 0
+        assert store.list(settings.EXCLUDE) == ["**/.git", "**/.DS_Store"]
+        assert store.json(settings.ISSUE_QUERIES) == ""
+        assert store.json(settings.UNICODE_ALLOWED_LOCALE) == "{\"_os\": true, \"_vscode\": true}"
+        assert !store.is_set(.User, settings.FONT_SIZE)
+        assert store.problems(.User).len() == 0
+        assert !store.is_broken(.User)
+    }
+}
+
+test "a raw JSON setting keeps its text" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        put(path, "{\"githubIssues.queries\": [{\"label\": \"Mine\", \"query\": \"is:open\"}]}")?
+        let store = settings.Store.open(path)
+        assert store.problems(.User).len() == 0
+        assert store.json(settings.ISSUE_QUERIES) == "[{\"label\": \"Mine\", \"query\": \"is:open\"}]"
+        assert store.json(settings.GIT_AUTO_FETCH) == ""
+    }
+}
+
+test "folder values override user values and reset falls back" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let user_path = dir.join("settings.json")?
+        let folder_path = settings.folder_file(dir.join("project")?)
+        assert folder_path == dir.join("project/.editor/settings.json")?
+        put(user_path, "{\"editor.tabSize\": 8, \"editor.folding\": false}")?
+        let store = settings.Store.open(user_path)
+        assert !store.has_folder()
+        assert set_error(mut store, .Folder, settings.TAB_SIZE, .Int(1)) == .Some(.NoFolder)
+        store.open_folder(folder_path)
+        assert store.int(settings.TAB_SIZE) == 8
+        assert !store.bool(settings.FOLDING)
+        assert !store.is_set(.Folder, settings.TAB_SIZE)
+        store.set(.Folder, settings.TAB_SIZE, .Int(2))?
+        assert store.int(settings.TAB_SIZE) == 2
+        assert store.is_set(.Folder, settings.TAB_SIZE)
+        assert std.sys.Fs.read_text(folder_path)? == "{\n\t\"editor.tabSize\": 2\n}\n"
+        assert std.sys.Fs.read_text(user_path)? == "{\"editor.tabSize\": 8, \"editor.folding\": false}"
+        store.reset(.Folder, settings.TAB_SIZE)?
+        assert store.int(settings.TAB_SIZE) == 8
+        store.set(.Folder, settings.TAB_SIZE, .Int(3))?
+    }
+}
+
+test "folder settings refuse app-wide keys" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("folder.json")?
+        put(path, "{\"window.zoomLevel\": 3, \"editor.tabSize\": 3}")?
+        let store = settings.Store.open(dir.join("user.json")?)
+        store.open_folder(path)
+        assert store.int(settings.ZOOM_LEVEL) == 0
+        assert store.int(settings.TAB_SIZE) == 3
+        assert store.problems(.Folder) == [problem("window.zoomLevel: applies to all windows; set it in the user settings.", 0, 1)]
+        assert set_error(mut store, .Folder, settings.ZOOM_LEVEL, .Int(1)) == .Some(.AppWide("window.zoomLevel"))
+    }
+}
+
+test "bad values are reported with their place and the file is kept" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        let content = "{\n  // note\n  \"editor.tabSize\": \"wide\",\n  \"editor.nope\": 1,\n  \"editor.fontSize\": 14.5\n}"
+        put(path, content)?
+        let store = settings.Store.open(path)
+        assert !store.is_broken(.User)
+        assert store.problems(.User) == [
+            problem("editor.fontSize: must be a whole number.", 4, 2)
+            problem("editor.nope: unknown setting.", 3, 2)
+            problem("editor.tabSize: expected a number, but found a string.", 2, 2)
+        ]
+        assert store.int(settings.TAB_SIZE) == 4
+        store.set(.User, settings.FOLDING, .Bool(false))?
+        assert std.sys.Fs.read_text(path)? == "{\n  // note\n  \"editor.tabSize\": \"wide\",\n  \"editor.nope\": 1,\n  \"editor.fontSize\": 14.5,\n  \"editor.folding\": false\n}"
+    }
+}
+
+test "values are clamped and converted by kind" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        put(path, "{\"editor.fontSize\": 500, \"editor.lineHeight\": 0.2, \"editor.unicodeHighlight.nonBasicASCII\": true, \"editor.rulers\": [80, 1.5], \"files.exclude\": [1], \"editor.wordWrap\": \"maybe\"}")?
+        let store = settings.Store.open(path)
+        assert store.int(settings.FONT_SIZE) == 72
+        assert store.number(settings.LINE_HEIGHT) == 1.0
+        assert store.str(settings.UNICODE_NON_BASIC_ASCII) == "true"
+        assert [p.text.clone() for p in store.problems(.User)] == [
+            "editor.rulers: expected a whole number, but found 1.5."
+            "editor.wordWrap: must be one of off, on, wordWrapColumn, bounded."
+            "files.exclude: expected a string, but found a number."
+        ]
+    }
+}
+
+test "set and reset keep comments for every value shape" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("new/settings.json")?
+        let store = settings.Store.open(path)
+        store.reset(.User, settings.FONT_SIZE)?
+        assert !std.sys.Fs.exists(path)?
+        store.set(.User, settings.RULERS, .Ints([80, 120]))?
+        store.set(.User, settings.EXCLUDE, .List(["a\"b"]))?
+        store.set(.User, settings.LINE_HEIGHT, .Number(2.0))?
+        store.set(.User, settings.FONT_FAMILY, .Text("Menlo"))?
+        store.set(.User, settings.ISSUE_QUERIES, .Json("[ {\"label\": \"x\"} ]"))?
+        assert store.ints(settings.RULERS) == [80, 120]
+        assert store.list(settings.EXCLUDE) == ["a\"b"]
+        assert store.number(settings.LINE_HEIGHT) == 2.0
+        assert store.str(settings.FONT_FAMILY) == "Menlo"
+        assert store.json(settings.ISSUE_QUERIES) == "[{\"label\":\"x\"}]"
+        put(path, "{\n  // mine\n  \"editor.fontSize\": 14 // small\n}\n")?
+        store.set(.User, settings.FONT_SIZE, .Int(18))?
+        assert std.sys.Fs.read_text(path)? == "{\n  // mine\n  \"editor.fontSize\": 18 // small\n}\n"
+        store.reset(.User, settings.FONT_SIZE)?
+        assert std.sys.Fs.read_text(path)? == "{\n  // mine\n}\n"
+    }
+}
+
+test "set refuses unknown keys and wrong values" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        let store = settings.Store.open(path)
+        assert set_error(mut store, .User, "editor.nope", .Int(1)) == .Some(.UnknownSetting("editor.nope"))
+        assert set_error(mut store, .User, settings.TAB_SIZE, .Text("x")) == .Some(.Invalid { key: "editor.tabSize", reason: "expected a number, but found a string" })
+        assert set_error(mut store, .User, settings.ISSUE_QUERIES, .Json("{")) == .Some(.Invalid { key: "githubIssues.queries", reason: "must be valid JSON" })
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+fn check_unparsable(path: str, content: str, message: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    put(path, content)?
+    let store = settings.Store.open(path)
+    assert store.is_broken(.User)
+    assert store.int(settings.FONT_SIZE) == 16
+    let want: Option<settings.Error> = .Some(.Unparsable("$path: $message"))
+    assert set_error(mut store, .User, settings.FONT_SIZE, .Int(20)) == want
+    assert reset_error(mut store, .User, settings.FONT_SIZE) == want
+    assert std.sys.Fs.read_text(path)? == content
+}
+
+test "a file that cannot be parsed is never overwritten" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        check_unparsable(path, "{\n  \"editor.fontSize\": 14,\n  \"editor.tabSize\" 2\n}", "line 3: Unexpected character '2'.")?
+        check_unparsable(path, "{\n  \"editor.fontSize\": 14", "line 2: Unexpected end of file.")?
+        check_unparsable(path, "[1]", "line 1: top-level value must be an object")?
+        assert settings.Store.open(path).problems(.User) == [problem("Expected an object, but found a list.", 0, 0)]
+    }
+}
+
+test "a read-only file is kept and reported" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, READ_ONLY_MODE)?
+        std.sys.Fs.write_all(fd, "{}") catch { _ => assert false }
+        std.sys.Fs.close(move fd)?
+        let store = settings.Store.open(path)
+        assert set_error(mut store, .User, settings.FONT_SIZE, .Int(20)) == .Some(.ReadOnly(path.clone()))
+        assert std.sys.Fs.read_text(path)? == "{}"
+        assert store.int(settings.FONT_SIZE) == 16
+    }
+}
+
+layer FullDisk.Fs: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Denied, path: "full" }
+    }
+    ..
+}
+
+test "a failed write keeps the old file and reports the error" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("settings.json")?
+        put(path, "{}")?
+        let store = settings.Store.open(path)
+        provide { FullDisk.Fs } {
+            assert set_error(mut store, .User, settings.FONT_SIZE, .Int(20)) is .Some(.Io(_))
+        }
+        assert std.sys.Fs.read_text(path)? == "{}"
+        assert std.sys.Fs.list(dir.join(".")?)?.len() == 1
+    }
+}

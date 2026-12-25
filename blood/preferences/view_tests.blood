@@ -1,0 +1,77 @@
+namespace preferences.view_tests
+
+fn metrics() -> canvas.Metrics { canvas.Metrics { width: 1000.0, height: 700.0 } }
+
+fn draw(v: preferences.View, store: settings.Store) -> design.Painter {
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: metrics() }
+    p.open(canvas.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 700.0 }, p.palette.layer.editor)
+    v.draw(store, true, { key => key != settings.WORD_WRAP }, mut p)
+    p
+}
+
+fn shows(p: design.Painter, content: str) -> bool { p.frame.labels.any({ l => p.frame.text_of(l) == content }) }
+
+fn search(mut v: preferences.View, content: str) {
+    v.type_in(.Text(content.clone()))
+}
+
+fn defaults() -> settings.Store needs { std.sys.Fs } { settings.Store.open("/no/such/settings.json") }
+
+test "search finds settings by key, title and description" {
+    provide { std.sys.Host } {
+        let store = defaults()
+        let v = preferences.View.new()
+        search(mut v, "word wrap column")
+        let p = draw(v, store)
+        assert shows(p, "Word Wrap Column")
+        assert !shows(p, "Font Size")
+        search(mut v, " zzz")
+        assert shows(draw(v, store), "No settings found")
+    }
+}
+
+test "a switch, a choice and a number give their change" {
+    provide { std.sys.Host } {
+        let store = defaults()
+        let v = preferences.View.new()
+        search(mut v, settings.LINE_HIGHLIGHT)
+        assert v.choose(0, store) == .Some(.Set { key: settings.LINE_HIGHLIGHT.clone(), value: .Bool(false) })
+        let v = preferences.View.new()
+        search(mut v, settings.LINE_NUMBERS)
+        assert v.choose(0, store) == .Some(.Choose(settings.LINE_NUMBERS.clone()))
+        let v = preferences.View.new()
+        search(mut v, settings.FONT_SIZE)
+        assert v.choose(0, store) is .None
+        assert v.focus == .Value
+        v.type_in(.Text("big"))
+        assert v.accept(store) is .None
+        assert !v.error.is_empty()
+        let requests = canvas.Requests {}
+        assert v.run("editor.action.selectAll", mut requests)
+        v.type_in(.Text("18"))
+        assert v.accept(store) == .Some(.Set { key: settings.FONT_SIZE.clone(), value: .Int(18) })
+    }
+}
+
+test "a setting without an effect says so" {
+    provide { std.sys.Host } {
+        let store = defaults()
+        let v = preferences.View.new()
+        search(mut v, settings.WORD_WRAP)
+        assert shows(draw(v, store), "This setting has no effect in this app yet.")
+    }
+}
+
+test "arrows move from the search to the list and back" {
+    provide { std.sys.Host } {
+        let store = defaults()
+        let v = preferences.View.new()
+        v.move_by(true, store, metrics(), 1000.0, 700.0)
+        assert v.focus == .List
+        for _ in 0..200u64 { v.move_by(true, store, metrics(), 1000.0, 700.0) }
+        let defs = store.defs()
+        assert shows(draw(v, store), defs[defs.len() - 1].title)
+        for _ in 0..200u64 { v.move_by(false, store, metrics(), 1000.0, 700.0) }
+        assert v.focus == .Search
+    }
+}

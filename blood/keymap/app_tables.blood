@@ -1,0 +1,73 @@
+namespace keymap
+
+priv const JETBRAINS_MACOS: [Entry; 5] = [
+    Entry { key: "cmd+shift+o", command: "workbench.action.quickOpen" },
+    Entry { key: "cmd+shift+r", command: "workbench.action.replaceInFiles" },
+    Entry { key: "cmd+e", command: "workbench.action.showRecentFiles" },
+    Entry { key: "alt+f7", command: "references-view.findReferences" },
+    Entry { key: "cmd+shift+f12", command: "workbench.action.maximizeEditorHideSidebar", when: "!editorTextFocus" },
+]
+
+priv const APP_MACOS: [Entry; 8] = [
+    Entry { key: "enter", command: "editor.newline" },
+    Entry { key: "shift+enter", command: "editor.newline" },
+    Entry { key: "cmd+shift+a", command: "workbench.action.findAction" },
+    Entry { key: "cmd+shift+v", command: "markdown.showPreview" },
+    Entry { key: "cmd+k v", command: "markdown.showPreviewToSide" },
+    Entry { key: "cmd+k cmd+p", command: "workbench.action.showAllEditors" },
+    Entry { key: "cmd+enter", command: "review.decide", when: "reviewEditorActive" },
+    Entry { key: "escape", command: "notifications.hideToasts", when: "notificationToastsVisible" },
+]
+
+priv const GIT_MACOS: [Entry; 3] = [
+    Entry { key: "cmd+k cmd+alt+s", command: "git.stageSelectedRanges", when: "editorTextFocus && resourceScheme == file || isInDiffRightEditor && resourceScheme == file" },
+    Entry { key: "cmd+k cmd+n", command: "git.unstageSelectedRanges", when: "isInDiffEditor && isInDiffRightEditor && resourceScheme == git" },
+    Entry { key: "cmd+k cmd+r", command: "git.revertSelectedRanges", when: "editorTextFocus && resourceScheme == file || isInDiffRightEditor && resourceScheme == file" },
+]
+
+priv const EXPLORER_MACOS: [Entry; 4] = [
+    Entry { key: "cmd+enter", command: "explorer.openToSide", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "cmd+alt+f", command: "list.find", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "cmd+f", command: "list.find", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "shift+alt+f", command: "filesExplorer.findInFolder", when: "filesExplorerFocus && !inputFocus && explorerResourceIsFolder" },
+]
+
+priv const JETBRAINS_WINDOWS: [Entry; 5] = [
+    Entry { key: "ctrl+shift+o", command: "workbench.action.quickOpen" },
+    Entry { key: "ctrl+shift+r", command: "workbench.action.replaceInFiles" },
+    Entry { key: "ctrl+e", command: "workbench.action.showRecentFiles" },
+    Entry { key: "alt+f7", command: "references-view.findReferences" },
+    Entry { key: "ctrl+shift+f12", command: "workbench.action.maximizeEditorHideSidebar", when: "!editorTextFocus" },
+]
+
+priv const APP_WINDOWS: [Entry; 7] = [
+    Entry { key: "enter", command: "editor.newline" },
+    Entry { key: "shift+enter", command: "editor.newline" },
+    Entry { key: "ctrl+shift+a", command: "workbench.action.findAction" },
+    Entry { key: "ctrl+shift+v", command: "markdown.showPreview" },
+    Entry { key: "ctrl+k v", command: "markdown.showPreviewToSide" },
+    Entry { key: "ctrl+enter", command: "review.decide", when: "reviewEditorActive" },
+    Entry { key: "escape", command: "notifications.hideToasts", when: "notificationToastsVisible" },
+]
+
+priv const GIT_WINDOWS: [Entry; 3] = [
+    Entry { key: "ctrl+k ctrl+alt+s", command: "git.stageSelectedRanges", when: "editorTextFocus && resourceScheme == file || isInDiffRightEditor && resourceScheme == file" },
+    Entry { key: "ctrl+k ctrl+n", command: "git.unstageSelectedRanges", when: "isInDiffEditor && isInDiffRightEditor && resourceScheme == git" },
+    Entry { key: "ctrl+k ctrl+r", command: "git.revertSelectedRanges", when: "editorTextFocus && resourceScheme == file || isInDiffRightEditor && resourceScheme == file" },
+]
+
+priv const EXPLORER_WINDOWS: [Entry; 4] = [
+    Entry { key: "ctrl+enter", command: "explorer.openToSide", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "ctrl+alt+f", command: "list.find", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "ctrl+f", command: "list.find", when: "filesExplorerFocus && !inputFocus" },
+    Entry { key: "shift+alt+f", command: "filesExplorer.findInFolder", when: "filesExplorerFocus && !inputFocus && explorerResourceIsFolder" },
+]
+
+priv const DIFF_DEFAULTS: [Entry; 6] = [
+    Entry { key: "alt+f3", command: "editor.action.dirtydiff.next", when: "editorTextFocus && !textCompareEditorActive" },
+    Entry { key: "shift+alt+f3", command: "editor.action.dirtydiff.previous", when: "editorTextFocus && !textCompareEditorActive" },
+    Entry { key: "f7", command: "editor.action.accessibleDiffViewer.next", when: "isInDiffEditor" },
+    Entry { key: "shift+f7", command: "editor.action.accessibleDiffViewer.prev", when: "isInDiffEditor" },
+    Entry { key: "alt+f5", command: "workbench.action.compareEditor.nextChange", when: "isInDiffEditor" },
+    Entry { key: "shift+alt+f5", command: "workbench.action.compareEditor.previousChange", when: "isInDiffEditor" },
+]

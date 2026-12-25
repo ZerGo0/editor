@@ -1,0 +1,195 @@
+namespace keymap
+
+priv fn known(id: str) -> bool {
+    let ids: Vec<str> = [
+        "workbench.action.gotoLine", "workbench.action.quickOpen", "workbench.action.showCommands",
+        "editor.action.startFindReplaceAction", "editor.action.commentLine", "cursorUp",
+        "workbench.action.closeSidebar", "workbench.action.toggleSidebarVisibility", "git.checkout",
+    ]
+    ids.contains(id)
+}
+
+const FIXTURE: str = r#"// VS Code keybindings
+[
+	{ "key": "ctrl+h", "command": "editor.action.startFindReplaceAction" },
+	{ "key": "ctrl+g", "command": "-workbench.action.gotoLine" },
+	{ "key": "cmd+g", "command": "workbench.action.gotoLine", "when": "editorTextFocus && !editorReadonly" },
+	{ "key": "ctrl+e", "command": "workbench.action.quickOpen", "args": ">" },
+	{ "key": "ctrl+shift+e", "command": "workbench.action.quickOpen", "args": "?" },
+	{ "key": "capslock", "command": "editor.action.commentLine" },
+	{ "key": "ctrl+t", "command": "workbench.action.terminal.new" },
+	{ "key": "alt+k", "command": "cursorUp", "when": "terminalFocus || vim.active" },
+	{ "key": "ctrl+h", "command": "editor.action.startFindReplaceAction" },
+	{ "key": "ctrl+u", "command": "-some.extension.command" },
+	{ "key": "", "command": "editor.action.commentLine" },
+]
+"#
+
+const RUN_FIXTURE: str = r#"[
+	{ "key": "ctrl+e", "command": "runCommands", "when": "sideBarVisible", "args": { "commands": ["workbench.action.closeSidebar", "workbench.action.closeAuxiliaryBar"] } },
+	{ "key": "ctrl+e", "command": "runCommands", "when": "!sideBarVisible", "args": { "commands": [
+		"workbench.action.toggleAuxiliaryBar",
+		"workbench.action.toggleSidebarVisibility",
+		"workbench.action.terminal.toggleTerminal"
+	] } },
+	{ "key": "f7", "command": "runCommands", "when": "terminalFocus", "args": { "commands": ["workbench.action.focusActiveEditorGroup", "workbench.action.terminal.toggleTerminal"] } },
+	{ "key": "f8", "command": "runCommands" },
+	{ "key": "f9", "command": "runCommands", "args": { "commands": "x" } },
+	{ "key": "f10", "command": "runCommands", "args": { "commands": [{ "command": "cursorUp", "args": { "to": "viewPortTop" } }] } },
+	{ "key": "ctrl+l", "command": "git.checkout" }
+]"#
+
+priv fn names(entries: [Entry]) -> str {
+    let out: Vec<str> = []
+    for e in entries { out.push("${e.key} ${e.command}") }
+    std.text.join(out, "|")
+}
+
+priv fn reason_for(plan: Plan, key: str) -> str {
+    for s in plan.skipped {
+        if s.entry.key == key { return s.reason.clone() }
+    }
+    ""
+}
+
+priv fn request(ours: str, settings: str) -> ImportRequest {
+    ImportRequest {
+        product: "Code"
+        theirs: FIXTURE.clone()
+        theirs_name: "theirs.json"
+        ours: ours.clone()
+        ours_name: "keybindings.json"
+        settings: settings.clone()
+        settings_name: "settings.json"
+    }
+}
+
+test "convert maps and skips" {
+    let entries = parse_entries(FIXTURE, "fixture")?
+    let ours: Vec<Entry> = [Entry { key: "Ctrl+E", command: "workbench.action.quickOpen", args: " \">\" " }]
+    let plan = convert_entries(entries, ours, known)
+    assert names(plan.add) == "ctrl+h editor.action.startFindReplaceAction|ctrl+g -workbench.action.gotoLine|cmd+g workbench.action.gotoLine|alt+k cursorUp"
+    assert plan.duplicates == 2
+    assert names(plan.inactive) == "alt+k cursorUp"
+    assert reason_for(plan, "ctrl+shift+e").contains("prefix")
+    assert reason_for(plan, "capslock").contains("unsupported key")
+    assert reason_for(plan, "ctrl+t").contains("no such command")
+    assert reason_for(plan, "ctrl+u").contains("no such command")
+    assert reason_for(plan, "").contains("no key")
+}
+
+test "append keeps comments" {
+    let entries: Vec<Entry> = [Entry { key: "ctrl+h", command: "editor.action.startFindReplaceAction", when: "a && b" }]
+    let inputs: Vec<str> = [
+        "", "// mine\n", "[]", "// mine\n[\n\t// keep\n]\n",
+        "// mine\n[\n\t{ \"key\": \"cmd+1\", \"command\": \"x\" } // trailing\n]\n",
+        "[\n\t{ \"key\": \"cmd+1\", \"command\": \"x\" },\n\t/* block ] */\n]",
+    ]
+    let comments: Vec<str> = ["// mine", "// keep", "// trailing", "/* block ] */"]
+    for input in inputs {
+        let out = append_entries(input, entries)?
+        let got = parse_entries(out, "out")?
+        assert got[got.len() - 1] == entries[0]
+        for comment in comments {
+            if input.contains(comment) { assert out.contains(comment) }
+        }
+        assert out.contains(IMPORT_COMMENT)
+    }
+    assert (try { append_entries("{\"key\": \"x\"}", entries)? }) is .Err(_)
+}
+
+test "import merges into the user file" {
+    let mine = "// my bindings\n[\n\t{ \"key\": \"cmd+1\", \"command\": \"workbench.action.quickOpen\" }\n]\n"
+    let settings = "{ // settings\n\t\"keyboard.dispatch\": \"keyCode\",\n}"
+    let first = import_keybindings(request(mine, settings), known)?
+    assert first.report.total == 11 && first.report.plan.add.len() == 5 && first.report.plan.skipped.len() == 5
+    assert first.report.dispatch == .Some(.KeyCode) && first.report.dispatch_error is .None
+    let merged = first.merged ?? ""
+    assert merged.starts_with("// my bindings")
+    assert Keymap.new([], parse_entries(merged, "merged")?).problems.is_empty()
+    let again = import_keybindings(request(merged, ""), known)?
+    assert again.merged is .None && again.report.plan.duplicates == 6
+}
+
+test "import keeps the order of bindings for one key" {
+    let theirs: Vec<Entry> = [
+        Entry { key: "f8", command: "workbench.action.gotoLine", when: "editorFocus" },
+        Entry { key: "f8", command: "-workbench.action.gotoLine", when: "editorFocus" },
+        Entry { key: "f8", command: "workbench.action.quickOpen" },
+        Entry { key: "cmd+1", command: "workbench.action.showCommands" },
+    ]
+    let ours: Vec<Entry> = [
+        Entry { key: "f8", command: "workbench.action.quickOpen" },
+        Entry { key: "cmd+1", command: "workbench.action.showCommands" },
+    ]
+    let plan = convert_entries(theirs, ours, known)
+    assert plan.add.len() == 3 && plan.add[2].command == "workbench.action.quickOpen" && plan.duplicates == 1
+    ours.append_move(plan.add.clone())
+    let k = Keymap.new([], ours)
+    assert k.lookup(parse_chord("f8")?, default_context()) == .Some("workbench.action.quickOpen")
+    assert convert_entries(theirs, ours, known).add.is_empty()
+}
+
+test "import reports broken files" {
+    assert (try { import_keybindings(request("{", ""), known)? }) is .Err(_)
+    let fresh = import_keybindings(request("", "{\"keyboard.dispatch\": \"scanCode\"}"), known)?
+    assert fresh.report.dispatch is .None && fresh.report.dispatch_error is .Some(_)
+    assert fresh.merged is .Some(_)
+}
+
+test "the report lists what was not imported" {
+    let fixture = r#"[
+	{ "key": "ctrl+t", "command": "workbench.action.terminal.new" },
+	{ "key": "ctrl+y", "command": "workbench.action.terminal.new" },
+	{ "key": "capslock", "command": "cursorUp" },
+	{ "key": "ctrl+[Period]", "command": "cursorUp" },
+	{ "key": "ctrl+k", "command": "cursorUp", "when": "a &&" },
+	{ "key": "ctrl+j", "command": "workbench.action.quickOpen", "args": "?" },
+	{ "key": "alt+k", "command": "cursorUp", "when": "vim.active" },
+	{ "key": "", "command": "cursorUp" }
+]"#
+    let entries = parse_entries(fixture, "fixture")?
+    let report = ImportReport { product: "Code", total: entries.len(), plan: convert_entries(entries, [], known) }
+    assert report.headline() == "Imported 2 of 8 keybindings from Code. Skipped 6."
+    assert names(report.plan.add) == "ctrl+[Period] cursorUp|alt+k cursorUp"
+    let titles: Vec<str> = []
+    let sections = report.sections()
+    for s in sections { titles.push(s.title.clone()) }
+    assert titles == [
+        "Imported with unset context keys", "Commands this editor does not have",
+        "Commands with arguments this editor does not support", "Keys this editor cannot read",
+        "When clauses this editor cannot read", "Entries without a key or a command",
+    ]
+    assert sections[1].rows == [
+        "ctrl+t workbench.action.terminal.new: this editor has no such command",
+        "ctrl+y workbench.action.terminal.new: this editor has no such command",
+    ]
+    assert sections[0].rows[0].contains("vim.active")
+    assert sections[3].rows[0] == "capslock cursorUp: unsupported key capslock"
+}
+
+test "run commands import keeps the supported parts" {
+    let entries = parse_entries(RUN_FIXTURE, "fixture")?
+    let plan = convert_entries(entries, [], known)
+    assert names(plan.add) == "ctrl+e runCommands|ctrl+e runCommands|ctrl+l git.checkout"
+    assert plan.partial.len() == 2
+    assert plan.partial[0].missing == ["workbench.action.closeAuxiliaryBar"]
+    assert reason_for(plan, "f7") == "none of its commands exist here: workbench.action.focusActiveEditorGroup, workbench.action.terminal.toggleTerminal"
+    assert reason_for(plan, "f8") == NOT_FOUND_REASON
+    assert reason_for(plan, "f9").contains("runCommands needs the args")
+    assert reason_for(plan, "f10").contains("none of its commands exist here: cursorUp (")
+    let k = Keymap.new([], plan.add)
+    assert k.problems.is_empty() && k.bindings().len() == plan.add.len()
+    let report = ImportReport { product: "Code", total: entries.len(), plan }
+    assert report.sections()[0].rows == [
+        "ctrl+e runCommands: skips workbench.action.closeAuxiliaryBar",
+        "ctrl+e runCommands: skips workbench.action.toggleAuxiliaryBar, workbench.action.terminal.toggleTerminal",
+    ]
+}
+
+test "sources and backups name their files" {
+    let sources = vscode_sources("/h")
+    assert sources.len() == 3 && sources[2].product == "VSCodium"
+    assert sources[0].keybindings_path() == "/h/Library/Application Support/Code/User/keybindings.json"
+    assert backup_path("/k.json", "20261126-100000") == "/k.json.backup-20261126-100000"
+}

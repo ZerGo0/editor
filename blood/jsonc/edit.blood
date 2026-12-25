@@ -1,0 +1,109 @@
+namespace jsonc
+
+const DEFAULT_INDENT: str = "\t"
+
+pub fn set_key(data: str, key: str, value: str) -> str fails { Problem } {
+    let .Some(object) = load_object(data)? else { return new_document(data, key, value) }
+    let .Some(i) = find_member(object, key) else { return insert_member(data, object, key, value) }
+    let m = object.members[i]
+    splice(data, m.value_start, m.value_end, reindent(value, line_indent(data, m.start).text))
+}
+
+pub fn delete_key(data: str, key: str) -> str fails { Problem } {
+    let out = data.clone()
+    loop {
+        let .Some(object) = load_object(out)? else { break }
+        let .Some(i) = find_member(object, key) else { break }
+        out = remove_member(out, object, i)
+    }
+    out
+}
+
+priv fn new_document(data: str, key: str, value: str) -> str {
+    let out = data.clone()
+    if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
+    out.push("{\n$DEFAULT_INDENT${member_text(key, value, DEFAULT_INDENT)}\n}\n")
+    out
+}
+
+priv fn insert_member(data: str, object: Object, key: str, value: str) -> str {
+    let indent = DEFAULT_INDENT.clone()
+    let rest_start = object.open + 1
+    let separator = ""
+    let count = object.members.len()
+    if count > 0 {
+        let first = line_indent(data, object.members[0].start)
+        if first.is_whole { indent = first.text.clone() }
+        if object.members[count - 1].comma is .Some(comma) {
+            rest_start = comma + 1
+        } else {
+            rest_start = object.members[count - 1].value_end
+            separator = ","
+        }
+    }
+    let rest: view str = data[rest_start..]
+    let text = member_text(key, value, indent)
+    let out = "${data[..rest_start]}$separator"
+    if line_end(rest) is .Some(eol) {
+        out.push("${rest[..eol]}\n$indent$text${rest[eol..]}")
+    } else {
+        out.push("\n$indent$text\n${rest[skip_inline(rest, 0)..]}")
+    }
+    out
+}
+
+priv fn remove_member(data: str, object: Object, i: u64) -> str {
+    let m = object.members[i]
+    let after = if m.comma is .Some(comma) { comma + 1 } else { m.value_end }
+    let line = line_indent(data, m.start)
+    let start = m.start
+    let end = skip_inline(data, after)
+    if line.is_whole && line_end(data[after..]) is .Some(eol) {
+        start = line.start
+        end = after + eol + 1
+    }
+    let out = splice(data, start, end, "")
+    if i > 0 && i + 1 == object.members.len() && m.comma.is_none() && object.members[i - 1].comma is .Some(previous) {
+        return splice(out, previous, previous + 1, "")
+    }
+    out
+}
+
+priv fn member_text(key: str, value: str, indent: str) -> str {
+    let quoted = std.bytes.Bytes.new()
+    std.json.push_str(mut quoted, key)
+    "${std.bytes.Bytes.into_str_lossy(move quoted)}: ${reindent(value, indent)}"
+}
+
+priv fn reindent(value: str, indent: str) -> str { value.trim().replace("\n", "\n$indent") }
+
+priv struct Indent {
+    start: u64
+    text: str
+    is_whole: bool
+}
+
+priv fn line_indent(data: str, offset: u64) -> Indent {
+    let start = offset
+    while start > 0 && data.byte(start - 1) != '\n' { start -= 1 }
+    let end = std.num.min(skip_inline(data, start), offset)
+    Indent { start, text: data[start..end].clone(), is_whole: end == offset }
+}
+
+priv fn skip_inline(data: [u8], from: u64) -> u64 {
+    let p = from
+    while p < data.len() && is_inline_space(data[p]) { p += 1 }
+    p
+}
+
+priv fn line_end(rest: [u8]) -> Option<u64> {
+    let i: u64 = 0
+    while i < rest.len() && (is_inline_space(rest[i]) || rest[i] == '\r') { i += 1 }
+    if i == rest.len() { return .None }
+    if rest[i] == '\n' { return .Some(i) }
+    if !starts_comment(rest, i, '/') { return .None }
+    let newline = rest.find_byte(i, rest.len(), '\n')
+    if newline < rest.len() { .Some(newline) } else { .None }
+}
+
+priv fn splice(data: str, from: u64, to: u64, replacement: str) -> str { "${data[..from]}$replacement${data[to..]}" }

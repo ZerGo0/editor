@@ -1,0 +1,69 @@
+namespace keymap
+
+@derive(Eq, Show)
+pub struct Section {
+    pub title: str
+    pub note: str = ""
+    pub rows: Vec<str>
+}
+
+priv struct SkipSection {
+    kind: SkipKind
+    title: str
+}
+
+priv const SKIP_SECTIONS: [SkipSection; 5] = [
+    SkipSection { kind: .Command, title: "Commands this editor does not have" },
+    SkipSection { kind: .Arguments, title: "Commands with arguments this editor does not support" },
+    SkipSection { kind: .Key, title: "Keys this editor cannot read" },
+    SkipSection { kind: .When, title: "When clauses this editor cannot read" },
+    SkipSection { kind: .Incomplete, title: "Entries without a key or a command" },
+]
+
+pub fn ImportReport.headline(r: ImportReport) -> str {
+    "Imported ${r.plan.add.len()} of ${r.total} keybindings from ${r.product}. Skipped ${r.plan.skipped.len()}."
+}
+
+pub fn ImportReport.details(r: ImportReport) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.plan.duplicates > 0 { out.push("${r.plan.duplicates} were already in your keybindings.json.") }
+    if !r.backup.is_empty() { out.push("Backup of your old keybindings.json: ${r.backup}") }
+    if r.dispatch_error is .Some(error) {
+        out.push("Cannot read $SETTING_DISPATCH: $error")
+    } else if r.dispatch is .Some(dispatch) {
+        out.push("Set $SETTING_DISPATCH to ${quoted(dispatch.setting())}.")
+    }
+    out
+}
+
+pub fn ImportReport.sections(r: ImportReport) -> Vec<Section> {
+    let out: Vec<Section> = []
+    if !r.plan.inactive.is_empty() {
+        let rows: Vec<str> = []
+        for e in r.plan.inactive { rows.push("${entry_text(e)}: when ${e.when}") }
+        out.push(Section {
+            title: "Imported with unset context keys"
+            note: "These use context keys that this editor does not set. As in VS Code, a key that is not set is false."
+            rows
+        })
+    }
+    if !r.plan.partial.is_empty() {
+        let rows: Vec<str> = []
+        for p in r.plan.partial { rows.push("${entry_text(p.entry)}: skips ${std.text.join(p.missing, ", ")}") }
+        out.push(Section {
+            title: "Imported without some commands"
+            note: "These keys run the commands this editor has and skip the others."
+            rows
+        })
+    }
+    for section in SKIP_SECTIONS {
+        let rows: Vec<str> = []
+        for s in r.plan.skipped {
+            if s.kind == section.kind { rows.push("${entry_text(s.entry)}: ${s.reason}") }
+        }
+        if !rows.is_empty() { out.push(Section { title: section.title.clone(), rows }) }
+    }
+    out
+}
+
+priv fn entry_text(e: Entry) -> str { std.text.trim("${e.key} ${e.command}") }

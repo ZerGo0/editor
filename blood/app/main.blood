@@ -2,28 +2,104 @@ namespace app
 
 const EXIT_USAGE: u8 = 64
 const EXIT_NO_FOLDER: u8 = 1
+const EXIT_NO_LOG: u8 = 73
+const RESTORE_NONE: str = "none"
+const SCREENSHOT_VARIABLE: str = "EDITOR_BLOOD_SCREENSHOT"
+const CODE_FONT: str = "fonts/OpenMonoNerd-Regular.ttf"
+const WINDOW_WIDTH: f32 = 1280.0
+const WINDOW_HEIGHT: f32 = 820.0
+const WINDOW_MIN_WIDTH: f32 = 640.0
+const WINDOW_MIN_HEIGHT: f32 = 400.0
 
-priv fn folder_from(args: [str]) -> App needs { std.sys.Fs } fails { std.sys.IoError } {
-    let root = std.sys.Fs.resolve(args[0])?
-    App.open(root)?
+priv fn App.open_start_folder(mut a: App, args: [str]) -> bool needs { std.sys.Fs } {
+    if !args.is_empty() { return a.open_folder(args[0]) }
+    if a.settings.str(settings.RESTORE_WINDOWS) == RESTORE_NONE { return true }
+    if a.session.state.open.is_empty() { return true }
+    let _ = a.open_folder(a.session.state.open[0].clone())
+    true
+}
+
+priv fn App.start(a: App, paths: Paths) -> shell.Start needs { std.sys.Fs } {
+    let code_font = paths.resource(CODE_FONT)
+    let has_font = std.sys.Fs.exists(code_font) catch { std.sys.IoError { .. } => false }
+    let start = shell.Start {
+        title: a.title()
+        width: WINDOW_WIDTH
+        height: WINDOW_HEIGHT
+        min_width: WINDOW_MIN_WIDTH
+        min_height: WINDOW_MIN_HEIGHT
+        is_dark: a.palette.is_dark
+        code_font: if has_font { .Some(code_font) } else { .None }
+    }
+    let states = session.load_window_states(paths.windows()) catch {
+        session.LoadError.Io(_) => return start
+        session.LoadError.Json(_) => return start
+        session.LoadError.Shape(_) => return start
+    }
+    let recent: Vec<str> = [a.root.clone()]
+    recent.append_move(a.session.state.recent.clone())
+    if session.last_window_state(.None, recent, states) is .Some(state) {
+        start.width = std.num.max(state.bounds.width.to_f32(), WINDOW_MIN_WIDTH)
+        start.height = std.num.max(state.bounds.height.to_f32(), WINDOW_MIN_HEIGHT)
+        start.origin = .Some(canvas.Point { x: state.bounds.x.to_f32(), y: state.bounds.y.to_f32() })
+    }
+    start
+}
+
+priv fn write_log(writer: applog.Writer, mut lines: Vec<str>) needs { std.sys.Host } {
+    for line in std.mem.replace(mut lines, []) {
+        writer.log(line) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("Could not write the log: ${kind.message()}") }
+    }
+}
+
+priv fn App.receive(mut a: App, event: canvas.Event, metrics: canvas.Metrics, started: u64, screenshot: Option<str>, writer: applog.Writer, mut requests: canvas.Requests) needs { std.sys.Host } {
+    if event is .Shown {
+        a.log.push("first frame: ${(std.perf.now_ns() - started) / NS_PER_MS} ms, ${metrics.width.to_u64()} x ${metrics.height.to_u64()}")
+        requests.screenshot = screenshot.clone()
+    }
+    a.update(event, metrics, mut requests)
+    if event is .Blur || requests.quit {
+        a.remember(metrics)
+        a.save_session()
+    }
+    write_log(writer, mut a.log)
 }
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.Host } {
+        let started = std.perf.now_ns()
         let args = std.os.args()
-        if args.len() != 1 {
-            std.sys.Stdio.eprintln("usage: editor <folder>")
+        if args.len() > 1 {
+            std.sys.Stdio.eprintln("usage: editor [folder]")
             return EXIT_USAGE
         }
-        let app = folder_from(args) catch {
+        let paths = Paths.find()
+        let resources = paths.resources.clone()
+        let screenshot = variable(SCREENSHOT_VARIABLE)
+        let writer = applog.setup(paths.logs) catch {
             e => {
-                std.sys.Stdio.eprintln("Could not open the folder ${args[0]}: ${e.kind.message()}")
-                return EXIT_NO_FOLDER
+                std.sys.Stdio.eprintln("Could not open the log in ${paths.logs}: ${e.kind.message()}")
+                return EXIT_NO_LOG
             }
         }
-        let title = name_of(app.root)
-        let code = shell.run(move app, title, view, { a, move event, metrics, requests => a.update(event, metrics, mut requests) })
+        let app = App.new(paths)
+        let is_open = app.open_start_folder(args)
+        app.log.push("start: folder \"${app.root}\", ${app.files.len()} open files")
+        write_log(writer, mut app.log)
+        if !is_open {
+            if app.notice is .Some(notice) { std.sys.Stdio.eprintln(notice.message) }
+            return EXIT_NO_FOLDER
+        }
+        app.save_session()
+        let start = app.start(app.paths)
+        let code = shell.run(move app, start, view,
+            { a, move event, metrics, requests => a.receive(event, metrics, started, screenshot, writer, mut requests) },
+            { path, is_dark => load_icon(resources, path, is_dark) })
         if code != 0 { std.sys.Stdio.eprintln("Could not open a window.") }
+        let last: Vec<str> = ["exit: $code"]
+        write_log(writer, mut last)
         code
     }
 }
+
+const NS_PER_MS: u64 = 1000000

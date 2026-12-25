@@ -1,0 +1,24 @@
+namespace settings
+
+@derive(Eq, Show)
+pub enum Value {
+    Bool(bool)
+    Int(i64)
+    Number(f64)
+    Text(str)
+    Ints(Vec<i64>)
+    List(Vec<str>)
+    Json(str)
+}
+
+priv fn to_json(value: Value) -> str fails { std.json.Bad } {
+    match value {
+        .Bool(v) => std.json.encode(v)
+        .Int(v) => std.json.encode(v)
+        .Number(v) => std.json.encode(v)
+        .Text(v) => std.json.encode(v)
+        .Ints(v) => std.json.encode(v)
+        .List(v) => std.json.encode(v)
+        .Json(v) => std.json.Value.parse(v)?.encode()
+    }
+}

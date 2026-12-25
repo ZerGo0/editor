@@ -1,0 +1,34 @@
+namespace app
+
+fn App.draw_status(a: App, at: canvas.Rect, mut p: design.Painter) {
+    p.open(at, p.palette.layer.status_bar)
+    p.fill(canvas.Rect { h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base)
+    let right = at.w - design.PAD_ROW
+    if a.active() is .Some(i) {
+        let file = a.files[i]
+        right = a.status_label(file.editor.language().label(), "", right, mut p)
+        right = a.status_label(position_of(file.editor.document), "workbench.action.gotoLine", right, mut p)
+    }
+    let left = canvas.Rect { x: design.PAD_ROW, w: std.num.max(right - design.PAD_ROW, 0.0), ..p.bounds() }
+    if a.pending is .Some(stroke) {
+        p.status_item("(${stroke.label()}) was pressed. Waiting for the second key...", left, false)
+    } else if a.active() is .Some(i) {
+        p.status_item(a.relative(a.files[i].path), left, false)
+    }
+}
+
+priv fn App.status_label(a: App, label: str, id: str, right: f32, mut p: design.Painter) -> f32 {
+    let w = p.status_width(label)
+    let at = canvas.Rect { x: right - w, w, ..p.bounds() }
+    p.status_item(label, at, !id.is_empty())
+    if !id.is_empty() { a.command_target(id, at, mut p) }
+    at.x
+}
+
+priv fn position_of(document: text.Document) -> str {
+    let main = document.selections.main()
+    let position = "Ln ${document.buffer.line_at(main.head) + 1}, Col ${document.buffer.cell_at(main.head) + 1}"
+    let count = document.selections.items.len()
+    if count > 1 { return "$position ($count selections)" }
+    if main.is_empty() { position } else { "$position (${main.end() - main.start()} selected)" }
+}

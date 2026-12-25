@@ -1,0 +1,91 @@
+namespace fileicons
+
+const CONTRAST_TARGET: f64 = 3.2
+const CONTRAST_FLARE: f64 = 0.05
+const LIGHT_KNOCKOUT: f64 = 0.85
+const DARK_KNOCKOUT: f64 = 0.03
+const SHADE_STEP: f64 = 0.01
+const DETAIL_MARKER: str = "id=\"motive\""
+const RGB_BYTES: u64 = 3
+
+pub fn adapt(svg: str, surfaces: [u32], is_light: bool) -> str {
+    let amount = shade_for(required_colors(svg, is_light), surface_luminances(surfaces), is_light)
+    if amount == 0.0 { return svg.clone() }
+    recolored(svg, is_light, amount)
+}
+
+priv fn surface_luminances(surfaces: [u32]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(surfaces.len())
+    for surface in surfaces {
+        out.push(luminance(rgb_of(surface)))
+    }
+    out
+}
+
+priv fn required_colors(svg: str, is_light: bool) -> Vec<Rgb> {
+    let required: Vec<Rgb> = []
+    let all: Vec<Rgb> = []
+    loop (from: u64 = 0) {
+        let .Some(tag) = next_tag(svg, from) else { break }
+        let is_detail = svg[tag.start..tag.end].contains(DETAIL_MARKER)
+        loop (at: u64 = tag.start) {
+            let .Some(attr) = next_color_attr(svg, at, tag.end) else { break }
+            let color = attr_color(svg, attr)
+            push_unique(mut all, color)
+            if !is_detail && !is_knockout(color, is_light) { push_unique(mut required, color) }
+            continue(attr.end)
+        }
+        continue(tag.end)
+    }
+    if required.is_empty() { all } else { required }
+}
+
+priv fn push_unique(mut colors: Vec<Rgb>, color: Rgb) {
+    if !colors.contains(color) { colors.push(color) }
+}
+
+priv fn is_knockout(color: Rgb, is_light: bool) -> bool {
+    if is_light { luminance(color) >= LIGHT_KNOCKOUT } else { luminance(color) < DARK_KNOCKOUT }
+}
+
+priv fn shade_for(colors: Vec<Rgb>, surfaces: Vec<f64>, is_light: bool) -> f64 {
+    loop (amount: f64 = 0.0) {
+        if amount > 1.0 { break 1.0 }
+        if all_readable(colors, surfaces, is_light, amount) { break amount }
+        continue(amount + SHADE_STEP)
+    }
+}
+
+priv fn all_readable(colors: Vec<Rgb>, surfaces: Vec<f64>, is_light: bool, amount: f64) -> bool {
+    for color in colors {
+        if worst_contrast(luminance(shade(color, is_light, amount)), surfaces) < CONTRAST_TARGET {
+            return false
+        }
+    }
+    true
+}
+
+priv fn worst_contrast(color: f64, surfaces: Vec<f64>) -> f64 {
+    let worst = -1.0
+    for surface in surfaces {
+        let ratio = (std.f64.max(color, surface) + CONTRAST_FLARE) / (std.f64.min(color, surface) + CONTRAST_FLARE)
+        if worst < 0.0 || ratio < worst { worst = ratio }
+    }
+    worst
+}
+
+priv fn recolored(svg: str, is_light: bool, amount: f64) -> str {
+    let out = ""
+    let copied: u64 = 0
+    loop {
+        let .Some(attr) = next_color_attr(svg, copied, svg.len()) else { break }
+        let color = shade(attr_color(svg, attr), is_light, amount)
+        out.push(svg[copied..attr.name_end])
+        out.push(COLOR_OPENING)
+        std.enc.push_hex(mut out, [color.r, color.g, color.b], RGB_BYTES)
+        out.push("\"")
+        copied = attr.end
+    }
+    out.push(svg[copied..])
+    out
+}

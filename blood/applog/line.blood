@@ -1,0 +1,15 @@
+namespace applog
+
+const NANOSECOND_DIGITS_DROPPED: u64 = 3
+
+priv fn format_line(at: std.time.DateTime, message: str) -> str {
+    let stamp = std.time.format_civil(at, "%Y/%m/%d %H:%M:%S.%N")
+    let micros: view str = stamp[..stamp.len() - NANOSECOND_DIGITS_DROPPED]
+    let newline = if message.ends_with("\n") { "" } else { "\n" }
+    "$micros $message$newline"
+}
+
+pub fn Writer.log(writer: Writer, message: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let line = format_line(std.time.local(std.sys.Clock.wall())?, message)
+    writer.write(std.bytes.of_str(line).view_of())?
+}

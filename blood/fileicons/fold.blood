@@ -1,0 +1,8 @@
+namespace fileicons
+
+const DOTTED_CAPITAL_I: str = "\u{130}"
+const KELVIN_SIGN: str = "\u{212A}"
+
+priv fn folded(name: str) -> str {
+    std.text.ascii_lower_str(name.replace(DOTTED_CAPITAL_I, "i").replace(KELVIN_SIGN, "k"))
+}

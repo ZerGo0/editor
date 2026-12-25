@@ -1,0 +1,14 @@
+namespace settings
+
+priv fn other_defs() -> Vec<Def> {
+    [
+        line_of_text(.{ key: ISSUE_BRANCH_TITLE, title: "Issue Branch Title", category: CATEGORY_GITHUB, description: "Controls the branch name for Start Working on Issue. Variables: $${user} (in lowercase), $${issueNumber}, $${issueTitle}, $${sanitizedIssueTitle}, $${owner}, $${repository}. Empty uses $${user}/issue$${issueNumber}." }, "")
+        toggle(.{ key: ISSUE_ASSIGN_WORKING, title: "Assign When Working", category: CATEGORY_GITHUB, description: "Controls whether the issue is assigned to you when you start working on it." }, true)
+        line_of_text(.{ key: ISSUE_COMMIT_FORMAT, title: "Working Issue Commit Message", category: CATEGORY_GITHUB, description: "Controls the commit message template while you work on an issue. Variables: $${issueTitle}, $${issueNumber}. Empty uses the issue title and a Fixes line." }, "")
+        raw_json(.{ key: ISSUE_QUERIES, title: "Queries", category: CATEGORY_GITHUB, description: "Controls the issue queries of the GitHub view: a list of objects with label, query and an optional groupBy. Empty uses My Issues, Created Issues and Recent Issues." }, "")
+        toggle(.{ key: ISSUE_LINK_BRANCH, title: "Link Branch on GitHub", category: CATEGORY_GITHUB, description: "Controls whether the issue branch is created on GitHub so that the issue links to it." }, false)
+        whole(.{ key: MARKDOWN_FONT_SIZE, title: "Preview Font Size", category: CATEGORY_MARKDOWN, description: "Controls the font size of the Markdown preview, in points." }, DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE)
+        app_wide(choice(.{ key: KEYMAP, title: "Keymap", category: CATEGORY_WORKBENCH, description: "The default keyboard shortcuts: VS Code's macOS keys (vscode), or VS Code's Windows and Linux keys with Ctrl (vscode-windows). keybindings.json applies on top." }, "vscode", [("vscode", "vscode"), ("vscode-windows", "vscode-windows")]))
+        app_wide(choice(.{ key: KEYBOARD_DISPATCH, title: "Keyboard Dispatch", category: CATEGORY_WORKBENCH, description: "How a key press is matched to a keybinding while you record one: by the character the layout types, with the key's position for non-Latin layouts (code), or always by the key's position on a US keyboard (keyCode)." }, "code", [("code", "code"), ("keyCode", "keyCode")]))
+    ]
+}
