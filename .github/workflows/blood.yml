@@ -46,19 +46,29 @@ jobs:
           sh "$RUNNER_TEMP/install.sh" --version "$version"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch packages
+        id: packages
         run: |
           blood --version
           blood pkg fetch
-      - run: blood check
-      - run: blood lint
-      - run: blood test
+      - name: Check
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: tools/ci-step.sh "Check" blood check
+      - name: Lint
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: tools/ci-step.sh "Lint" blood lint
+      - name: Test
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: tools/ci-step.sh "Test" blood test
       - name: Build the app
+        id: build
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
           mkdir -p ../build
-          blood build app --release -o ../build/blood-editor
+          tools/ci-step.sh "Release build" blood build app --release -o ../build/blood-editor
           ln -s ../blood/resources ../build/resources
       - name: Start the app and check the window
-        run: tools/check-window.sh ../build/blood-editor ../build/window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tools/ci-step.sh "Window check" tools/check-window.sh ../build/blood-editor ../build/window
       - uses: actions/upload-artifact@v4
         if: always()
         with:

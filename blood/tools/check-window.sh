@@ -44,7 +44,7 @@ finish() {
 trap finish EXIT
 
 fail() {
-  echo "$1" >&2
+  echo "error: $1" >&2
   cat "$data"/logs/*.log "$output/output.txt" >&2 2>/dev/null || true
   exit 1
 }

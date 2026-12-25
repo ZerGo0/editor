@@ -5,13 +5,14 @@ const MAX_COPY_TRIES: u64 = 1000
 const PARENT: str = ".."
 
 pub fn new_path(folder: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
-    let path = path_for(folder, name)?
+    let path = on_disk(folder, path_for(folder, name)?)?
     if exists(path)? { fail Error.Taken(name_of(path)) }
     path
 }
 
 pub fn renamed_path(path: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
-    let to = path_for(folder_of(path), name)?
+    let folder = folder_of(path)
+    let to = on_disk(folder, path_for(folder, name)?)?
     if exists(to)? && !is_case_change(path, to)? { fail Error.Taken(name_of(to)) }
     to
 }
@@ -24,20 +25,39 @@ priv fn path_for(folder: str, name: str) -> str fails { Error } {
     std.path.normalize(std.path.join(folder, clean))
 }
 
+priv fn on_disk(folder: str, path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let above = folder_of(path)
+    if above == folder || !is_inside(above, folder) { return path.clone() }
+    std.path.join(folder_on_disk(on_disk(folder, above)?)?, name_of(path))
+}
+
+priv fn folder_on_disk(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if !exists(path)? { return path.clone() }
+    let above = folder_of(path)
+    let name = name_of(path)
+    let entries = std.sys.Fs.list(above) catch { e => fail error_at(e, above) }
+    if entries.any({ e => e.name == name }) { return path.clone() }
+    for entry in entries {
+        let real = std.path.join(above, entry.name)
+        if is_same_entry(path, real)? { return real }
+    }
+    path.clone()
+}
+
+fn is_same_entry(a: str, b: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if a == b { return true }
+    let first = std.sys.Fs.lstat(a) catch { e => fail error_at(e, a) }
+    let second = std.sys.Fs.lstat(b) catch { e => fail error_at(e, b) }
+    first.file_id() is .Some(_) && first.file_id() == second.file_id()
+}
+
 fn exists(path: str) -> bool needs { std.sys.Fs } fails { Error } { std.sys.Fs.exists(path) catch { e => fail error_at(e, path) } }
 
 fn is_case_change(from: str, to: str) -> bool needs { std.sys.Fs } fails { Error } {
     let folder = folder_of(from)
     let wanted = name_of(to)
     if folder != folder_of(to) || from == to || name_of(from).lower() != wanted.lower() { return false }
-    let old = std.sys.Fs.lstat(from) catch { e => fail error_at(e, from) }
-    let new = std.sys.Fs.lstat(to) catch {
-        e => {
-            if e.kind == .NotFound { return false }
-            fail error_at(e, to)
-        }
-    }
-    if old.file_id() is .None || old.file_id() != new.file_id() { return false }
+    if !exists(to)? || !is_same_entry(from, to)? { return false }
     let entries = std.sys.Fs.list(folder) catch { e => fail error_at(e, folder) }
     !entries.any({ e => e.name == wanted })
 }

@@ -38,7 +38,7 @@ pub fn run<S: std.Storable>(
     view: |S, canvas.Metrics| -> canvas.Frame,
     on_event: |mut S, move canvas.Event, canvas.Metrics, mut canvas.Requests| -> (),
     load: |str, bool| -> Option<str>,
-) -> u8 from {} needs { ui.WindowHost, native.Host, ui.desktop.Host } {
+) -> u8 from {} needs { ui.WindowHost, native.Host, WindowSystem, ui.desktop.Host } {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     let code_face = ui.FACE_MONO
@@ -121,13 +121,13 @@ pub fn run<S: std.Storable>(
         }
         host.screenshot = .None
         zoom = next_zoom
-        let window_state = native.window_state(runner.window_handle(ui.app.MAIN))
-        host.metrics.is_maximized = window_state.is_maximized
-        host.metrics.is_full_screen = window_state.is_full_screen
+        let window_state = WindowSystem.window_state(runner.window_handle(ui.app.MAIN))
+        host.metrics.is_maximized = is_maximized(window_state)
+        host.metrics.is_full_screen = is_full_screen(window_state)
         if !is_shown {
             native_fd = native.Host.start()
-            if start.is_maximized { native.Host.maximize(runner.window_handle(ui.app.MAIN)) }
-            native.Host.keep_visible(runner.window_handle(ui.app.MAIN))
+            if start.is_maximized { WindowSystem.maximize(runner.window_handle(ui.app.MAIN)) }
+            WindowSystem.keep_visible(runner.window_handle(ui.app.MAIN))
             is_shown = runner.send(mut host, ui.app.MAIN, .Tick, { _h, move _msg, cmds =>
                 cmds.focus(ui.key(ROOT))
                 cmds.after(std.time.millis(1), .Shown)

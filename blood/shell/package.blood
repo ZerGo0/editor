@@ -1,5 +1,18 @@
 Package {
     name: "shell"
+    ffi: Ffi {
+        symbols: ["blood_shell_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["mac/window_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit"]
+        }
+        linux: Link {
+            c_sources: ["linux/window_linux.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+        }
+    }
     deps: [
         Dep { name: "canvas" }
         Dep { name: "native", caps: [.Fs, .Clock], allow_ffi: true }

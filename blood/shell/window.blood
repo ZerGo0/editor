@@ -1,0 +1,15 @@
+namespace shell
+
+const WINDOW_MAXIMIZED: u64 = 1
+const WINDOW_FULL_SCREEN: u64 = 2
+
+pub extern service WindowSystem {
+    fn window_state(window: u64) -> u64 = "blood_shell_window_state"
+    fn maximize(window: u64) = "blood_shell_maximize"
+    fn keep_visible(window: u64) = "blood_shell_keep_visible"
+    fn click(window: u64, button: u32, x: f32, y: f32) = "blood_shell_click"
+}
+
+fn is_maximized(state: u64) -> bool { state & WINDOW_MAXIMIZED != 0 }
+
+fn is_full_screen(state: u64) -> bool { state & WINDOW_FULL_SCREEN != 0 }

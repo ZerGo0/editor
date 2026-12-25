@@ -4,8 +4,8 @@ const OWNER_ACCESS: u32 = 0o700
 const PERMISSION_BITS: u32 = 0o777
 
 fn move_entry(from: str, to: str) needs { std.sys.Fs } fails { Error } {
-    if is_inside(to, from) { fail Error.IntoItself }
     let stat = std.sys.Fs.lstat(from) catch { e => fail error_at(e, from) }
+    if stat.kind == .Dir { refuse_inside(folder_of(to), from)? }
     if is_case_change(from, to)? {
         std.sys.Fs.rename(from, to) catch { e => fail error_at(e, from) }
         return
@@ -18,6 +18,17 @@ fn move_entry(from: str, to: str) needs { std.sys.Fs } fails { Error } {
             move_by_copy(from, to)?
         }
     }
+}
+
+fn refuse_inside(folder: str, source: str) needs { std.sys.Fs } fails { Error } {
+    let above = std.sys.Fs.resolve(folder) catch { e => fail error_at(e, folder) }
+    let real = std.sys.Fs.resolve(source) catch { e => fail error_at(e, source) }
+    while !is_same_entry(above, real)? {
+        let next = folder_of(above)
+        if next == above { return }
+        above = next
+    }
+    fail Error.IntoItself
 }
 
 priv fn reserve(path: str, is_folder: bool) needs { std.sys.Fs } fails { Error } {

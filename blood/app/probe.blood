@@ -5,11 +5,11 @@ const PROBE_COMMAND: str = "workbench.action.toggleSidebarVisibility"
 const RIGHT_BUTTON: u32 = 1
 const MAIN_WINDOW: u64 = 0
 
-fn App.probe(mut a: App, event: canvas.Event) needs { native.Host } {
+fn App.probe(mut a: App, event: canvas.Event) needs { native.Host, shell.WindowSystem } {
     match event {
         .Shown => {
             let at = a.editor_layout(a.metrics).at
-            native.Host.click(MAIN_WINDOW, RIGHT_BUTTON, at.x + at.w / 2.0, at.y + at.h / 2.0)
+            shell.WindowSystem.click(MAIN_WINDOW, RIGHT_BUTTON, at.x + at.w / 2.0, at.y + at.h / 2.0)
         }
         .Down { button: .Right, .. } => {
             a.log.push("menu bar: ${native.menu_titles()}")

@@ -52,7 +52,7 @@ priv fn write_log(writer: applog.Writer, mut lines: Vec<str>) needs { std.sys.Ho
     }
 }
 
-priv fn App.receive(mut a: App, event: canvas.Event, metrics: canvas.Metrics, run: Run, mut watching: Watching, mut requests: canvas.Requests) needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host } {
+priv fn App.receive(mut a: App, event: canvas.Event, metrics: canvas.Metrics, run: Run, mut watching: Watching, mut requests: canvas.Requests) needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host, shell.WindowSystem } {
     if event is .Shown {
         a.log.push("first frame: ${(std.perf.now_ns() - run.started) / NS_PER_MS} ms, ${metrics.width.to_u64()} x ${metrics.height.to_u64()}")
         requests.screenshot = run.screenshot.clone()
@@ -75,7 +75,7 @@ struct Run {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc, native.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, native.Host, shell.WindowSystem, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let paths = Paths.find()
         if std.os.target() is .MacOs {
             provide { native.SystemTrash } { start(paths) }
@@ -85,7 +85,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn start(paths: Paths) -> u8 needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host, ui.WindowHost, ui.desktop.Host } {
+priv fn start(paths: Paths) -> u8 needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host, shell.WindowSystem, ui.WindowHost, ui.desktop.Host } {
     let started = std.perf.now_ns()
     let args = std.os.args()
     if args.len() > 1 {

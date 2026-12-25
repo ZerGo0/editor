@@ -2,13 +2,13 @@ namespace shell
 
 const NATIVE_FAILED: str = "The system could not"
 
-fn native_events(window: u64) -> Vec<canvas.Event> needs { native.Host } {
+fn native_events(window: u64) -> Vec<canvas.Event> needs { native.Host, WindowSystem } {
     let events: Vec<canvas.Event> = []
     while native.next_event() is .Some(event) {
         match event {
             .Menu(id) => events.push(.Menu(id.clone()))
             .Look => if look() is .Some(seen) { events.push(.Look(seen)) }
-            .Screens => native.Host.keep_visible(window)
+            .Screens => WindowSystem.keep_visible(window)
         }
     }
     events

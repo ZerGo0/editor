@@ -63,11 +63,7 @@ priv fn copy_all(action: str, paths: [str], folder_for: str -> str) -> Batch nee
 
 priv fn copy_one(path: str, folder: str) -> str needs { std.sys.Fs } fails { Error } {
     let stat = std.sys.Fs.lstat(path) catch { e => fail error_at(e, path) }
-    if stat.kind == .Dir {
-        let source = std.sys.Fs.resolve(path) catch { e => fail error_at(e, path) }
-        let target = std.sys.Fs.resolve(folder) catch { e => fail error_at(e, folder) }
-        if target == source || is_inside(target, source) { fail Error.IntoItself }
-    }
+    if stat.kind == .Dir { refuse_inside(folder, path)? }
     let to = free_copy_path(folder, name_of(path))?
     copy_entry(path, to)?
     to

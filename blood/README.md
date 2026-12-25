@@ -62,7 +62,7 @@ The benchmark prints the time to start the app without a window, to open and fil
 
 `blood lint` also prints advice for `vendor/ui`. That code is a copy of Blood's `ui` and stays as it is. A warning in our packages makes the command fail.
 
-`.github/workflows/blood.yml` runs the checks on macOS with Apple Silicon, builds the app, runs the window check and saves the screenshots and logs in the `window` artifact.
+`.github/workflows/blood.yml` runs the checks on macOS with Apple Silicon, builds the app, runs the window check and saves the screenshots and logs in the `window` artifact. Each step also runs when an earlier one fails, except the window check, which needs the build. `tools/ci-step.sh` runs a step and writes its first errors to the job summary.
 
 ### Window check
 
@@ -104,8 +104,8 @@ The app uses the keys of VS Code, and `keybindings.json` changes them. The comma
 | `glob`, `fileops` | File patterns; create, move, copy, trash and undo |
 | `editor` | The editor component and the one-line text field |
 | `quick`, `menus`, `explorer`, `preferences` | Pickers, menus, file tree, settings view |
-| `native` | macOS code (AppKit): menu bar, appearance, displays, Trash |
-| `shell` | The only package with `ui` code: window, input, dialogs, clipboard, fonts, images, painting |
+| `native` | macOS code (AppKit) that needs no window: menu bar, appearance, display changes, Trash |
+| `shell` | The only package with `ui` code: window (also its macOS code), input, dialogs, clipboard, fonts, images, painting |
 | `vendor/ui` | Our copy of Blood's `ui`; `UPSTREAM.md` lists the source and the local changes |
 | `app` | Commands, layout, dialogs, start and quit |
 | `bench` | Benchmarks |
