@@ -1,0 +1,49 @@
+namespace app
+
+fn App.run_in_tree(mut a: App, id: str) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let paths = a.tree.selected_paths()
+    match id {
+        "explorer.newFile" => a.start_create(false)
+        "explorer.newFolder" => a.start_create(true)
+        "explorer.open" => a.activate(false)
+        "explorer.preview" => a.activate(true)
+        "explorer.openToSide" => if a.tree_file() is .Some(path) {
+            a.open_beside(path)
+        }
+        "renameFile" => a.tree.start_rename(a.tree.cursor)
+        "moveFileToTrash" => a.ask_delete(paths, true)
+        "deleteFile" => a.ask_delete(paths, false)
+        "filesExplorer.copy" => a.tree.set_clipboard(paths, false)
+        "filesExplorer.cut" => a.tree.set_clipboard(paths, true)
+        "filesExplorer.paste" => a.paste_files()
+        "explorer.duplicate" => a.finish(fileops.duplicate(paths))
+        "explorer.undo" => a.undo_files()
+        "explorer.redo" => a.redo_files()
+        "explorer.showHistory" => if a.tree_file() is .Some(path) { a.pick(.Versions(path)) }
+        "list.find" => {
+            a.has_sidebar = true
+            a.focus = .Tree
+            a.tree.start_find()
+        }
+        "workbench.files.action.refreshFilesExplorer" => a.folder_lost_track()
+        "workbench.files.action.collapseExplorerFolders" => a.tree.collapse_all()
+        _ => return false
+    }
+    true
+}
+
+fn App.tree_file(a: App) -> Option<str> {
+    if a.tree.cursor >= a.tree.nodes.len() || a.tree.nodes[a.tree.cursor].is_dir || a.tree.nodes[a.tree.cursor].is_new { return .None }
+    .Some(a.tree.nodes[a.tree.cursor].path.clone())
+}
+
+fn tree_id_for(id: str) -> str {
+    match id {
+        "editor.action.clipboardCopyAction" => "filesExplorer.copy"
+        "editor.action.clipboardCutAction" => "filesExplorer.cut"
+        "editor.action.clipboardPasteAction" => "filesExplorer.paste"
+        "undo" => "explorer.undo"
+        "redo" => "explorer.redo"
+        _ => ""
+    }
+}

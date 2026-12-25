@@ -1,0 +1,50 @@
+namespace documents.faults_tests
+
+pub layer FullDisk(room: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if bytes.len() <= room {
+            std.sys.Fs.write_all(fd, bytes)?
+            return
+        }
+        std.sys.Fs.write_all(fd, bytes[..room])?
+        fail std.sys.io_of(std.os.ENOSPC, "")
+    }
+    ..
+}
+
+pub layer BrokenSync: std.sys.Fs needs { std.sys.Fs } {
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, "") }
+    ..
+}
+
+pub layer BrokenRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, _to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, from.display_safe()) }
+    ..
+}
+
+pub layer BrokenFolderSync: std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, dir.display_safe()) }
+    ..
+}
+
+pub layer StoppedBeforeRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, _to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, from.display_safe()) }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path.display_safe()) }
+    ..
+}
+
+pub layer ChangeDuringSave(path: str, content: str): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.write(path, std.bytes.of_str(content))?
+        std.sys.Fs.sync(fd, how)?
+    }
+    ..
+}
+
+pub layer DeleteDuringSave(path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.sync(fd, how)?
+    }
+    ..
+}

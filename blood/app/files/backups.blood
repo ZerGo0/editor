@@ -1,0 +1,131 @@
+namespace app
+
+const HOT_EXIT_OFF: str = "off"
+const MAX_BACKUP_POLLS: u64 = 4
+
+fn App.has_hot_exit(a: App) -> bool { a.settings.str(settings.HOT_EXIT) != HOT_EXIT_OFF }
+
+// TECHDEBT: Writes each backup on the UI thread with a disk sync; move the writes to a task when large unsaved files make typing stop.
+pub fn App.sync_backups(mut a: App, is_now: bool) -> bool needs { std.sys.Fs } {
+    if !a.has_hot_exit() { return false }
+    let is_complete = true
+    for i in 0..a.files.len() { is_complete = a.sync_backup(i, is_now) && is_complete }
+    is_complete
+}
+
+priv fn App.sync_backup(mut a: App, i: u64, is_now: bool) -> bool needs { std.sys.Fs } {
+    let path = a.files[i].path.clone()
+    let is_modified = a.files[i].editor.document.is_modified()
+    if a.unrestored.contains(path) { return !is_modified }
+    if !is_modified {
+        a.drop_backup(path)
+        return true
+    }
+    let version = a.files[i].editor.document.version
+    if a.files[i].stored_version == version && a.backups.is_stored(path) { return true }
+    if !is_now && a.files[i].seen_version != version && a.files[i].polls < MAX_BACKUP_POLLS {
+        a.files[i].seen_version = version
+        a.files[i].polls += 1
+        return false
+    }
+    a.files[i].polls = 0
+    let meta = backup.Meta { path: path.clone(), language: a.files[i].editor.language().id(), encoding: .Some(a.files[i].encoding) }
+    if a.files[i].stamp is .Some(stamp) {
+        meta.disk_size = stamp.len
+        meta.disk_modified = .Some(stamp.modified)
+    }
+    a.backups.write(meta, a.bytes_of(i)) catch {
+        e => {
+            if a.files[i].seen_version == version || is_now { a.log.push("Could not keep the unsaved changes of $path: ${e.message()}") }
+            return false
+        }
+    }
+    a.files[i].stored_version = version
+    true
+}
+
+fn App.drop_backup(mut a: App, path: str) needs { std.sys.Fs } {
+    if a.unrestored.contains(path) { return }
+    if a.file_of(path) is .Some(i) { a.files[i].stored_version = 0 }
+    a.backups.delete(path) catch { e => a.log.push("Could not remove the backup of $path: ${e.message()}") }
+}
+
+fn App.drop_all_backups(mut a: App) needs { std.sys.Fs } { for meta in a.backups.entries() { a.drop_backup(meta.path) } }
+
+fn App.move_backup(mut a: App, from: str, i: u64) needs { std.sys.Fs } {
+    let is_stored = !a.has_hot_exit() || a.sync_backup(i, true)
+    if is_stored { a.drop_backup(from) }
+}
+
+fn App.open_backups(mut a: App) needs { std.sys.Fs } {
+    a.unrestored = []
+    a.backups = backup.Store.open(a.paths.backups(a.root))
+    for problem in a.backups.problems { a.log.push(problem.clone()) }
+    if !a.has_hot_exit() { a.drop_all_backups() } else if !a.root.is_empty() { a.adopt_loose_files() }
+}
+
+priv fn App.adopt_loose_files(mut a: App) needs { std.sys.Fs } {
+    let loose = backup.Store.open(a.paths.backups(""))
+    for meta in loose.entries() {
+        let path = if !a.backups.has(meta.path) { meta.path.clone() } else if is_on_disk(meta.path) { continue } else { a.free_untitled() }
+        let saved = loose.read(meta.path) catch {
+            e => {
+                a.log.push("Could not read the backup of ${meta.path}: ${e.message()}")
+                continue
+            }
+        }
+        try {
+            a.backups.write(backup.Meta { path, ..meta.clone() }, bytes_from(saved.content))?
+            loose.delete(meta.path)?
+        } catch { e => a.log.push("Could not move the backup of ${meta.path}: ${e.message()}") }
+    }
+}
+
+fn App.show_recovered(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    for meta in a.backups.entries() {
+        let path = meta.path.clone()
+        if a.file_of(path) is .None && !a.load_quietly(path) || a.layout.shows(path) { continue }
+        let at = a.layout.current()
+        let shown = a.layout.groups[at].active
+        let has_shown = !a.layout.groups[at].tabs.is_empty()
+        let _ = a.layout.groups[at].open(path, false)
+        if has_shown { a.layout.groups[at].show(shown) } else { a.focus = .Page }
+    }
+    let count = a.unsaved().len()
+    if count > 0 { a.log.push("restored unsaved changes in $count files") }
+    a.settle()
+}
+
+fn App.load_quietly(mut a: App, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let is_there = is_on_disk(path) && (std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false })
+    let is_loaded = is_there && a.load_file(path)
+    let .Some(meta) = a.backups.entries().find({ m => m.path == path }) else { return is_loaded }
+    let saved = a.backups.read(path) catch {
+        e => {
+            a.keep_backup(path, e)
+            return is_loaded
+        }
+    }
+    if !is_loaded { a.add_file(OpenFile { path: path.clone(), editor: editor.Editor.new("", syntax.Language.for_file(documents.name_of(path))) }) }
+    let .Some(i) = a.file_of(path) else { return false }
+    a.files[i].editor.recover(saved.content)
+    a.files[i].stamp = if meta.disk_modified is .Some(modified) { .Some(documents.Stamp { len: meta.disk_size, modified }) } else { .None }
+    a.files[i].encoding = meta.encoding ?? a.files[i].encoding
+    a.files[i].stored_version = a.files[i].editor.document.version
+    a.check_file(i)
+    true
+}
+
+priv fn App.keep_backup(mut a: App, path: str, cause: backup.Error) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let date = std.time.local(now) catch { std.sys.IoError { .. } => std.time.utc(now) }
+    let name = a.title_of(path)
+    let kept = a.backups.keep(path, a.paths.recovered(), name, date) catch {
+        e => {
+            a.unrestored.push(path.clone())
+            a.fail_with("Could not restore the unsaved changes of $name: ${cause.message()}. ${e.message()}")
+            return
+        }
+    }
+    a.fail_with("Could not restore the unsaved changes of $name: ${cause.message()}. A copy is in ${a.paths.display(kept)}.")
+}

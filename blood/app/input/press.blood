@@ -1,8 +1,8 @@
 namespace app
 
-fn App.press(mut a: App, key: canvas.Key, mods: canvas.Mods, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+fn App.press(mut a: App, key: canvas.Key, mods: canvas.Mods, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
     a.forget_hover()
-    if a.pending is .None && a.press_in_layer(key, mods, metrics, mut requests) { return }
+    if a.pending is .None && a.press_in_layer(key, mods, mut requests) { return }
     let stroke = keymap.Stroke.new(key, mods)
     let context = a.context()
     let chord = keymap.Chord { first: stroke, second: .None }
@@ -15,23 +15,23 @@ fn App.press(mut a: App, key: canvas.Key, mods: canvas.Mods, metrics: canvas.Met
     }
     let id = a.keymap.lookup(chord, context) ?? ""
     if id.is_empty() {
-        if chord.second is .Some(_) { a.say("${chord.label()} is not a command.") } else if key == .Space && mods == (canvas.Mods {}) { a.type_text(.Text(" "), metrics, mut requests) }
+        if chord.second is .Some(_) { a.say("${chord.label()} is not a command.") } else if key == .Space && mods == (canvas.Mods {}) { a.type_text(.Text(" "), mut requests) }
         return
     }
-    if a.run(id, metrics, mut requests) { return }
+    if a.run(id, mut requests) { return }
     if !(chord.second is .None) || mods.cmd || mods.ctrl || mods.opt || key is .F(_) { a.say("The command ${keymap.editor_title(id) ?? id} is not in this app yet.") }
 }
 
-priv fn App.press_in_layer(mut a: App, key: canvas.Key, mods: canvas.Mods, metrics: canvas.Metrics, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn App.press_in_layer(mut a: App, key: canvas.Key, mods: canvas.Mods, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
     let is_plain = !(mods.cmd || mods.ctrl || mods.opt)
-    if a.dialog is .Some(shown) {
+    if std.mem.replace(mut a.dialog, .None) is .Some(shown) {
         let dialog = shown
         let answer = dialog.press(key, mods)
         a.dialog = .Some(dialog)
         if answer is .Some(given) { a.answer(given, mut requests) }
         return true
     }
-    if std.mem.replace(mut a.menu, .None) is .Some(open) { return a.press_in_menu(open.clone(), key, metrics, mut requests) }
+    if std.mem.replace(mut a.menu, .None) is .Some(open) { return a.press_in_menu(open.clone(), key, mut requests) }
     if a.picker is .Some(shown) {
         if !is_plain { return false }
         if key == .Escape {
@@ -39,7 +39,7 @@ priv fn App.press_in_layer(mut a: App, key: canvas.Key, mods: canvas.Mods, metri
             return true
         }
         if key == .Enter {
-            a.accept(shown.input.selected, metrics, mut requests)
+            a.accept(shown.input.selected, mut requests)
             return true
         }
         let .Some(picker) = a.take_picker() else { return false }
@@ -48,13 +48,17 @@ priv fn App.press_in_layer(mut a: App, key: canvas.Key, mods: canvas.Mods, metri
         a.picker = .Some(move picker)
         return is_done
     }
+    if key == .Escape && is_plain && a.has_drag() {
+        a.forget_press()
+        return true
+    }
+    if a.focus == .Tree { return a.press_in_tree(key, mods) }
     if !is_plain || mods.shift { return false }
-    if a.focus == .Tree { return a.press_in_tree(key, metrics) }
-    if a.page == .Settings { return a.press_in_settings(key, metrics) }
+    if a.page() == .Settings { return a.press_in_settings(key) }
     false
 }
 
-priv fn App.press_in_menu(mut a: App, move open: menus.Open, key: canvas.Key, metrics: canvas.Metrics, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn App.press_in_menu(mut a: App, move open: menus.Open, key: canvas.Key, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
     let count = menus.count()
     match key {
         .Escape => {
@@ -62,11 +66,11 @@ priv fn App.press_in_menu(mut a: App, move open: menus.Open, key: canvas.Key, me
             return true
         }
         .Up | .Down => open.move_choice(key == .Down)
-        .Left => open = a.menu_at((open.menu + count - 1) % count)
-        .Right => open = a.menu_at((open.menu + 1) % count)
+        .Left => if open.menu is .Some(menu) { open = a.menu_at((menu + count - 1) % count) }
+        .Right => if open.menu is .Some(menu) { open = a.menu_at((menu + 1) % count) }
         .Enter | .Space => {
             a.menu = .Some(open)
-            if a.menu is .Some(menu) && menu.chosen is .Some(i) { a.choose_entry(i, metrics, mut requests) } else { a.menu = .None }
+            if a.menu is .Some(menu) && menu.chosen is .Some(i) { a.choose_entry(i, mut requests) } else { a.menu = .None }
             return true
         }
         _ => {}
@@ -75,51 +79,13 @@ priv fn App.press_in_menu(mut a: App, move open: menus.Open, key: canvas.Key, me
     true
 }
 
-fn App.menu_at(a: App, menu: u64) -> menus.Open {
-    menus.Open.new(menu, { id =>
-        let c = a.registry.get(id)?
-        let is_checked = id == "workbench.action.toggleSidebarVisibility" && a.has_sidebar
-        .Some(menus.Command { title: c.title.clone(), keys: a.keymap.label(id), is_disabled: !a.is_enabled(id), is_checked })
-    })
-}
-
-priv fn App.press_in_tree(mut a: App, key: canvas.Key, metrics: canvas.Metrics) -> bool needs { std.sys.Fs } {
-    let count = a.tree.nodes.len()
-    if count == 0 { return false }
-    let at = a.tree.cursor
-    let is_open = a.tree.nodes[at].is_open
-    match key {
-        .Up => if at > 0 { a.tree.cursor -= 1 }
-        .Down => if at + 1 < count { a.tree.cursor += 1 }
-        .Home => a.tree.cursor = 0
-        .End => a.tree.cursor = count - 1
-        .Enter | .Space => a.activate(metrics)
-        .Right => if is_open { a.tree.cursor = std.num.min(at + 1, count - 1) } else if a.tree.nodes[at].is_dir { a.activate(metrics) }
-        .Left => if is_open { a.activate(metrics) } else { a.tree.cursor = a.tree.parent(at) ?? at }
-        _ => return false
-    }
-    a.tree.reveal(a.areas(metrics).tree.h)
-    true
-}
-
-fn App.activate(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs } {
-    let node = a.tree.nodes[a.tree.cursor]
-    let (path, name) = (node.path.clone(), node.name.clone())
-    if !node.is_dir {
-        a.open_file(path)
-        return
-    }
-    a.tree.toggle(a.tree.cursor) catch { e => a.fail_with("Could not read $name: ${e.kind.message()}") }
-    a.tree.scroll_by(0.0, a.areas(metrics).tree.h)
-}
-
-priv fn App.press_in_settings(mut a: App, key: canvas.Key, metrics: canvas.Metrics) -> bool needs { std.sys.Fs } {
+priv fn App.press_in_settings(mut a: App, key: canvas.Key) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some(view) = a.take_preferences() else { return false }
-    let at = a.areas(metrics).editor.at
+    let at = a.editor_layout(a.metrics).at
     let change: Option<preferences.Change> = .None
     let is_known = true
     match key {
-        .Up | .Down => view.move_by(key == .Down, a.settings, metrics, at.w, at.h)
+        .Up | .Down => view.move_by(key == .Down, a.settings, a.metrics, at.w, at.h)
         .Enter => change = view.accept(a.settings)
         .Space if view.focus == .List => change = view.accept(a.settings)
         .Escape => view.cancel()
@@ -130,7 +96,7 @@ priv fn App.press_in_settings(mut a: App, key: canvas.Key, metrics: canvas.Metri
     is_known
 }
 
-fn App.apply_change(mut a: App, move change: Option<preferences.Change>) needs { std.sys.Fs } {
+fn App.apply_change(mut a: App, move change: Option<preferences.Change>) needs { std.sys.Fs, std.sys.Clock } {
     let .Some(shown) = a.preferences else { return }
     let scope = shown.scope
     let is_typing = shown.focus == .Value
@@ -146,17 +112,17 @@ fn App.apply_change(mut a: App, move change: Option<preferences.Change>) needs {
     }
 }
 
-fn App.type_letters(mut a: App, content: str, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
-    let is_field = a.picker is .Some(_) || a.focus == .Page && a.page != .Empty
+fn App.type_letters(mut a: App, content: str, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let is_field = a.picker is .Some(_) || a.focus == .Page && a.page() != .Empty || a.focus == .Tree && a.tree.has_text_focus()
     if a.pending is .None && is_field {
-        a.type_text(.Text(content.clone()), metrics, mut requests)
+        a.type_text(.Text(content.clone()), mut requests)
         return
     }
     let letters = [c for c in content.lower().chars()]
-    if letters.len() == 1 { a.press(.Char(letters[0]), canvas.Mods { shift: content != content.lower() }, metrics, mut requests) }
+    if letters.len() == 1 { a.press(.Char(letters[0]), canvas.Mods { shift: content != content.lower() }, mut requests) }
 }
 
-fn App.type_text(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs } {
+fn App.type_text(mut a: App, event: canvas.Event, mut requests: canvas.Requests) needs { std.sys.Fs } {
     if a.dialog is .Some(_) || a.menu is .Some(_) { return }
     if a.take_picker() is .Some(taken) {
         let picker = taken
@@ -165,11 +131,16 @@ fn App.type_text(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut r
         a.picker = .Some(move picker)
         return
     }
-    if a.focus != .Page { return }
-    if a.active() is .Some(i) { a.files[i].editor.update(event, a.areas(metrics).editor, mut requests) }
-    if a.page == .Settings && a.take_preferences() is .Some(taken) {
+    if a.focus == .Tree {
+        if a.tree.has_text_focus() { a.tree.type_in(event) }
+        return
+    }
+    a.edit(event, mut requests)
+    if a.page() == .Settings && a.take_preferences() is .Some(taken) {
         let view = taken
         view.type_in(event)
         a.preferences = .Some(move view)
     }
 }
+
+priv fn App.has_drag(a: App) -> bool { a.pressed == .Some(.Tab) || a.pressed == .Some(.Tree) }

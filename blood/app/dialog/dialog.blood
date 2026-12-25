@@ -1,0 +1,76 @@
+namespace app
+
+const ANSWERS: str = "answer"
+
+@derive(Eq, Show)
+pub enum Act {
+    Cancel
+    Quit { is_saving: bool }
+    Close { tabs: Vec<TabRef>, is_saving: bool }
+    OpenFolder { path: str, is_saving: bool }
+    Overwrite(str)
+    Compare(str)
+    Replace { from: str, to: str }
+    Delete { paths: Vec<str>, uses_trash: bool }
+    DeleteAndSilence(Vec<str>)
+    UndoFiles
+}
+
+@derive(Eq, Show)
+pub struct Button {
+    pub label: str
+    pub act: Act
+}
+
+@derive(Eq, Show)
+pub struct Dialog {
+    pub title: str
+    pub detail: str
+    pub buttons: Vec<Button>
+    pub choice: u64 = 0
+}
+
+fn Dialog.press(mut d: Dialog, key: canvas.Key, mods: canvas.Mods) -> Option<Act> {
+    let count = d.buttons.len()
+    let step = match key {
+        .Escape => return .Some(.Cancel)
+        .Enter | .Space => return .Some(d.buttons[d.choice].act.clone())
+        .Left => count - 1
+        .Right => 1
+        .Tab => if mods.shift { count - 1 } else { 1 }
+        _ => 0
+    }
+    d.choice = (d.choice + step) % count
+    .None
+}
+
+fn Dialog.draw(d: Dialog, mut p: design.Painter) {
+    let window = canvas.Rect { x: 0.0, y: 0.0, w: p.metrics.width, h: p.metrics.height }
+    let width = design.DIALOG_WIDTH - 2.0 * design.PAD_VIEW
+    let titles = p.metrics.wrap(d.title, design.STRONG, width)
+    let details = p.metrics.wrap(d.detail, design.BODY, width)
+    let lines = (titles.len() + details.len()).to_f32() * design.ROW_HEIGHT
+    let height = lines + 3.0 * design.GAP_SECTION + design.CONTROL_HEIGHT
+    p.open(window, design.SCRIM)
+    p.open_popover(window.centered(design.DIALOG_WIDTH, height), p.palette.layer.widget, p.palette.border.widget)
+    let line = canvas.Rect { x: design.PAD_VIEW, y: design.GAP_SECTION, w: width, h: design.ROW_HEIGHT }
+    for part in titles {
+        p.text(part, line, p.palette.text.strong, design.STRONG)
+        line.y += design.ROW_HEIGHT
+    }
+    for part in details {
+        p.text(part, line, p.palette.text.secondary)
+        line.y += design.ROW_HEIGHT
+    }
+    let x = design.DIALOG_WIDTH - design.PAD_VIEW
+    let i = d.buttons.len()
+    while i > 0 {
+        i -= 1
+        let w = p.button_width(d.buttons[i].label)
+        x -= w
+        let at = canvas.Rect { x, y: height - design.GAP_SECTION - design.CONTROL_HEIGHT, w, h: design.CONTROL_HEIGHT }
+        p.button(d.buttons[i].label, at, if i == 0 { .Primary } else { .Secondary }, design.Look { is_focused: i == d.choice })
+        p.item(at, ANSWERS, i)
+        x -= design.GAP_CONTROL
+    }
+}

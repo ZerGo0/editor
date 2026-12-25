@@ -1,0 +1,23 @@
+namespace explorer
+
+pub fn Tree.has_text_focus(t: Tree) -> bool { t.is_editing() || t.is_find_focused() }
+
+pub fn Tree.type_in(mut t: Tree, event: canvas.Event) needs { std.sys.Fs } {
+    if t.is_editing() { t.change_edit({ edit => edit.field.update(event) }) } else { t.change_finder({ f => f.field.update(event) }) }
+    t.text_changed()
+}
+
+pub fn Tree.run(mut t: Tree, id: str, mut requests: canvas.Requests) -> bool needs { std.sys.Fs } {
+    let is_done = false
+    if t.is_editing() {
+        t.change_edit({ edit => is_done = edit.field.run(id, mut requests) })
+    } else if t.is_find_focused() {
+        t.change_finder({ f => is_done = f.field.run(id, mut requests) })
+    }
+    if is_done { t.text_changed() }
+    is_done
+}
+
+priv fn Tree.text_changed(mut t: Tree) needs { std.sys.Fs } {
+    if t.is_editing() { t.validate() } else if t.is_finding() { t.rebuild() }
+}

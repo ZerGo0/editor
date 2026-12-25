@@ -1,0 +1,89 @@
+namespace fileops
+
+const OWNER_ACCESS: u32 = 0o700
+const PERMISSION_BITS: u32 = 0o777
+
+fn move_entry(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    if is_inside(to, from) { fail Error.IntoItself }
+    let stat = std.sys.Fs.lstat(from) catch { e => fail error_at(e, from) }
+    if is_case_change(from, to)? {
+        std.sys.Fs.rename(from, to) catch { e => fail error_at(e, from) }
+        return
+    }
+    reserve(to, stat.kind == .Dir)?
+    std.sys.Fs.rename(from, to) catch {
+        e => {
+            std.sys.Fs.remove(to) catch { left => fail error_at(left, to) }
+            if e.kind != (std.sys.IoKind.Other { code: std.os.EXDEV }) { fail error_at(e, from) }
+            move_by_copy(from, to)?
+        }
+    }
+}
+
+priv fn reserve(path: str, is_folder: bool) needs { std.sys.Fs } fails { Error } {
+    try {
+        if is_folder { std.sys.Fs.create_dir(path)? } else { std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)? }
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Error.Missing(name_of(folder_of(path)))
+        e => fail error_at(e, path)
+    }
+}
+
+fn move_by_copy(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    refuse_special(from)?
+    copy_entry(from, to)?
+    std.sys.Fs.remove_tree(from) catch { _ => fail Error.NotRemoved(name_of(from)) }
+}
+
+priv fn refuse_special(folder: str) needs { std.sys.Fs } fails { Error } {
+    let stat = std.sys.Fs.lstat(folder) catch { e => fail error_at(e, folder) }
+    if stat.kind != .Dir { return }
+    for entry in std.sys.Fs.list(folder) catch { e => fail error_at(e, folder) } {
+        if entry.kind == .Other { fail Error.Special(entry.name.clone()) }
+        if entry.kind == .Dir { refuse_special(std.path.join(folder, entry.name))? }
+    }
+}
+
+fn copy_entry(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    let stat = std.sys.Fs.lstat(from) catch { e => fail error_at(e, from) }
+    match stat.kind {
+        .Symlink => copy_link(from, to)?
+        .Dir => copy_folder(from, to, stat.mode.to_u32() & PERMISSION_BITS)?
+        .File => {
+            let _ = std.sys.Fs.copy_file_with(from, to, .{ overwrite: .FailIfExists }) catch { e => fail error_at(e, if e.kind == .Exists { to } else { from }) }
+        }
+        .Other => fail Error.Special(name_of(from))
+    }
+}
+
+priv fn copy_link(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    let target = std.sys.Fs.read_link(from) catch { e => fail error_at(e, from) }
+    std.sys.Fs.symlink(target, to) catch { e => fail error_at(e, to) }
+}
+
+priv fn copy_folder(from: str, to: str, mode: u32) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.create_dir_mode(to, OWNER_ACCESS) catch { e => fail error_at(e, to) }
+    try {
+        copy_children(from, to)?
+        set_mode(to, mode | OWNER_ACCESS)?
+    } catch {
+        e => {
+            std.sys.Fs.remove_tree(to) catch { left => fail error_at(left, to) }
+            fail e
+        }
+    }
+}
+
+priv fn copy_children(from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    let listing = std.sys.Fs.list_lossless(from) catch { e => fail error_at(e, from) }
+    if !listing.invalid.is_empty() { fail Error.OddName(name_of(from)) }
+    for entry in listing.entries {
+        if entry.kind != .Other { copy_entry(std.path.join(from, entry.name), std.path.join(to, entry.name))? }
+    }
+}
+
+priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs } fails { Error } {
+    let folder = std.sys.Fs.open(path, .Read) catch { e => fail error_at(e, path) }
+    defer std.sys.Fs.close_quiet(move folder)
+    std.sys.set_file_mode(folder, mode) catch { e => fail error_at(e, path) }
+}

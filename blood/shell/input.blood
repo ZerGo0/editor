@@ -6,6 +6,8 @@ pub enum Msg {
     Wake(u64)
     Shown
     Close
+    Poll
+    Native
 }
 
 priv fn mods_of(m: ui.Mods) -> canvas.Mods { canvas.Mods { cmd: m.cmd, shift: m.shift, opt: m.opt, ctrl: m.ctrl } }
@@ -33,10 +35,18 @@ priv fn key_of(key: ui.KeyIn) -> Option<canvas.Key> {
     }
 }
 
+priv fn button_of(button: ui.Button, mods: ui.Mods) -> canvas.Button {
+    match button {
+        .Right => .Right
+        .Middle => .Middle
+        _ => if mods.ctrl && std.os.target() is .MacOs { .Right } else { .Left }
+    }
+}
+
 priv fn event_of(e: ui.InputEvent) -> Option<canvas.Event> {
     match e.kind {
-        .Down { button, clicks } => if button == .Left { .Some(.Down { x: e.x, y: e.y, clicks, mods: mods_of(e.mods) }) } else { .None }
-        .Move => .Some(.Move { x: e.x, y: e.y })
+        .Down { button, clicks } => .Some(.Down { x: e.x, y: e.y, button: button_of(button, e.mods), clicks, mods: mods_of(e.mods) })
+        .Move => .Some(.Move { x: e.x, y: e.y, mods: mods_of(e.mods) })
         .Up { .. } | .Cancel => .Some(.Up)
         .Leave => .Some(.Leave)
         .Wheel { dx, dy, .. } => .Some(.Wheel { x: e.x, y: e.y, dx, dy })

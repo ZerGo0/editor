@@ -1,0 +1,113 @@
+namespace documents.atomic_tests
+
+const OLD: str = "the old text"
+const NEW: str = "the new and longer text"
+
+fn failed_save(path: str) -> str needs { std.sys.Fs } fails { documents.LoadError } {
+    let stamp = documents.load(path)?.stamp
+    match documents.support_tests.save_error(path, NEW, .Some(stamp)) {
+        .Some(e) => e.message()
+        .None => ""
+    }
+}
+
+test "a full disk keeps the old file, wherever the write stops" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, OLD)?
+        for room in 0..NEW.len() {
+            provide { documents.faults_tests.FullDisk(room) } { assert failed_save(path)? == "The disk is full" }
+            assert std.sys.Fs.read_text(path)? == OLD
+            assert documents.support_tests.names_in(dir.path())? == "a.go"
+        }
+    }
+}
+
+test "a failed sync or rename keeps the old file and leaves nothing behind" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, OLD)?
+        provide { documents.faults_tests.BrokenSync } { assert failed_save(path)? != "" }
+        provide { documents.faults_tests.BrokenRename } { assert failed_save(path)? != "" }
+        assert std.sys.Fs.read_text(path)? == OLD
+        assert documents.support_tests.names_in(dir.path())? == "a.go"
+    }
+}
+
+test "a process that stops before the rename leaves a complete old file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, OLD)?
+        provide { documents.faults_tests.StoppedBeforeRename } { assert failed_save(path)? != "" }
+        assert std.sys.Fs.list(dir.path())?.len() == 2
+        let loaded = documents.load(path)?
+        assert loaded.content == OLD
+        let _ = documents.support_tests.save_text(path, NEW, .Some(loaded.stamp), false)?
+        assert documents.load(path)?.content == NEW
+        let entries = std.sys.Fs.list(dir.path())?
+        assert entries.len() == 2
+        assert entries[0].name.starts_with(".a.go.") && entries[0].name.ends_with(".tmp")
+    }
+}
+
+test "a folder that cannot be synced reports the stamp of the written file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, OLD)?
+        let stamp = documents.load(path)?.stamp
+        let error: Option<documents.SaveError> = .None
+        provide { documents.faults_tests.BrokenFolderSync } { error = documents.support_tests.save_error(path, NEW, .Some(stamp)) }
+        assert std.sys.Fs.read_text(path)? == NEW
+        assert error is .Some(.Unconfirmed(written)) && documents.disk_state(path, written) == .Same
+    }
+}
+
+test "an error names the target, not the temporary file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        let missing = dir.join("gone/a.go")?
+        let failure = try documents.write_atomic(missing, b"x", 0o644)
+        assert failure == .Err(std.sys.io(.NotFound, missing))
+        provide { documents.faults_tests.BrokenRename } {
+            let refused = try documents.write_atomic(path, b"x", 0o644)
+            assert refused is .Err(e) && e.path == path
+        }
+    }
+}
+
+test "an atomic write sets the asked permission bits and follows a link" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("private")?
+        let link = dir.join("link")?
+        std.sys.Fs.symlink(path, link)?
+        documents.write_atomic(link, b"one", 0o600)?
+        assert documents.support_tests.mode_of(path)? == 0o600
+        documents.write_atomic(path, b"two", 0o666)?
+        assert documents.support_tests.mode_of(path)? == 0o666
+        assert std.sys.Fs.read_text(link)? == "two"
+        assert std.sys.Fs.read_link(link)? == path
+    }
+}
+
+test "a file with the longest possible name can be saved" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a${"é".repeat(127)}")?
+        let stamp = documents.support_tests.save_text(path, OLD, .None, false)?
+        let _ = documents.support_tests.save_text(path, NEW, .Some(stamp), false)?
+        assert std.sys.Fs.read_text(path)? == NEW
+    }
+}

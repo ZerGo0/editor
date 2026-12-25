@@ -1,0 +1,42 @@
+namespace backup
+
+pub fn Store.open(dir: str) -> Store needs { std.sys.Fs } {
+    let store = Store { dir: dir.clone() }
+    let entries = std.sys.Fs.list(dir) catch {
+        e => {
+            if e.kind != .NotFound { store.problems.push("Could not read the backups in $dir: ${documents.io_message(e)}") }
+            return store
+        }
+    }
+    for entry in entries {
+        let extension = std.path.extension(entry.name) ?? ""
+        if entry.kind != .File || entry.name.starts_with(".") { continue }
+        if extension == META_EXTENSION { store.open_entry(std.path.join(dir, entry.name)) }
+        let description = entry.name.replace(".$TEXT_EXTENSION", ".$META_EXTENSION")
+        if extension == TEXT_EXTENSION && !entries.any({ other => other.name == description }) {
+            store.problems.push("The backup ${std.path.join(dir, entry.name)} has no description")
+        }
+    }
+    store
+}
+
+priv fn Store.open_entry(mut s: Store, file: str) needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) catch {
+        e => {
+            s.problems.push("Could not read the backup $file: ${documents.io_message(e)}")
+            return
+        }
+    }
+    let json = (move bytes).into_str() ?? ""
+    let .Some(meta) = meta_of(json) else {
+        s.problems.push("The backup $file is damaged")
+        return
+    }
+    if !has_text(s.dir, meta) { s.problems.push("The backup of ${meta.path} does not match its description") }
+    s.metas.insert(meta.path.clone(), meta)
+}
+
+priv fn has_text(dir: str, meta: Meta) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(text_file(dir, key_of(meta.path))) catch { std.sys.IoError { .. } => return false }
+    stat.len == meta.size
+}

@@ -1,0 +1,87 @@
+namespace layout
+
+const FIRST_GROUP: u64 = 1
+const SECOND_GROUP: u64 = 2
+
+pub struct Layout {
+    pub groups: Vec<Group> = [Group { id: FIRST_GROUP }]
+    pub root: Node = .Leaf(FIRST_GROUP)
+    pub active: u64 = FIRST_GROUP
+    priv next_id: u64 = SECOND_GROUP
+}
+
+pub fn Layout.new() -> Layout { Layout {} }
+
+pub fn Layout.restored(move groups: Vec<Group>, move root: Node, active: u64) -> Layout {
+    if groups.is_empty() { return Layout {} }
+    let next_id = FIRST_GROUP
+    for g in groups { next_id = std.num.max(next_id, g.id + 1) }
+    let l = Layout { groups, root, active, next_id }
+    if l.index_of(active) is .None { l.active = l.root.ids()[0] }
+    l
+}
+
+pub fn Layout.index_of(l: Layout, group: u64) -> Option<u64> {
+    for i in 0..l.groups.len() { if l.groups[i].id == group { return .Some(i) } }
+    .None
+}
+
+pub fn Layout.at(l: Layout, group: u64) -> u64 { l.index_of(group) ?? 0 }
+
+pub fn Layout.current(l: Layout) -> u64 { l.at(l.active) }
+
+pub fn Layout.active_path(l: Layout) -> Option<str> { l.groups[l.current()].active_path() }
+
+pub fn Layout.split(mut l: Layout, group: u64, side: Direction) -> u64 {
+    let id = l.next_id
+    l.next_id += 1
+    l.root = l.root.with(group, id, side)
+    l.groups.push(Group { id })
+    id
+}
+
+priv fn place_in(order: [u64], group: u64) -> u64 {
+    for i in 0..order.len() { if order[i] == group { return i } }
+    0
+}
+
+pub fn Layout.remove(mut l: Layout, group: u64) {
+    if l.groups.len() < 2 { return }
+    let order = l.root.ids()
+    let was = place_in(order, group)
+    let .Some(root) = l.root.without(group) else { return }
+    l.root = root
+    l.groups.retain({ g => g.id != group })
+    if l.active == group { l.active = l.root.ids()[std.num.max(was, 1) - 1] }
+}
+
+pub fn Layout.beside(l: Layout, step: i64) -> u64 {
+    let order = l.root.ids()
+    let count = order.len().to_i64()
+    let at = place_in(order, l.active).to_i64()
+    order[((at + step) % count + count).to_u64() % order.len()]
+}
+
+pub fn Layout.even(mut l: Layout) { l.root = l.root.even() }
+
+pub fn Layout.resize(mut l: Layout, split: u64, percent: f32) { l.root = l.root.resized(split, percent) }
+
+pub fn Layout.move_tab(mut l: Layout, from: u64, i: u64, to: u64, slot: Slot) {
+    let source = l.at(from)
+    if from == to {
+        if slot is .At(at) { l.groups[source].move_tab(i, at) }
+        return
+    }
+    if i >= l.groups[source].tabs.len() { return }
+    let tab = l.groups[source].tabs[i].clone()
+    l.groups[source].close(i)
+    let target = l.at(to)
+    if l.groups[target].find(tab.path) is .None { l.groups[target].put(tab.clone(), slot) }
+    l.groups[target].show(l.groups[target].find(tab.path) ?? 0)
+    l.active = to
+    if l.groups[source].tabs.is_empty() { l.remove(from) }
+}
+
+pub fn Layout.shows(l: Layout, path: str) -> bool { l.groups.any({ g => g.find(path) is .Some(_) }) }
+
+pub fn Layout.rename(mut l: Layout, from: str, to: str) { for g in mut l.groups { g.rename(from, to) } }

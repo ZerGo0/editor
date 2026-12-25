@@ -29,14 +29,31 @@ pub struct Mods {
     pub ctrl: bool = false
 }
 
+@derive(Copy, Eq, Show)
+pub enum Button { Left, Right, Middle }
+
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub is_dark: bool
+    pub has_contrast: bool
+    pub accent: Option<u32>
+}
+
+@derive(Eq, Show)
+pub enum Ask {
+    OpenFile
+    OpenFolder
+    SaveFile { folder: str, name: str }
+}
+
 @derive(Eq, Show)
 pub enum Event {
     Key { key: Key, mods: Mods }
     Text(str)
     Composing(str)
     Paste(str)
-    Down { x: f32, y: f32, clicks: u32, mods: Mods }
-    Move { x: f32, y: f32 }
+    Down { x: f32, y: f32, button: Button, clicks: u32, mods: Mods }
+    Move { x: f32, y: f32, mods: Mods }
     Up
     Leave
     Wheel { x: f32, y: f32, dx: f32, dy: f32 }
@@ -46,6 +63,11 @@ pub enum Event {
     Wake
     Shown
     Close
+    Poll
+    Look(Look)
+    Menu(str)
+    Answered { ask: Ask, path: str }
+    Refused(str)
 }
 
 pub struct Requests {
@@ -55,4 +77,7 @@ pub struct Requests {
     pub wake_ms: Option<u64> = .None
     pub screenshot: Option<str> = .None
     pub quit: bool = false
+    pub ask: Option<Ask> = .None
+    pub reveal: Option<str> = .None
+    pub menus: Option<str> = .None
 }

@@ -37,14 +37,13 @@ pub fn Painter.matched_text(mut p: Painter, label: str, matches: [u64], at: canv
     let shown = p.metrics.fit(label, BODY, at.w)
     let x = at.x
     let from: u64 = 0
-    let next: u64 = 0
+    let letter: u64 = 0
     while from < shown.len() {
-        while next < matches.len() && matches[next] < from { next += 1 }
-        let is_match = next < matches.len() && matches[next] == from
+        let is_match = matches.any({ m => m == letter })
         let end = from
-        while end < shown.len() && (next < matches.len() && matches[next] == end) == is_match {
-            if is_match { next += 1 }
+        while end < shown.len() && matches.any({ m => m == letter }) == is_match {
             end += std.text.scalar_len(shown.byte(end))
+            letter += 1
         }
         let part = shown[from..end]
         let w = p.metrics.width_of(part, BODY)
@@ -56,12 +55,38 @@ pub fn Painter.matched_text(mut p: Painter, label: str, matches: [u64], at: canv
 
 const MATCH_SLACK: f32 = 4.0
 
-pub fn Painter.empty(mut p: Painter, icon: str, title: str, message: str) {
-    let at = p.bounds().centered(std.num.min(p.pane.w, EMPTY_WIDTH), EMPTY_HEIGHT)
+pub fn Painter.empty(mut p: Painter, icon: str, title: str, message: str) { let _ = p.empty_text(icon, title, message, 0.0) }
+
+pub struct EmptyAction {
+    pub label: str
+    pub command: str
+}
+
+pub fn Painter.empty_action(mut p: Painter, icon: str, title: str, message: str, action: EmptyAction) {
+    let bottom = p.empty_text(icon, title, message, GAP_CONTROL + CONTROL_HEIGHT)
+    let w = p.button_width(action.label)
+    let at = canvas.Rect { x: std.f32.floor((p.pane.w - w) / 2.0), y: bottom + GAP_CONTROL, w, h: CONTROL_HEIGHT }
+    p.button(action.label, at, .Secondary)
+    p.target(at, .Command(action.command.clone()))
+}
+
+priv fn Painter.empty_text(mut p: Painter, icon: str, title: str, message: str, extra: f32) -> f32 {
+    let w = std.num.min(p.pane.w - 2.0 * PAD_ROW, EMPTY_WIDTH)
+    let titles = p.metrics.wrap(title, STRONG, w)
+    let messages = p.metrics.wrap(message, LABEL, w)
+    let h = ICON_SIZE_LARGE + GAP_CONTROL + (titles.len() + messages.len()).to_f32() * ROW_HEIGHT
+    let at = p.bounds().centered(w, h + extra)
     p.icon(icon, canvas.Rect { h: ICON_SIZE_LARGE, ..at }, p.palette.text.muted, ICON_SIZE_LARGE)
-    p.text(title, canvas.Rect { y: at.y + ICON_SIZE_LARGE + GAP_CONTROL, h: ROW_HEIGHT, ..at }, p.palette.text.primary, STRONG, .Center)
-    p.text(message, canvas.Rect { y: at.y + ICON_SIZE_LARGE + GAP_CONTROL + ROW_HEIGHT, h: ROW_HEIGHT, ..at }, p.palette.text.secondary, LABEL, .Center)
+    let line = canvas.Rect { y: at.y + ICON_SIZE_LARGE + GAP_CONTROL, h: ROW_HEIGHT, ..at }
+    for part in titles {
+        p.text(part, line, p.palette.text.primary, STRONG, .Center)
+        line.y += ROW_HEIGHT
+    }
+    for part in messages {
+        p.text(part, line, p.palette.text.secondary, LABEL, .Center)
+        line.y += ROW_HEIGHT
+    }
+    line.y
 }
 
 const EMPTY_WIDTH: f32 = 480.0
-const EMPTY_HEIGHT: f32 = 84.0

@@ -1,0 +1,67 @@
+namespace app
+
+fn App.press_in_tree(mut a: App, key: canvas.Key, mods: canvas.Mods) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if a.tree.is_editing() { return a.press_in_name(key, mods) }
+    let height = a.areas(a.metrics).tree.h
+    let is_done = a.tree.press(key, mods, height) catch {
+        e => {
+            a.fail_with("Could not read the folder: ${e.kind.message()}")
+            true
+        }
+    }
+    if is_done { return true }
+    if a.tree.has_text_focus() { return false }
+    let id = tree_command(key, mods)
+    if id.is_empty() || !a.is_enabled(id) { return false }
+    a.run_in_tree(id)
+}
+
+priv fn tree_command(key: canvas.Key, mods: canvas.Mods) -> str {
+    let cmd = mods == (canvas.Mods { cmd: true })
+    let plain = mods == (canvas.Mods {})
+    match key {
+        .Enter | .F(2) if plain => "renameFile"
+        .Space if plain => "explorer.preview"
+        .Down if cmd => "explorer.open"
+        .Backspace if cmd => "moveFileToTrash"
+        .Delete if plain => "moveFileToTrash"
+        .Backspace if mods == (canvas.Mods { cmd: true, opt: true }) => "deleteFile"
+        .Delete if mods == (canvas.Mods { shift: true }) => "deleteFile"
+        .Char('c') if cmd => "filesExplorer.copy"
+        .Char('x') if cmd => "filesExplorer.cut"
+        .Char('v') if cmd => "filesExplorer.paste"
+        .Char('z') if cmd => "explorer.undo"
+        .Char('z') if mods == (canvas.Mods { cmd: true, shift: true }) => "explorer.redo"
+        _ => ""
+    }
+}
+
+priv fn App.press_in_name(mut a: App, key: canvas.Key, mods: canvas.Mods) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if mods != (canvas.Mods {}) { return false }
+    match key {
+        .Enter => a.commit_name()
+        .Escape => a.tree.cancel_edit()
+        _ => return false
+    }
+    true
+}
+
+fn App.activate(mut a: App, is_preview: bool) needs { std.sys.Fs } {
+    if a.tree.cursor >= a.tree.nodes.len() { return }
+    let path = a.tree.nodes[a.tree.cursor].path.clone()
+    if a.tree.nodes[a.tree.cursor].is_dir {
+        let name = a.tree.nodes[a.tree.cursor].name.clone()
+        a.tree.toggle(a.tree.cursor) catch { e => a.fail_with("Could not read $name: ${e.kind.message()}") }
+        a.tree.scroll_by(0.0, a.areas(a.metrics).tree.h)
+        return
+    }
+    if is_preview { a.preview_file(path) } else { a.open_file(path) }
+    if is_preview { a.focus = .Tree }
+}
+
+fn App.reveal_in_tree(mut a: App, path: str) needs { std.sys.Fs } {
+    if !a.is_in_folder(path) { return }
+    a.has_sidebar = true
+    a.focus = .Tree
+    if a.tree.show_path(path) { a.tree.reveal(a.areas(a.metrics).tree.h) }
+}

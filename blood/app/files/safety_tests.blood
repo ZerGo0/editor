@@ -1,0 +1,246 @@
+namespace app.safety_tests
+
+pub layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSPC, "") }
+    ..
+}
+
+pub layer NoFolderSync(folder: str): std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if dir.display_safe().ends_with(folder) { fail std.sys.io_of(std.os.EIO, folder) }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+test "text without a folder comes back at the next start, and moves to the folder that opens" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let a = app.App.new(app.support_tests.paths_in(dir)?)
+            a.start_empty()
+            a.new_file()
+            let _ = app.support_tests.send(mut a, .Text("my note"))
+            assert app.support_tests.send(mut a, .Close).quit
+            let b = app.App.new(app.support_tests.paths_in(dir)?)
+            b.start_empty()
+            assert app.support_tests.content_of(b, "untitled:Untitled-1") == "my note"
+            let _ = app.support_tests.send(mut b, .Text("so "))
+            let _ = app.support_tests.send(mut b, .Answered { ask: .OpenFolder, path: dir.join("work")? })
+            assert app.support_tests.tabs_of(b) == "Untitled-1*" && app.support_tests.content_of(b, "untitled:Untitled-1") == "so my note"
+            assert std.sys.Fs.list(b.paths.backups(""))?.is_empty()
+        }
+    }
+}
+
+test "text without a folder does not replace an untitled file of the folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let a = app.support_tests.reopened(dir)?
+            a.new_file()
+            let _ = app.support_tests.send(mut a, .Text("in the folder"))
+            assert a.sync_backups(true)
+            let b = app.App.new(app.support_tests.paths_in(dir)?)
+            b.new_file()
+            let _ = app.support_tests.send(mut b, .Text("loose"))
+            assert b.sync_backups(true)
+            let c = app.support_tests.reopened(dir)?
+            assert app.support_tests.content_of(c, "untitled:Untitled-1") == "in the folder"
+            assert app.support_tests.content_of(c, "untitled:Untitled-2") == "loose"
+        }
+    }
+}
+
+test "line endings stay the same after a crash and after a change on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let (mixed, gone, outside) = (dir.join("work/mixed.txt")?, dir.join("work/gone.txt")?, dir.join("work/outside.txt")?)
+            app.support_tests.put(mixed, "a\nb\r\nc\n")?
+            app.support_tests.put(gone, "a\r\nb\r\n")?
+            app.support_tests.put(outside, "a\nb\n")?
+            let a = app.support_tests.reopened(dir)?
+            for path in [gone.clone(), mixed.clone()] {
+                a.open_file(path)
+                let _ = app.support_tests.send(mut a, .Text("x"))
+            }
+            assert a.sync_backups(true)
+            std.sys.Fs.remove(gone)?
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.content_of(b, mixed) == "xa\nb\r\nc\n"
+            assert app.support_tests.content_of(b, gone) == "xa\r\nb\r\n"
+            b.open_file(outside)
+            app.support_tests.put(outside, "a\r\nb\r\nc\r\n")?
+            let _ = app.support_tests.send(mut b, .Poll)
+            let _ = app.support_tests.press(mut b, .Enter)
+            let _ = app.support_tests.press(mut b, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.read(outside) == "\r\na\r\nb\r\nc\r\n"
+        }
+    }
+}
+
+test "a rename onto an open deleted file keeps the unsaved text of both" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let (path, other) = (dir.join("work/b.go")?, dir.join("work/A.txt")?)
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            std.sys.Fs.remove(path)?
+            a.open_file(other)
+            let _ = app.support_tests.send(mut a, .Text("other "))
+            assert a.sync_backups(true)
+            std.sys.Fs.rename(other, path)?
+            a.follow(fileops.Change { label: "", moves: [fileops.Move { from: other, to: path.clone() }] })
+            assert app.support_tests.tabs_of(a) == "Untitled-1 b.go*" && a.files.len() == 2
+            assert app.support_tests.content_of(a, path) == "other text"
+            assert app.support_tests.content_of(a, "untitled:Untitled-1") == "mine package b\n"
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.content_of(b, path) == "other text" && app.support_tests.content_of(b, "untitled:Untitled-1") == "mine package b\n"
+        }
+    }
+}
+
+test "a backup that another window deleted is written again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/b.go")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            assert a.sync_backups(true)
+            let b = app.support_tests.reopened(dir)?
+            b.drop_all_backups()
+            assert app.support_tests.send(mut a, .Close).quit
+            assert app.support_tests.content_of(app.support_tests.reopened(dir)?, path) == "mine package b\n"
+        }
+    }
+}
+
+test "a backup that cannot be restored or moved stays in its place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/b.go")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("lost "))
+            assert a.sync_backups(true)
+            let store = a.paths.backups(a.root)
+            for entry in std.sys.Fs.list(store)? { if entry.name.ends_with(".txt") { app.support_tests.put(std.path.join(store, entry.name), "another size")? } }
+            app.support_tests.put(a.paths.recovered(), "a file in the way")?
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.notice_of(b).starts_with("Could not restore the unsaved changes of b.go")
+            let _ = app.support_tests.send(mut b, .Poll)
+            let _ = app.support_tests.press(mut b, .Char('w'), app.support_tests.CMD)
+            assert std.sys.Fs.list(store)?.len() == 2
+            b.open_file(path)
+            let _ = app.support_tests.send(mut b, .Text("x"))
+            assert !app.support_tests.send(mut b, .Close).quit
+        }
+    }
+}
+
+test "a rename keeps a backup at each moment" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/b.go")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            assert a.sync_backups(true)
+            provide { FullDisk } { a.rename_file(path, dir.join("work/new.go")?) }
+            assert app.support_tests.content_of(app.support_tests.reopened(dir)?, path) == "mine package b\n"
+            a.rename_file(dir.join("work/new.go")?, dir.join("work/last.go")?)
+            assert app.support_tests.content_of(app.support_tests.reopened(dir)?, dir.join("work/last.go")?) == "mine package b\n"
+        }
+    }
+}
+
+test "Save As that the disk does not confirm goes on with the new file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let (path, copy) = (dir.join("work/b.go")?, dir.join("work/pkg/copy.go")?)
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            provide { NoFolderSync("work/pkg") } { a.save_as(path, copy, false) }
+            assert app.support_tests.notice_of(a) == "Could not confirm that copy.go is on the disk. Save it again."
+            assert app.support_tests.tabs_of(a) == "copy.go*" && app.support_tests.is_modified(a)
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert a.dialog is .None && !app.support_tests.is_modified(a)
+            assert app.support_tests.read(copy) == "mine package b\n" && app.support_tests.read(path) == "package b\n"
+        }
+    }
+}
+
+test "a locked file does not change on save, and unlocks after Save As or on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/A.txt")?
+            app.support_tests.put(dir.join("work/.editorconfig")?, "root = true\n[*]\ninsert_final_newline = true\n")?
+            let fd = std.sys.Fs.open(path, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.set_file_mode(fd, 0o444)?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.notice_of(a) == "Could not save A.txt: The file is read-only. Your changes are still open."
+            assert app.support_tests.content_of(a, path) == "text" && !app.support_tests.is_modified(a)
+            let copy = dir.join("work/copy.txt")?
+            a.save_as(path, copy, false)
+            let _ = app.support_tests.send(mut a, .Text("typed "))
+            assert app.support_tests.content_of(a, copy) == "typed text\n"
+            a.open_file(path)
+            std.sys.set_file_mode(fd, 0o644)?
+            let _ = app.support_tests.send(mut a, .Poll)
+            let _ = app.support_tests.send(mut a, .Text("free "))
+            assert app.support_tests.content_of(a, path) == "free text"
+        }
+    }
+}
+
+test "Save As uses the EditorConfig rules of the new path, and a failed save changes no text" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            app.support_tests.put(dir.join("work/.editorconfig")?, "root = true\n[*.txt]\nend_of_line = crlf\n[*.md]\ntrim_trailing_whitespace = true\n")?
+            let path = dir.join("work/n.md")?
+            app.support_tests.put(path, "a  \nb\n")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            provide { FullDisk } { let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD) }
+            assert app.support_tests.notice_of(a) == "Could not save n.md: The disk is full. Your changes are still open."
+            assert app.support_tests.content_of(a, path) == "a  \nb\n"
+            let copy = dir.join("work/n.txt")?
+            a.save_as(path, copy, false)
+            assert app.support_tests.read(copy) == "a  \r\nb\r\n" && app.support_tests.content_of(a, copy) == "a  \r\nb\r\n"
+        }
+    }
+}

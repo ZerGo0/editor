@@ -1,0 +1,74 @@
+namespace documents.encoding_tests
+
+const CONTENT: str = "one\r\ntwo é\n😀 three\r"
+
+fn round_trip(path: str, bytes: Vec<u8>, encoding: documents.Encoding, content: str) needs { std.sys.Fs } fails { std.sys.IoError, documents.LoadError, documents.SaveError } {
+    std.sys.Fs.write(path, bytes)?
+    let loaded = documents.load(path)?
+    assert loaded.encoding == encoding
+    assert loaded.content == content
+    let _ = documents.save(path, std.bytes.of_str(loaded.content), loaded.encoding, .Some(loaded.stamp), false)?
+    assert std.sys.Fs.read(path)? == bytes
+}
+
+test "every encoding is written back byte for byte" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.txt")?
+        let marked: Vec<u8> = [0xEF, 0xBB, 0xBF]
+        marked.push_bytes(CONTENT)
+        let little: Vec<u8> = [0xFF, 0xFE]
+        let big: Vec<u8> = [0xFE, 0xFF]
+        for unit in std.utf16.utf8_to_utf16(CONTENT) {
+            little.push_u16_le(unit)
+            big.push_u16_be(unit)
+        }
+        round_trip(path, std.bytes.of_str(CONTENT), .Utf8, CONTENT)?
+        round_trip(path, marked, .Utf8Bom, CONTENT)?
+        round_trip(path, little, .Utf16Le, CONTENT)?
+        round_trip(path, big, .Utf16Be, CONTENT)?
+    }
+}
+
+test "a file with only a mark is empty text and keeps the mark" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.txt")?
+        round_trip(path, [0xEF, 0xBB, 0xBF], .Utf8Bom, "")?
+        round_trip(path, [0xFF, 0xFE], .Utf16Le, "")?
+        round_trip(path, [0xFE, 0xFF], .Utf16Be, "")?
+    }
+}
+
+test "broken UTF-16 is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.txt")?
+        std.sys.Fs.write(path, [0xFF, 0xFE, 0x61])?
+        assert documents.support_tests.load_error(path) == .Some(.NotUtf8)
+        std.sys.Fs.write(path, [0xFF, 0xFE, 0x00, 0xD8])?
+        assert documents.support_tests.load_error(path) == .Some(.NotUtf8)
+        std.sys.Fs.write(path, [0xFF, 0xFE, 0x00, 0x00, 0x61, 0x00, 0x00, 0x00])?
+        assert documents.support_tests.load_error(path) == .Some(.Binary)
+    }
+}
+
+test "text that is not UTF-8 is not written as UTF-16" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let refused = try documents.save(dir.join("a.txt")?, [0x61, 0xFF], .Utf16Le, .None, false)
+        assert refused == .Err(.NotUtf8)
+        assert documents.support_tests.names_in(dir.path())? == ""
+    }
+}
+
+test "encodings have a label" {
+    assert documents.Encoding.Utf8.label() == "UTF-8"
+    assert documents.Encoding.Utf8Bom.label() == "UTF-8 with BOM"
+    assert documents.Encoding.Utf16Le.label() == "UTF-16 LE"
+    assert documents.Encoding.Utf16Be.label() == "UTF-16 BE"
+}

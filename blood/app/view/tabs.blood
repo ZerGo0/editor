@@ -1,0 +1,98 @@
+namespace app
+
+const TABS: str = "tab"
+const TAB_CLOSES: str = "tab-close"
+const CRUMBS: str = "crumb"
+
+priv fn App.tab_views(a: App, id: u64) -> Vec<design.Tab> {
+    let g = a.layout.groups[a.layout.at(id)]
+    let tabs: Vec<design.Tab> = []
+    for i in 0..g.tabs.len() {
+        let path = g.tabs[i].path
+        tabs.push(design.Tab {
+            title: a.title_of(path)
+            icon: a.tab_icon(path)
+            is_modified: a.is_file_modified(path)
+            is_active: g.active == i
+            is_preview: g.tabs[i].is_preview
+            is_pinned: g.tabs[i].is_pinned
+            is_missing: a.file_of(path) is .Some(f) && a.files[f].disk == .Missing
+        })
+    }
+    tabs
+}
+
+fn App.tab_icon(a: App, path: str) -> str { a.file_icon(if path == SETTINGS_TAB { "settings.json" } else { documents.name_of(path) }) }
+
+fn App.tab_places(a: App, g: GroupArea, m: canvas.Metrics) -> Vec<canvas.Rect> {
+    let p = design.Painter { palette: a.palette.clone(), metrics: m.clone() }
+    let group = a.layout.groups[a.layout.at(g.id)]
+    let widths = [p.tab_width(a.title_of(tab.path)) for tab in group.tabs]
+    let x = 0.0 - scroll_of(group.active, widths, g.tabs.w)
+    let places: Vec<canvas.Rect> = []
+    for w in widths {
+        places.push(canvas.Rect { x, y: 0.0, w, h: g.tabs.h })
+        x += w
+    }
+    places
+}
+
+priv fn scroll_of(active: u64, widths: [f32], room: f32) -> f32 {
+    let right: f32 = 0.0
+    for i in 0..widths.len {
+        right += widths[i]
+        if i == active { return std.num.max(std.num.min(right - room, right - widths[i]), 0.0) }
+    }
+    0.0
+}
+
+fn App.draw_tabs(a: App, g: GroupArea, mut p: design.Painter) {
+    p.open(g.tabs, p.palette.layer.tab_bar)
+    p.fill(canvas.Rect { y: g.tabs.h - design.BORDER_WIDTH, h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.tab.border)
+    let group = a.layout.groups[a.layout.at(g.id)]
+    let tabs = a.tab_views(g.id)
+    let places = a.tab_places(g, p.metrics)
+    for i in 0..tabs.len() {
+        let place = places[i]
+        if place.right() <= 0.0 || place.x >= g.tabs.w { continue }
+        let path = group.tabs[i].path
+        p.tab(tabs[i], place)
+        p.target(place, .Owned { list: TABS, owner: g.id, index: i }, if is_on_disk(path) { a.paths.display(path) } else { tabs[i].title })
+        let is_pinned = tabs[i].is_pinned
+        p.target(design.tab_close(place), .Owned { list: TAB_CLOSES, owner: g.id, index: i }, if is_pinned { "Unpin" } else { "Close" }, if is_pinned { "" } else { a.keymap.label("workbench.action.closeActiveEditor") })
+    }
+}
+
+fn App.crumbs_of(a: App, path: str) -> Vec<(str, str)> {
+    let crumbs: Vec<(str, str)> = []
+    let base = "/"
+    if a.is_in_folder(path) { base = a.root.clone() } else if fileops.is_inside(path, a.paths.home) {
+        base = a.paths.home.clone()
+        crumbs.push(("~", base.clone()))
+    }
+    let at = base.clone()
+    for part in path[base.len()..].clone().split("/") {
+        if part.is_empty() { continue }
+        at = std.path.join(at, part)
+        crumbs.push((part.clone(), at.clone()))
+    }
+    crumbs
+}
+
+fn App.draw_crumbs(a: App, g: GroupArea, mut p: design.Painter) {
+    p.open(g.crumbs, p.palette.layer.editor)
+    let crumbs = a.crumbs_of(a.layout.groups[a.layout.at(g.id)].active_path() ?? "")
+    let x = design.PAD_TAB
+    for i in 0..crumbs.len() {
+        if x >= g.crumbs.w { return }
+        let (name, path) = crumbs[i]
+        if i > 0 {
+            p.icon("chevron-right", canvas.Rect { x, w: design.ICON_SIZE_GLYPH, ..p.bounds() }, p.palette.text.muted, design.ICON_SIZE_GLYPH)
+            x += design.ICON_SIZE_GLYPH
+        }
+        let at = canvas.Rect { x, w: p.crumb_width(name), ..p.bounds() }
+        p.crumb(name, at)
+        p.target(at, .Owned { list: CRUMBS, owner: g.id, index: i }, a.paths.display(path))
+        x = at.right()
+    }
+}

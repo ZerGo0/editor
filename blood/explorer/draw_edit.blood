@@ -1,0 +1,40 @@
+namespace explorer
+
+fn Tree.draw_field(t: Tree, row: canvas.Rect, is_focused: bool, mut p: design.Painter) {
+    let .Some(edit) = t.edit else { return }
+    let at = t.field_rect(row)
+    edit.field.draw(at, edit.kind.label(), is_focused, mut p)
+    if !edit.error.is_empty() { p.outlined(at, design.TRANSPARENT, p.palette.severity.error_border, design.RADIUS_CONTROL) }
+}
+
+priv fn Tree.field_rect(t: Tree, row: canvas.Rect) -> canvas.Rect {
+    let .Some(i) = t.edited_row() else { return row }
+    let label = label_rect(t.nodes[i], row)
+    canvas.Rect { x: label.x - design.PAD_INPUT, w: label.w + design.PAD_INPUT, ..label }
+}
+
+priv fn Tree.edited_row(t: Tree) -> Option<u64> { t.nodes.find_index({ n => t.is_edited(n) }) }
+
+pub fn Tree.click_name(mut t: Tree, x: f32, pane: canvas.Rect, metrics: canvas.Metrics) {
+    let at = t.field_rect(canvas.Rect { x: 0.0, y: 0.0, w: pane.w, h: design.ROW_HEIGHT })
+    t.change_edit({ edit => edit.field.click(x - pane.x - at.x - design.PAD_INPUT, metrics) })
+}
+
+fn Tree.draw_edit_error(t: Tree, mut p: design.Painter) {
+    let .Some(edit) = t.edit else { return }
+    let .Some(i) = t.edited_row() else { return }
+    if edit.error.is_empty() { return }
+    let list = p.pane
+    let field = t.field_rect(canvas.Rect { x: 0.0, y: t.row_top(i), w: list.w, h: design.ROW_HEIGHT })
+    let lines = p.metrics.wrap(edit.error, design.LABEL, field.w - 2.0 * design.PAD_INPUT)
+    let h = lines.len().to_f32() * design.ROW_HEIGHT
+    let y = if field.bottom() + h <= list.h { field.bottom() } else { field.y - h }
+    p.pane = canvas.Rect { x: list.x + field.x, y: list.y + y, w: field.w, h }
+    p.frame.open(p.pane)
+    p.fill(p.bounds(), p.palette.layer.widget)
+    p.outlined(p.bounds(), p.palette.severity.error_background, p.palette.severity.error_border)
+    for line in 0..lines.len() {
+        let at = canvas.Rect { x: design.PAD_INPUT, y: line.to_f32() * design.ROW_HEIGHT, w: field.w - 2.0 * design.PAD_INPUT, h: design.ROW_HEIGHT }
+        p.text(lines[line], at, p.palette.text.primary, design.LABEL)
+    }
+}

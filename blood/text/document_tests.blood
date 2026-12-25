@@ -105,3 +105,13 @@ test "a new line keeps the indentation and the line break of the file" {
     d.insert("y")
     assert all(d) == "\tif x {\r\n\ty\r\n"
 }
+
+test "a place moves with the edits before it" {
+    let changes = [text.LineChange { line: 0, removed: 0, added: 0, from: 2, to: 4, len: 5 }, text.LineChange { line: 0, removed: 0, added: 0, from: 10, to: 10, len: 1 }]
+    assert text.moved_offset(1, changes) == 1
+    assert text.moved_offset(2, changes) == 2
+    assert text.moved_offset(3, changes) == 3
+    assert text.moved_offset(4, changes) == 7
+    assert text.moved_offset(10, changes) == 13
+    assert text.moved_offset(11, changes) == 15
+}

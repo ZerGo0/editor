@@ -1,0 +1,16 @@
+namespace documents.line_ending_tests
+
+test "the first line break decides the line ending" {
+    assert documents.LineEnding.detect("") == .Lf
+    assert documents.LineEnding.detect("one") == .Lf
+    assert documents.LineEnding.detect("\none\r\n") == .Lf
+    assert documents.LineEnding.detect("one\r\ntwo\n") == .CrLf
+    assert documents.LineEnding.detect("one\rtwo\n") == .Lf
+    assert documents.LineEnding.Lf.label() == "LF" && documents.LineEnding.CrLf.label() == "CRLF"
+}
+
+test "all line breaks change to one line ending" {
+    assert documents.with_line_ending("a\r\nb\nc\r\n", .Lf) == "a\nb\nc\n"
+    assert documents.with_line_ending("a\r\nb\nc\r\n", .CrLf) == "a\r\nb\r\nc\r\n"
+    assert documents.with_line_ending("a\rb", .CrLf) == "a\rb"
+}

@@ -1,0 +1,65 @@
+namespace explorer
+
+pub fn Tree.choose(mut t: Tree, i: u64) {
+    if i >= t.nodes.len() { return }
+    t.cursor = i
+    t.anchor = t.nodes[i].path.clone()
+    t.selected.clear()
+    let _ = t.selected.insert(t.anchor.clone())
+}
+
+pub fn Tree.toggle_chosen(mut t: Tree, i: u64) {
+    if i >= t.nodes.len() { return }
+    if t.selected.is_empty() { t.choose(t.cursor) }
+    t.cursor = i
+    t.anchor = t.nodes[i].path.clone()
+    if !t.selected.remove(t.anchor) { let _ = t.selected.insert(t.anchor.clone()) }
+}
+
+pub fn Tree.choose_to(mut t: Tree, i: u64) {
+    if i >= t.nodes.len() { return }
+    let from = t.index_of(t.anchor) ?? t.cursor
+    t.anchor = t.nodes[from].path.clone()
+    t.cursor = i
+    t.choose_range(std.num.min(from, i), std.num.max(from, i))
+}
+
+priv fn Tree.choose_range(mut t: Tree, first: u64, last: u64) {
+    t.selected.clear()
+    for i in first..=last { let _ = t.selected.insert(t.nodes[i].path.clone()) }
+}
+
+pub fn Tree.choose_all(mut t: Tree) { if !t.nodes.is_empty() { t.choose_range(0, t.nodes.len() - 1) } }
+
+pub fn Tree.is_chosen(t: Tree, i: u64) -> bool { if t.selected.is_empty() { i == t.cursor } else { t.selected.contains(t.nodes[i].path) } }
+
+pub fn Tree.selected_paths(t: Tree) -> Vec<str> {
+    let paths: Vec<str> = []
+    let covered: Option<u64> = .None
+    for i in 0..t.nodes.len() {
+        let node = t.nodes[i]
+        if covered is .Some(depth) && node.depth > depth { continue }
+        covered = .None
+        if node.is_new || !t.is_chosen(i) { continue }
+        paths.push(node.path.clone())
+        covered = .Some(node.depth)
+    }
+    paths
+}
+
+pub fn Tree.targets(t: Tree, i: u64) -> Vec<str> { if t.is_chosen(i) { t.selected_paths() } else { [t.nodes[i].path.clone()] } }
+
+pub fn Tree.folder_at(t: Tree, i: u64) -> str {
+    if i >= t.nodes.len() { return t.root.clone() }
+    let node = t.nodes[i]
+    if node.is_dir { node.path.clone() } else { fileops.folder_of(node.path) }
+}
+
+fn Tree.keep_shown_selection(mut t: Tree) {
+    if t.selected.is_empty() { return }
+    let shown: Set<str> = Set.new()
+    for node in t.nodes {
+        if t.selected.contains(node.path) { let _ = shown.insert(node.path.clone()) }
+    }
+    t.selected = shown
+}

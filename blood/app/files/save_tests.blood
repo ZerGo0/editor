@@ -1,0 +1,93 @@
+namespace app.save_tests
+
+test "a newer file on disk can be compared, and stays until Overwrite" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            app.support_tests.put(path, "from another program")?
+            let _ = app.support_tests.send(mut a, .Poll)
+            assert app.support_tests.content_of(a, path) == "mine package b\n" && app.support_tests.shows(a, "b.go (newer on disk)")
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.shows(a, "\"b.go\" is newer on disk.")
+            let _ = app.support_tests.click_on(mut a, "Compare")
+            assert app.support_tests.tabs_of(a) == "b.go | b.go (on disk)*" && app.support_tests.shows(a, "Read-only")
+            let _ = app.support_tests.send(mut a, .Text("no"))
+            let _ = app.support_tests.run(mut a, "workbench.action.focusFirstEditorGroup")
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.read(path) == "from another program"
+            let _ = app.support_tests.click_on(mut a, "Overwrite")
+            assert app.support_tests.read(path) == "mine package b\n" && !app.support_tests.is_modified(a)
+        }
+    }
+}
+
+test "a file without changes follows the disk, and the old text stays in the history" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            app.support_tests.put(path, "package other\n")?
+            let _ = app.support_tests.send(mut a, .Poll)
+            assert app.support_tests.content_of(a, path) == "package other\n" && !app.support_tests.is_modified(a)
+            let _ = app.support_tests.run(mut a, "history.show")
+            assert app.support_tests.shows(a, "just now, External change")
+            let _ = app.support_tests.press(mut a, .Down)
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.shows(a, "Read-only")
+            let _ = app.support_tests.run(mut a, "history.restore")
+            assert app.support_tests.content_of(a, path) == "package b\n" && app.support_tests.read(path) == "package b\n"
+            let _ = app.support_tests.run(mut a, "history.show")
+            assert app.support_tests.shows(a, "just now, Reverted")
+        }
+    }
+}
+
+test "a deleted file is marked, and is made again only after a question" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/pkg/c.go")?
+            a.open_file(path)
+            std.sys.Fs.remove(path)?
+            let _ = app.support_tests.send(mut a, .Poll)
+            assert app.support_tests.shows(a, "pkg/c.go (deleted from disk)")
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.shows(a, "\"c.go\" was deleted from disk.") && !app.support_tests.is_there(path)
+            let _ = app.support_tests.click_on(mut a, "Save")
+            assert app.support_tests.read(path) == "package c\n"
+        }
+    }
+}
+
+test "EditorConfig rules apply on save and set the indent of new text" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            app.support_tests.put(dir.join("work/.editorconfig")?, "root = true\n[*]\nindent_style = space\nindent_size = 3\ntrim_trailing_whitespace = true\ninsert_final_newline = true\nend_of_line = crlf\n")?
+            let path = dir.join("work/A.txt")?
+            a.open_file(path)
+            let _ = app.support_tests.press(mut a, .Tab)
+            assert app.support_tests.shows(a, "Spaces: 3")
+            let _ = app.support_tests.press(mut a, .End)
+            let _ = app.support_tests.send(mut a, .Paste("  \nlast"))
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.read(path) == "   text\r\nlast\r\n"
+            assert app.support_tests.content_of(a, path) == "   text\r\nlast\r\n" && !app.support_tests.is_modified(a)
+            app.support_tests.put(dir.join("work/.editorconfig")?, "root = true\n[*]\nindent_style = tab\n")?
+            a.paths_changed([dir.join("work/.editorconfig")?], false)
+            assert app.support_tests.shows(a, "Tabs")
+        }
+    }
+}

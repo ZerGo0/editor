@@ -1,0 +1,52 @@
+namespace fileops
+
+pub struct TrashError {
+    pub reason: str
+}
+
+pub service Trash {
+    fn put(path: str) -> str fails { TrashError }
+    fn forget(_place: str) {}
+}
+
+pub struct Removed {
+    pub paths: Vec<str> = []
+    pub failure: Option<Failure> = .None
+}
+
+pub fn trash(paths: [str]) -> Batch needs { Trash } {
+    let batch = Batch { change: Change { label: "" } }
+    for path in paths {
+        let place = Trash.put(path) catch {
+            e => {
+                batch.failure = failure_at(path, .Trash(e.reason.clone()))
+                break
+            }
+        }
+        batch.change.removed.push(Trashed { path: path.clone(), place })
+    }
+    batch.change.label = label_of("Move to Trash", [t.path.clone() for t in batch.change.removed])
+    batch
+}
+
+pub fn remove_forever(paths: [str]) -> Removed needs { std.sys.Fs } {
+    let removed = Removed {}
+    for path in paths {
+        std.sys.Fs.remove_tree(path) catch {
+            e => {
+                removed.failure = failure_at(path, error_at(e, path))
+                break
+            }
+        }
+        removed.paths.push(path.clone())
+    }
+    removed
+}
+
+fn restore(item: Trashed) needs { std.sys.Fs, Trash } fails { Error } {
+    if item.place.is_empty() || !exists(item.place)? { fail Error.NotInTrash }
+    let folder = folder_of(item.path)
+    std.sys.Fs.make_dir_all(folder) catch { e => fail error_at(e, folder) }
+    move_entry(item.place, item.path)?
+    Trash.forget(item.place)
+}

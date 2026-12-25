@@ -1,0 +1,47 @@
+namespace app
+
+const NEW_SETTINGS: str = "{\n}\n"
+const NEW_KEYBINDINGS: str = "[\n]\n"
+
+fn App.run_on_files(mut a: App, id: str, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    match id {
+        "workbench.action.files.newUntitledFile" => a.new_file()
+        "workbench.action.files.openFolder" => a.ask_open(true, mut requests)
+        "workbench.action.files.openFile" => a.ask_open(false, mut requests)
+        "workbench.action.openSettingsJson" => a.open_config(a.paths.settings(), NEW_SETTINGS)
+        "workbench.action.openFolderSettingsFile" => a.open_config(settings.folder_file(a.root), NEW_SETTINGS)
+        "workbench.action.openGlobalKeybindingsFile" => a.open_config(a.paths.keybindings(), NEW_KEYBINDINGS)
+        "workbench.action.openLog" => a.open_file(applog.path(a.paths.logs))
+        "workbench.action.files.save" => if a.active() is .Some(i) { let _ = a.save_file(i, false, mut requests) }
+        "workbench.action.files.saveAs" => if a.active() is .Some(i) { a.ask_save_as(i, mut requests) }
+        "workbench.action.files.saveAll" => { let _ = a.save_all(mut requests) }
+        "workbench.action.files.revert" => if a.active() is .Some(i) { a.revert_file(i) }
+        "workbench.files.action.compareWithSaved" => if a.active_path() is .Some(path) { a.compare_with_disk(path) }
+        "history.show" => if a.active_path() is .Some(path) { a.pick(.Versions(path)) }
+        "history.restore" => a.restore_version()
+        "workbench.action.files.revealActiveFileInFinder" => {
+            let paths = a.subject_paths()
+            if !paths.is_empty() { requests.reveal = .Some(paths[0].clone()) }
+        }
+        "workbench.action.files.copyPathOfActiveFile" => requests.copy = .Some(std.text.join(a.subject_paths(), "\n"))
+        "workbench.action.files.copyRelativePathOfActiveFile" => requests.copy = .Some(std.text.join([a.relative(p) for p in a.subject_paths()], "\n"))
+        "workbench.files.action.showActiveFileInExplorer" => if a.active_path() is .Some(path) { a.reveal_in_tree(path) }
+        "breadcrumbs.focus" | "breadcrumbs.focusAndSelect" => if a.active_path() is .Some(path) { a.pick_in(fileops.folder_of(path)) }
+        _ => return false
+    }
+    true
+}
+
+fn App.active_path(a: App) -> Option<str> {
+    let path = a.layout.active_path()?
+    if is_on_disk(path) { .Some(path) } else { .None }
+}
+
+fn App.subject_paths(a: App) -> Vec<str> {
+    if a.focus == .Tree && !a.tree.nodes.is_empty() { return a.tree.selected_paths() }
+    if a.active_path() is .Some(path) { [path] } else { [] }
+}
+
+priv fn App.ask_open(mut a: App, wants_folder: bool, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    if a.is_native { requests.ask = .Some(if wants_folder { .OpenFolder } else { .OpenFile }) } else { a.pick(.Browse { wants_folder }) }
+}

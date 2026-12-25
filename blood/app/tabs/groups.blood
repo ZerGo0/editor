@@ -1,0 +1,124 @@
+namespace app
+
+@derive(Eq, Show)
+pub struct TabRef {
+    pub group: u64
+    pub path: str
+}
+
+fn App.settle(mut a: App) needs { std.sys.Fs } {
+    let gone: Vec<str> = []
+    for i in 0..a.files.len() {
+        let path = a.files[i].path.clone()
+        let views = [g.id for g in a.layout.groups if g.find(path) is .Some(_)]
+        if views.is_empty() {
+            gone.push(path)
+            continue
+        }
+        a.files[i].editor.keep_views(views)
+        if a.files[i].editor.document.is_modified() { a.keep_open(path) }
+    }
+    for path in gone { a.drop_backup(path) }
+    a.files.retain({ f => !gone.contains(f.path) })
+    let has_settings = a.layout.shows(SETTINGS_TAB)
+    if !has_settings { a.preferences = .None } else if a.preferences is .None { a.preferences = .Some(preferences.View.new()) }
+    if a.active() is .Some(i) { a.files[i].editor.show(a.layout.active) }
+    if a.layout.groups.len() < 2 { a.is_maximized_group = false }
+    if a.page() == .Empty { a.focus = .Tree }
+}
+
+fn App.keep_open(mut a: App, path: str) {
+    for g in mut a.layout.groups { if g.find(path) is .Some(i) { g.keep_open(i) } }
+}
+
+fn App.show_tab_of(mut a: App, path: str, is_preview: bool) needs { std.sys.Fs } {
+    let at = a.layout.current()
+    let _ = a.layout.groups[at].open(path, is_preview)
+    a.focus = .Page
+    a.settle()
+}
+
+fn App.show_tab(mut a: App, group: u64, i: u64) needs { std.sys.Fs } {
+    let at = a.layout.at(group)
+    if i >= a.layout.groups[at].tabs.len() { return }
+    a.layout.active = a.layout.groups[at].id
+    a.layout.groups[at].show(i)
+    a.focus = .Page
+    a.settle()
+}
+
+fn App.focus_group(mut a: App, group: u64) needs { std.sys.Fs } {
+    a.layout.active = group
+    a.focus = .Page
+    a.settle()
+}
+
+fn App.focus_group_at(mut a: App, i: u64) needs { std.sys.Fs } {
+    let ids = a.layout.root.ids()
+    if i < ids.len() { a.focus_group(ids[i]) } else if i == ids.len() { a.split(.Right) }
+}
+
+fn App.tab_count(a: App) -> u64 { a.layout.groups[a.layout.current()].tabs.len() }
+
+fn App.show_beside(mut a: App, step: u64) needs { std.sys.Fs } {
+    let count = a.tab_count()
+    if count == 0 { return }
+    a.show_tab(a.layout.active, (a.layout.groups[a.layout.current()].active + step) % count)
+}
+
+fn App.active_tab(a: App) -> Option<layout.Tab> {
+    let g = a.layout.groups[a.layout.current()]
+    if g.active < g.tabs.len() { .Some(g.tabs[g.active].clone()) } else { .None }
+}
+
+priv fn App.is_kept_elsewhere(a: App, path: str, closing: [TabRef]) -> bool {
+    a.layout.groups.any({ g => g.find(path) is .Some(_) && !closing.any({ t => t.group == g.id && t.path == path }) })
+}
+
+fn App.unsaved_in(a: App, closing: [TabRef]) -> Vec<str> {
+    let paths: Vec<str> = []
+    for tab in closing {
+        let is_unsaved = a.is_file_modified(tab.path) && !a.is_kept_elsewhere(tab.path, closing)
+        if is_unsaved && !paths.contains(tab.path) { paths.push(tab.path.clone()) }
+    }
+    paths
+}
+
+fn App.close_tabs(mut a: App, move tabs: Vec<TabRef>) needs { std.sys.Fs } {
+    let unsaved = a.unsaved_in(tabs)
+    if unsaved.is_empty() { a.drop_tabs(tabs) } else { a.dialog = .Some(a.save_question(unsaved, .Close { tabs: tabs.clone(), is_saving: true }, .Close { tabs, is_saving: false })) }
+}
+
+fn App.drop_tabs(mut a: App, tabs: [TabRef]) needs { std.sys.Fs } {
+    for tab in tabs {
+        let .Some(at) = a.layout.index_of(tab.group) else { continue }
+        let .Some(i) = a.layout.groups[at].find(tab.path) else { continue }
+        a.remember_closed(tab.path)
+        a.layout.groups[at].close(i)
+        if a.layout.groups[at].tabs.is_empty() { a.layout.remove(tab.group) }
+    }
+    a.settle()
+}
+
+fn App.close_active(mut a: App) needs { std.sys.Fs } {
+    if a.active_tab() is .Some(tab) { a.close_tabs([TabRef { group: a.layout.active, path: tab.path.clone() }]) }
+}
+
+fn App.close_where(mut a: App, group: u64, wants: |u64, layout.Tab| -> bool) needs { std.sys.Fs } {
+    let g = a.layout.groups[a.layout.at(group)]
+    a.close_tabs([TabRef { group: g.id, path: g.tabs[i].path.clone() } for i in 0..g.tabs.len() if !g.tabs[i].is_pinned && wants(i, g.tabs[i])])
+}
+
+fn App.close_all(mut a: App) needs { std.sys.Fs } {
+    let tabs: Vec<TabRef> = []
+    for g in a.layout.groups { for tab in g.tabs { if !tab.is_pinned { tabs.push(TabRef { group: g.id, path: tab.path.clone() }) } } }
+    a.close_tabs(tabs)
+}
+
+fn App.toggle_pin(mut a: App) {
+    let at = a.layout.current()
+    let i = a.layout.groups[at].active
+    if i >= a.tab_count() { return }
+    let is_pinned = !a.layout.groups[at].tabs[i].is_pinned
+    a.layout.groups[at].set_pinned(i, is_pinned)
+}

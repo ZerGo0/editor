@@ -1,0 +1,153 @@
+namespace app.tree_tests
+
+test "a new file gets its name in the tree and opens" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.tree.choose(0)
+            let _ = app.support_tests.run(mut a, "explorer.newFile")
+            let _ = app.support_tests.send(mut a, .Text("b/new.go"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.is_there(dir.join("work/pkg/b/new.go")?) && app.support_tests.tabs_of(a) == "new.go*"
+            a.focus = .Tree
+            let _ = app.support_tests.press(mut a, .Char('z'), app.support_tests.CMD)
+            assert app.support_tests.shows(a, "Undo New File new.go?")
+            let _ = app.support_tests.click_on(mut a, "Undo")
+            assert !app.support_tests.is_there(dir.join("work/pkg/b/new.go")?) && app.support_tests.tabs_of(a) == "*"
+            let _ = app.support_tests.press(mut a, .Char('z'), app.support_tests.CMD_SHIFT)
+            assert app.support_tests.is_there(dir.join("work/pkg/b/new.go")?)
+        }
+    }
+}
+
+test "a new folder does not open as a file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = a.tree.show_path(dir.join("work/b.go")?)
+            let _ = app.support_tests.run(mut a, "explorer.newFolder")
+            let _ = app.support_tests.send(mut a, .Text("made"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert std.sys.Fs.list(dir.join("work/made")?)?.is_empty()
+            assert app.support_tests.notice_of(a) == "" && app.support_tests.tabs_of(a) == "*"
+        }
+    }
+}
+
+test "a rename keeps the open file with its unsaved text" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            a.focus = .Tree
+            let _ = a.tree.show_path(path)
+            let _ = app.support_tests.press(mut a, .Enter)
+            let _ = app.support_tests.send(mut a, .Text("z"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.tabs_of(a) == "z.go*" && app.support_tests.is_modified(a) && a.focus == .Tree
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            a.focus = .Page
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.read(dir.join("work/z.go")?) == "xpackage b\n" && !app.support_tests.is_there(path)
+        }
+    }
+}
+
+test "delete asks, moves to the trash and closes the tab, and undo brings it back" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            a.focus = .Tree
+            let _ = a.tree.show_path(path)
+            let _ = app.support_tests.press(mut a, .Backspace, app.support_tests.CMD)
+            assert app.support_tests.shows(a, "Are you sure you want to delete 'b.go'?") && app.support_tests.is_there(path)
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert !app.support_tests.is_there(path) && app.support_tests.tabs_of(a) == "*"
+            let _ = app.support_tests.press(mut a, .Char('z'), app.support_tests.CMD)
+            assert app.support_tests.read(path) == "package b\n"
+            let _ = a.tree.show_path(path)
+            let _ = app.support_tests.press(mut a, .Delete, canvas.Mods { shift: true })
+            assert app.support_tests.shows(a, "Are you sure you want to permanently delete 'b.go'?")
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert app.support_tests.is_there(path)
+        }
+    }
+}
+
+test "files are cut, copied and duplicated with keys and the menu" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = a.tree.show_path(dir.join("work/b.go")?)
+            a.focus = .Tree
+            let _ = app.support_tests.press(mut a, .Char('c'), app.support_tests.CMD)
+            a.tree.choose(0)
+            let _ = app.support_tests.press(mut a, .Char('v'), app.support_tests.CMD)
+            assert app.support_tests.is_there(dir.join("work/pkg/b.go")?) && app.support_tests.is_there(dir.join("work/b.go")?)
+            let _ = a.tree.show_path(dir.join("work/A.txt")?)
+            let _ = app.support_tests.press(mut a, .Char('x'), app.support_tests.CMD)
+            let _ = a.tree.show_path(dir.join("work/Zoo")?)
+            let _ = app.support_tests.press(mut a, .Char('v'), app.support_tests.CMD)
+            assert app.support_tests.is_there(dir.join("work/Zoo/A.txt")?) && !app.support_tests.is_there(dir.join("work/A.txt")?)
+            let count = std.sys.Fs.list(dir.join("work/Zoo")?)?.len()
+            let _ = a.tree.show_path(dir.join("work/Zoo/A.txt")?)
+            app.support_tests.choose(mut a, "A.txt", "Duplicate")
+            assert std.sys.Fs.list(dir.join("work/Zoo")?)?.len() == count + 1
+        }
+    }
+}
+
+test "a file is dragged to a folder, and to a side of the editor" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let from = app.support_tests.place_of(a, "b.go") ?? canvas.Point { x: 0.0, y: 0.0 }
+            let page = a.areas(app.support_tests.metrics()).groups[0].editor.at
+            a.open_file(dir.join("work/A.txt")?)
+            app.support_tests.drag(mut a, from, canvas.Point { x: page.right() - 5.0, y: page.y + 200.0 })
+            assert app.support_tests.tabs_of(a) == "A.txt | b.go*"
+            let onto = app.support_tests.place_of(a, "Zoo") ?? from
+            app.support_tests.drag(mut a, from, onto)
+            assert app.support_tests.is_there(dir.join("work/Zoo/b.go")?) && !app.support_tests.is_there(dir.join("work/b.go")?)
+            assert a.file_of(dir.join("work/Zoo/b.go")?) is .Some(_)
+        }
+    }
+}
+
+test "new files on disk show in the tree, and excluded files do not" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            app.support_tests.put(dir.join("work/z.tmp")?, "")?
+            app.support_tests.put(dir.join("work/y.md")?, "")?
+            a.paths_changed([dir.join("work/y.md")?], true)
+            assert app.support_tests.names(a) == "pkg Zoo A.txt b.go y.md z.tmp"
+            app.support_tests.put(settings.folder_file(a.root), "{ \"files.exclude\": [\"**/*.tmp\", \"**/.*\"] }")?
+            let _ = app.support_tests.send(mut a, .Focus)
+            assert app.support_tests.names(a) == "pkg Zoo A.txt b.go y.md"
+            let _ = app.support_tests.run(mut a, "list.find")
+            let _ = app.support_tests.send(mut a, .Text("y.m"))
+            assert app.support_tests.names(a) == "y.md"
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert app.support_tests.names(a) == "pkg Zoo A.txt b.go y.md"
+        }
+    }
+}

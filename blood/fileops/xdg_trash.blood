@@ -1,0 +1,74 @@
+namespace fileops
+
+const FILES: str = "files"
+const INFO: str = "info"
+const INFO_SUFFIX: str = ".trashinfo"
+const DATE_FORMAT: str = "%Y-%m-%dT%H:%M:%S"
+const PRIVATE_FOLDER: u32 = 0o700
+const MAX_TRASH_TRIES: u64 = 10000
+
+pub layer XdgTrash(home: str): Trash needs { std.sys.Fs, std.sys.Clock } {
+    fn put(path: str) -> str fails { TrashError } { put_in(home, path) catch { e => fail TrashError { reason: e.message() } } }
+    fn forget(place: str) { forget_in(home, place) }
+}
+
+priv fn put_in(home: str, path: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let files = std.path.join(home, FILES)
+    let info = std.path.join(home, INFO)
+    let above = folder_of(home)
+    std.sys.Fs.make_dir_all(above) catch { e => fail error_at(e, above) }
+    for folder in [home.clone(), files.clone(), info.clone()] { make_private(folder)? }
+    let content = info_of(path)
+    let name = name_of(path)
+    for i in 1..=MAX_TRASH_TRIES {
+        let free = with_suffix(name, if i == 1 { "" } else { ".$i" })
+        let note = std.path.join(info, "$free$INFO_SUFFIX")
+        if !write_note(note, content)? { continue }
+        let place = std.path.join(files, free)
+        move_entry(path, place) catch {
+            Error.Taken(_) => {
+                remove_note(note)
+                continue
+            }
+            e => {
+                if !(e is .NotRemoved(_)) { remove_note(note) }
+                fail e
+            }
+        }
+        return place
+    }
+    fail Error.NoCopyName
+}
+
+priv fn make_private(folder: str) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.create_dir_mode(folder, PRIVATE_FOLDER) catch { e => if e.kind != .Exists { fail error_at(e, folder) } }
+}
+
+priv fn info_of(path: str) -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let date = std.time.local(now) catch { std.sys.IoError { .. } => std.time.utc(now) }
+    let place = ""
+    std.enc.push_percent(mut place, path, .Path)
+    "[Trash Info]\nPath=$place\nDeletionDate=${std.time.format_civil(date, DATE_FORMAT)}\n"
+}
+
+priv fn write_note(path: str, content: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let file = std.sys.Fs.open(path, .CreateNew) catch {
+        e => {
+            if e.kind == .Exists { return false }
+            fail error_at(e, path)
+        }
+    }
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, content) catch {
+        e => {
+            remove_note(path)
+            fail error_at(e, path)
+        }
+    }
+    true
+}
+
+priv fn forget_in(home: str, place: str) needs { std.sys.Fs } { remove_note(std.path.join(home, "$INFO/${name_of(place)}$INFO_SUFFIX")) }
+
+priv fn remove_note(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => return } }

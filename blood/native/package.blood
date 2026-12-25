@@ -1,0 +1,18 @@
+Package {
+    name: "native"
+    caps: [.Clock, .Fs]
+    ffi: Ffi {
+        symbols: ["blood_native_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["mac/native_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Foundation"]
+        }
+        linux: Link {
+            c_sources: ["linux/native_linux.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+        }
+    }
+    deps: [Dep { name: "fileops", caps: [.Fs, .Clock] }]
+}

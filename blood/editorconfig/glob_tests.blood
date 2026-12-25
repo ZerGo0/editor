@@ -1,0 +1,54 @@
+namespace editorconfig.glob_tests
+
+priv fn expect_match(glob: str, path: str, want: bool) needs { std.test.Asserts } {
+    std.r#test.assert_msg(editorconfig.matches(glob, path) == want, "$glob against $path should be $want")
+}
+
+test "stars and question marks respect folders" {
+    expect_match("*", "main.go", true)
+    expect_match("*", "pkg/main.go", true)
+    expect_match("*.go", "pkg/sub/main.go", true)
+    expect_match("*.go", "main.js", false)
+    expect_match("/*.go", "pkg/main.go", false)
+    expect_match("/*.go", "main.go", true)
+    expect_match("pkg/*.go", "pkg/main.go", true)
+    expect_match("pkg/*.go", "pkg/sub/main.go", false)
+    expect_match("pkg/**.go", "pkg/sub/main.go", true)
+    expect_match("a/**/z.c", "a/z.c", true)
+    expect_match("a/**/z.c", "a/b/c/z.c", true)
+    expect_match("**/z.c", "z.c", true)
+    expect_match("?.c", "a.c", true)
+    expect_match("?.c", "ab.c", false)
+}
+
+test "character classes" {
+    expect_match("[abc].c", "b.c", true)
+    expect_match("[abc].c", "d.c", false)
+    expect_match("[!abc].c", "d.c", true)
+    expect_match("[!abc].c", "a.c", false)
+    expect_match("[a-c].c", "b.c", true)
+    expect_match("[unclosed.txt", "[unclosed.txt", true)
+    expect_match("[z-a].c", "z.c", false)
+}
+
+test "braces, ranges and escapes" {
+    expect_match("*.{js,ts}", "app.ts", true)
+    expect_match("*.{js,ts}", "app.go", false)
+    expect_match("{Makefile,*.mk}", "rules.mk", true)
+    expect_match("{Makefile,*.mk}", "Makefile", true)
+    expect_match("file{1..3}.txt", "file2.txt", true)
+    expect_match("file{1..3}.txt", "file4.txt", false)
+    expect_match("file{-1..3}.txt", "file-1.txt", true)
+    expect_match("{single}.txt", "{single}.txt", true)
+    expect_match("\\*.txt", "*.txt", true)
+    expect_match("\\*.txt", "a.txt", false)
+    expect_match("{a,b{1..2}}.txt", "a.txt", true)
+    expect_match("{a,b{1..2}}.txt", "b2.txt", true)
+    expect_match("{a,b{1..2}}.txt", "b3.txt", false)
+}
+
+test "matching is case sensitive and handles non-ASCII names" {
+    expect_match("*.go", "MAIN.GO", false)
+    expect_match("ü?.txt", "üé.txt", true)
+    expect_match("a+(b).txt", "a+(b).txt", true)
+}

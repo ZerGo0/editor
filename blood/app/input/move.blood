@@ -1,0 +1,102 @@
+namespace app
+
+fn App.point_to(mut a: App, x: f32, y: f32, mods: canvas.Mods, mut requests: canvas.Requests) {
+    let is_down = if a.pointer is .Some(p) { p.is_down } else { false }
+    a.pointer = .Some(design.Pointer { x, y, is_down })
+    if a.pressed is .Some(press) {
+        a.drag_to(press, x, y, mods, mut requests)
+        return
+    }
+    let hit = a.hit_at(x, y)
+    if a.menu is .Some(open) && hit is .Some(.Item { list, index }) {
+        if list == menus.ENTRIES {
+            let chosen = open.clone()
+            chosen.chosen = .Some(index)
+            a.menu = .Some(move chosen)
+        } else if list == menus.TITLES && open.menu != .Some(index) {
+            a.menu = .Some(a.menu_at(index))
+        }
+    }
+    if hit == a.hovered { return }
+    a.has_tooltip = false
+    if hit is .Some(_) { requests.wake_ms = .Some(design.TOOLTIP_DELAY_MS) }
+    a.hovered = hit
+}
+
+priv fn App.drag_to(mut a: App, press: Press, x: f32, y: f32, mods: canvas.Mods, mut requests: canvas.Requests) {
+    match press {
+        .Sidebar => a.sidebar_width = std.num.clamp(x, design.SIDEBAR_MIN_WIDTH, sidebar_room(a.metrics))
+        .Text => a.edit(.Move { x, y, mods }, mut requests)
+        .Edge(split) => {
+            let edges = a.areas(a.metrics).edges
+            if split < edges.len() { a.layout.resize(split, edges[split].percent_at(x, y, design.EDITOR_MIN_WIDTH, GROUP_MIN_HEIGHT)) }
+        }
+        .Tree => a.tree.drag_to(canvas.Point { x, y }, a.areas(a.metrics).tree, mods.opt, now_ms(), mut requests)
+        .Tab => a.drag_tab(x, y, mods.opt)
+    }
+}
+
+const GROUP_MIN_HEIGHT: f32 = 100.0
+
+fn App.point_up(mut a: App, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let pressed = std.mem.replace(mut a.pressed, .None)
+    let armed = std.mem.replace(mut a.armed, .None)
+    let .Some(pointer) = a.pointer else {
+        a.forget_press()
+        return
+    }
+    a.pointer = .Some(design.Pointer { is_down: false, ..pointer })
+    match pressed {
+        .Some(.Text) => a.edit(.Up, mut requests)
+        .Some(.Tab) => a.drop_tab()
+        .Some(.Tree) => a.drop_rows(pointer.x, pointer.y)
+        _ => {}
+    }
+    if armed is .Some(.Command(id)) && a.hit_at(pointer.x, pointer.y) == .Some(.Command(id.clone())) { let _ = a.run(id, mut requests) }
+}
+
+priv fn App.drop_rows(mut a: App, x: f32, y: f32) needs { std.sys.Fs, std.sys.Clock } {
+    let is_dragging = a.tree.is_dragging()
+    let target: Option<Target> = if is_dragging { a.drop_target(x, y) } else { .None }
+    match a.tree.release() {
+        .Nothing => if target is .Some(place) {
+            let files = [path.clone() for path in a.tree.selected_paths() if !(a.tree.index_of(path) is .Some(i) && a.tree.nodes[i].is_dir)]
+            if !files.is_empty() { a.open_at(files, place) }
+        }
+        .Click(_) => a.activate(true)
+        .Drop { paths, folder, is_copy } => a.finish(if is_copy { fileops.copy_into(paths, folder) } else { fileops.move_into(paths, folder) })
+    }
+}
+
+fn App.scroll_at(mut a: App, x: f32, y: f32, dx: f32, dy: f32, mut requests: canvas.Requests) {
+    a.forget_hover()
+    if a.dialog is .Some(_) || a.menu is .Some(_) { return }
+    if a.take_picker() is .Some(taken) {
+        let picker = taken
+        if picker.input.frame(a.metrics).contains(x, y) { picker.input.scroll_by(dy) }
+        a.picker = .Some(move picker)
+        return
+    }
+    let areas = a.areas(a.metrics)
+    if a.has_sidebar && areas.tree.contains(x, y) {
+        a.tree.scroll_by(dy, areas.tree.h)
+        return
+    }
+    let .Some(g) = areas.group_at(x, y) else { return }
+    let group = areas.groups[g]
+    match a.page_of(group.id) {
+        .File(i) => {
+            let shown = a.layout.active
+            let is_shown = group.id == shown || a.active() != .Some(i)
+            a.files[i].editor.show(group.id)
+            a.files[i].editor.update(.Wheel { x, y, dx, dy }, group.editor, mut requests)
+            if !is_shown { a.files[i].editor.show(shown) }
+        }
+        .Settings => if a.take_preferences() is .Some(taken) {
+            let view = taken
+            view.scroll_by(dy, a.settings, a.metrics, group.editor.at.w, group.editor.at.h)
+            a.preferences = .Some(move view)
+        }
+        .Empty => {}
+    }
+}

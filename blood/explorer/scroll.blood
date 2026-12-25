@@ -1,0 +1,26 @@
+namespace explorer
+
+const FIND_HEIGHT: f32 = design.CONTROL_HEIGHT + 2.0 * design.GAP_INLINE
+
+fn Tree.list_top(t: Tree) -> f32 { if t.is_finding() { FIND_HEIGHT } else { 0.0 } }
+
+fn Tree.content_height(t: Tree) -> f32 { t.nodes.len().to_f32() * design.ROW_HEIGHT }
+
+pub fn Tree.scroll_by(mut t: Tree, dy: f32, height: f32) {
+    let room = std.num.max(t.content_height() + t.list_top() - height, 0.0)
+    t.scroll = std.num.max(std.num.min(t.scroll + dy, room), 0.0)
+}
+
+pub fn Tree.reveal(mut t: Tree, height: f32) {
+    let top = t.cursor.to_f32() * design.ROW_HEIGHT
+    let bottom = top + design.ROW_HEIGHT + t.list_top() - height
+    if t.scroll > top { t.scroll = top }
+    if t.scroll < bottom { t.scroll = bottom }
+    t.scroll_by(0.0, height)
+}
+
+pub fn Tree.row_at(t: Tree, y: f32) -> Option<u64> {
+    if y < t.list_top() { return .None }
+    let row = ((y - t.list_top() + t.scroll) / design.ROW_HEIGHT).to_u64()
+    if row < t.nodes.len() { .Some(row) } else { .None }
+}

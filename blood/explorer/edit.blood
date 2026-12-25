@@ -1,0 +1,134 @@
+namespace explorer
+
+@derive(Copy, Eq, Show)
+pub enum EditKind { NewFile, NewFolder, Rename }
+
+pub struct Edit {
+    pub kind: EditKind
+    pub path: str
+    pub field: editor.Field
+    pub error: str = ""
+    priv previous: str
+}
+
+pub struct EditFailure {
+    pub title: str
+    pub message: str
+}
+
+pub fn EditKind.label(kind: EditKind) -> str {
+    match kind {
+        .NewFile => "New File"
+        .NewFolder => "New Folder"
+        .Rename => "Rename"
+    }
+}
+
+pub fn Tree.start_create(mut t: Tree, folder: str, is_folder: bool) needs { std.sys.Fs } {
+    let previous = if t.cursor < t.nodes.len() { t.nodes[t.cursor].path.clone() } else { "" }
+    t.finder = .None
+    t.edit = .Some(Edit { kind: if is_folder { .NewFolder } else { .NewFile }, path: folder.clone(), field: editor.Field.new(), previous })
+    if folder != t.root {
+        let _ = t.open_folders.insert(folder.clone())
+        let _ = t.show_path(folder)
+    } else {
+        t.rebuild()
+    }
+    if t.nodes.find_index({ n => n.is_new }) is .Some(i) { t.choose(i) }
+}
+
+pub fn Tree.start_rename(mut t: Tree, i: u64) needs { std.sys.Fs } {
+    if i >= t.nodes.len() || t.nodes[i].is_new { return }
+    let path = t.nodes[i].path.clone()
+    let name = fileops.name_of(path)
+    let field = editor.Field.new(name)
+    field.select(0, fileops.stem_len(name))
+    t.edit = .Some(Edit { kind: .Rename, path: path.clone(), field, previous: path.clone() })
+    t.rebuild()
+    if t.index_of(path) is .Some(row) { t.choose(row) }
+}
+
+pub fn Tree.is_editing(t: Tree) -> bool { t.edit is .Some(_) }
+
+pub fn Tree.cancel_edit(mut t: Tree) needs { std.sys.Fs } {
+    let .Some(edit) = std.mem.replace(mut t.edit, .None) else { return }
+    t.rebuild()
+    if t.index_of(edit.previous) is .Some(i) { t.choose(i) }
+}
+
+pub fn Tree.commit(mut t: Tree) -> Option<fileops.Change> needs { std.sys.Fs } {
+    let .Some(edit) = t.edit else { return .None }
+    if !edit.has_new_name() {
+        t.cancel_edit()
+        return .None
+    }
+    let change = edit.perform() catch {
+        e => {
+            t.set_error(e.message())
+            return .None
+        }
+    }
+    t.edit = .None
+    t.follow(change)
+    .Some(change)
+}
+
+pub fn Tree.leave_edit(mut t: Tree) -> Option<fileops.Change> needs { std.sys.Fs } fails { EditFailure } {
+    let change = t.commit()
+    let .Some(edit) = t.edit else { return change }
+    let failure = EditFailure { title: edit.failure_title(), message: edit.error.clone() }
+    t.cancel_edit()
+    fail failure
+}
+
+fn Tree.validate(mut t: Tree) needs { std.sys.Fs } {
+    let .Some(edit) = t.edit else { return }
+    let problem = ""
+    if edit.has_new_name() {
+        let _ = edit.target() catch {
+            e => {
+                problem = e.message()
+                ""
+            }
+        }
+    }
+    t.set_error(problem)
+}
+
+priv fn Tree.set_error(mut t: Tree, error: str) { t.change_edit({ edit => edit.error = error.clone() }) }
+
+fn Tree.change_edit(mut t: Tree, change: (mut Edit) -> ()) {
+    let .Some(taken) = std.mem.replace(mut t.edit, .None) else { return }
+    let edit = taken
+    change(mut edit)
+    t.edit = .Some(move edit)
+}
+
+priv fn Edit.name(e: Edit) -> str { e.field.content().trim() }
+
+priv fn Edit.has_new_name(e: Edit) -> bool { !e.name().is_empty() && !(e.kind == .Rename && e.name() == fileops.name_of(e.path)) }
+
+priv fn Edit.target(e: Edit) -> str needs { std.sys.Fs } fails { fileops.Error } {
+    if e.kind == .Rename { fileops.renamed_path(e.path, e.name())? } else { fileops.new_path(e.path, e.name())? }
+}
+
+priv fn Edit.perform(e: Edit) -> fileops.Change needs { std.sys.Fs } fails { fileops.Error } {
+    match e.kind {
+        .NewFile => fileops.create_file(e.path, e.name())?
+        .NewFolder => fileops.create_folder(e.path, e.name())?
+        .Rename => fileops.rename(e.path, e.name())?
+    }
+}
+
+priv fn Edit.failure_title(e: Edit) -> str { if e.kind == .Rename { "Cannot rename ${fileops.name_of(e.path)}" } else { "Cannot create ${e.name()}" } }
+
+fn Tree.is_creating_in(t: Tree, folder: str) -> bool { t.edit is .Some(e) && e.kind != .Rename && e.path == folder }
+
+fn Tree.is_edited(t: Tree, node: Node) -> bool {
+    let .Some(edit) = t.edit else { return false }
+    if edit.kind == .Rename { node.path == edit.path } else { node.is_new }
+}
+
+fn Tree.keep_shown_edit(mut t: Tree) {
+    if !t.nodes.any({ n => t.is_edited(n) }) { t.edit = .None }
+}

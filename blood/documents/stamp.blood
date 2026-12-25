@@ -1,0 +1,28 @@
+namespace documents
+
+@derive(Copy, Eq, Show)
+pub struct Stamp {
+    pub len: u64
+    pub modified: std.time.Timestamp
+}
+
+@derive(Copy, Eq, Show)
+pub enum DiskState { Same, Changed, Missing }
+
+priv fn stamp_of(stat: std.sys.Stat) -> Stamp { Stamp { len: stat.len, modified: stat.modified } }
+
+priv fn stat_of(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+}
+
+pub fn is_locked(path: str) -> bool needs { std.sys.Fs } {
+    let stat = stat_of(path) catch { std.sys.IoError { .. } => return false }
+    !has_write_bit(stat)
+}
+
+pub fn disk_state(path: str, known: Stamp) -> DiskState needs { std.sys.Fs } {
+    let stat = stat_of(path) catch {
+        e => return if e.kind == .NotFound || e.kind == .NotDir { .Missing } else { .Same }
+    }
+    if stamp_of(stat) == known { .Same } else { .Changed }
+}

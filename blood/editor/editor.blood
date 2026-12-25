@@ -12,6 +12,10 @@ pub struct Scroll {
 pub struct Editor {
     pub document: text.Document
     pub scroll: Scroll
+    pub is_read_only: bool
+    pub indent: str
+    priv shown: u64
+    priv views: Map<u64, View>
     priv highlighter: syntax.Highlighter
     priv drag: Drag
     priv pointer_x: f32
@@ -23,14 +27,21 @@ pub fn Editor.new(content: str, language: syntax.Language) -> Editor {
     let document = text.Document.new(content)
     let highlighter = syntax.Highlighter.new(language, document.buffer.line_count())
     highlighter.advance(document.buffer, EDIT_SLICE_BYTES)
-    Editor { document, scroll: Scroll {}, highlighter, drag: .None, pointer_x: 0.0, pointer_y: 0.0, composing: "" }
+    Editor { document, scroll: Scroll {}, is_read_only: false, indent: "\t", shown: 0, views: Map.new(), highlighter, drag: .None, pointer_x: 0.0, pointer_y: 0.0, composing: "" }
 }
 
 pub fn Editor.language(e: Editor) -> syntax.Language { e.highlighter.language }
 
+pub fn Editor.set_language(mut e: Editor, language: syntax.Language) {
+    if language == e.highlighter.language { return }
+    e.highlighter = syntax.Highlighter.new(language, e.document.buffer.line_count())
+    e.highlighter.advance(e.document.buffer, EDIT_SLICE_BYTES)
+}
+
 pub fn Editor.is_highlighted(e: Editor) -> bool { e.highlighter.is_done() }
 
 pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut requests: canvas.Requests) {
+    if e.is_read_only && (event is .Text(_) || event is .Composing(_) || event is .Paste(_)) { return }
     match event {
         .Text(content) => {
             e.composing = ""
@@ -45,8 +56,8 @@ pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut req
             e.document.paste(content)
             e.reveal(layout)
         }
-        .Down { x, y, clicks, mods } => e.pointer_down(x - layout.at.x, y - layout.at.y, clicks, mods, layout)
-        .Move { x, y } => e.pointer_move(x - layout.at.x, y - layout.at.y, layout)
+        .Down { x, y, button, clicks, mods } => if button == .Left { e.pointer_down(x - layout.at.x, y - layout.at.y, clicks, mods, layout) } else { e.menu_down(x - layout.at.x, y - layout.at.y, layout) }
+        .Move { x, y, .. } => e.pointer_move(x - layout.at.x, y - layout.at.y, layout)
         .Up => e.drag = .None
         .Wheel { dx, dy, .. } => e.scroll_by(dx, dy, layout)
         .Blur => {
@@ -57,7 +68,7 @@ pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut req
             e.highlighter.advance(e.document.buffer, TICK_SLICE_BYTES)
             e.scroll_while_dragging(layout)
         }
-        .Key { .. } | .Leave | .Focus | .Wake | .Shown | .Close => {}
+        _ => {}
     }
     e.follow_changes(layout, mut requests)
 }
@@ -70,17 +81,40 @@ fn Editor.follow_changes(mut e: Editor, layout: Layout, mut requests: canvas.Req
 priv fn Editor.recolor(mut e: Editor) -> bool {
     let edits = e.document.take_changes()
     if edits.is_empty() { return false }
-    for changes in edits { e.highlighter.apply(changes) }
+    for changes in edits {
+        e.highlighter.apply(changes)
+        e.move_views(changes)
+    }
     e.highlighter.advance(e.document.buffer, EDIT_SLICE_BYTES)
     true
 }
 
-pub fn Editor.replace(mut e: Editor, content: str) {
-    e.document.select_all()
-    e.document.paste(content)
-    e.document.move_all(.DocumentStart, false)
+pub fn Editor.replace(mut e: Editor, content: str, layout: Layout) {
+    let views = std.mem.replace(mut e.views, Map.new())
+    let main = e.document.selections.main().head
+    let line = e.document.buffer.line_at(main)
+    let column = main - e.document.buffer.line_start(line)
+    let scroll = e.scroll
+    e.document.replace_all(content)
     e.document.mark_saved()
-    e.scroll = Scroll {}
+    let _ = e.recolor()
+    let last = e.document.buffer.line_count() - 1
+    e.document.select([text.Selection.caret(0)], 0)
+    e.restore(std.num.min(line, last), if line > last { 0 } else { column }, [], scroll.y)
+    e.clamp_scroll(layout)
+    e.views = views
+    let buffer = e.document.buffer
+    e.views.for_each_mut({ _, view => view.selections = text.Selections.one(text.Selection.caret(boundary_near(buffer, view.selections.main().head))) })
+}
+
+pub fn Editor.reshape(mut e: Editor, content: str, layout: Layout) {
+    e.document.reshape(content)
+    if e.recolor() { e.clamp_scroll(layout) }
+}
+
+pub fn Editor.recover(mut e: Editor, content: str) {
+    e.document.replace_all(content)
+    e.document.move_all(.DocumentStart, false)
     let _ = e.recolor()
 }
 

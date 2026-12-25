@@ -1,0 +1,36 @@
+namespace editor
+
+@derive(Eq, Show)
+pub struct View {
+    pub scroll: Scroll
+    pub selections: text.Selections
+}
+
+priv fn Editor.current(e: Editor) -> View { View { scroll: e.scroll, selections: e.document.selections.clone() } }
+
+pub fn Editor.view_of(e: Editor, view: u64) -> View { if view == e.shown { e.current() } else { e.views.lookup(view) ?? e.current() } }
+
+pub fn Editor.show(mut e: Editor, view: u64) {
+    if view == e.shown { return }
+    let next = e.view_of(view)
+    e.views.insert(e.shown, e.current())
+    let _ = e.views.shift_remove(view)
+    e.shown = view
+    e.scroll = next.scroll
+    e.document.select(next.selections.items.clone(), next.selections.primary)
+    e.drag = .None
+    e.composing = ""
+}
+
+pub fn Editor.keep_views(mut e: Editor, views: [u64]) {
+    if views.is_empty() { return }
+    if !views.any({ v => v == e.shown }) { e.show(views[0]) }
+    e.views.retain({ view, _ => views.any({ v => v == view }) })
+}
+
+fn Editor.move_views(mut e: Editor, changes: [text.LineChange]) {
+    e.views.for_each_mut({ _, view =>
+        let items = [text.Selection { anchor: text.moved_offset(s.anchor, changes), head: text.moved_offset(s.head, changes) } for s in view.selections.items]
+        view.selections = text.Selections.merged(items, view.selections.primary)
+    })
+}

@@ -1,0 +1,88 @@
+namespace layout
+
+const HALF: f32 = 50.0
+const FULL: f32 = 100.0
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Left, Right, Up, Down }
+
+pub fn Direction.is_vertical(d: Direction) -> bool { d == .Up || d == .Down }
+
+pub fn Direction.is_before(d: Direction) -> bool { d == .Left || d == .Up }
+
+pub enum Node {
+    Leaf(u64)
+    Split { is_vertical: bool, percent: f32, first: Box<Node>, second: Box<Node> }
+}
+
+priv fn split_of(is_vertical: bool, percent: f32, move first: Node, move second: Node) -> Node {
+    .Split { is_vertical, percent, first: Box.new(first), second: Box.new(second) }
+}
+
+pub fn Node.ids(n: Node) -> Vec<u64> {
+    match n {
+        .Leaf(id) => [id]
+        .Split { first, second, .. } => {
+            let ids = first.view().ids()
+            ids.append_move(second.view().ids())
+            ids
+        }
+    }
+}
+
+fn Node.with(n: Node, target: u64, added: u64, side: Direction) -> Node {
+    match n {
+        .Leaf(id) => {
+            if id != target { return .Leaf(id) }
+            if side.is_before() { split_of(side.is_vertical(), HALF, .Leaf(added), .Leaf(id)) } else { split_of(side.is_vertical(), HALF, .Leaf(id), .Leaf(added)) }
+        }
+        .Split { is_vertical, percent, first, second } => split_of(is_vertical, percent, first.view().with(target, added, side), second.view().with(target, added, side))
+    }
+}
+
+fn Node.without(n: Node, id: u64) -> Option<Node> {
+    match n {
+        .Leaf(own) => if own == id { .None } else { .Some(.Leaf(own)) }
+        .Split { is_vertical, percent, first, second } => {
+            let .Some(left) = first.view().without(id) else { return .Some(second.get()) }
+            let .Some(right) = second.view().without(id) else { return .Some(left) }
+            .Some(split_of(is_vertical, percent, left, right))
+        }
+    }
+}
+
+fn Node.even(n: Node) -> Node {
+    match n {
+        .Leaf(id) => .Leaf(id)
+        .Split { is_vertical, first, second, .. } => {
+            let a = first.view().span(is_vertical)
+            let b = second.view().span(is_vertical)
+            split_of(is_vertical, a * FULL / (a + b), first.view().even(), second.view().even())
+        }
+    }
+}
+
+priv fn Node.span(n: Node, is_vertical: bool) -> f32 {
+    match n {
+        .Split { is_vertical: own, first, second, .. } if own == is_vertical => first.view().span(is_vertical) + second.view().span(is_vertical)
+        _ => 1.0
+    }
+}
+
+fn Node.resized(n: Node, split: u64, percent: f32) -> Node {
+    let next: u64 = 0
+    n.resize_from(mut next, split, percent)
+}
+
+priv fn Node.resize_from(n: Node, mut next: u64, split: u64, wanted: f32) -> Node {
+    match n {
+        .Leaf(id) => .Leaf(id)
+        .Split { is_vertical, percent, first, second } => {
+            let own = next
+            next += 1
+            let left = first.view().resize_from(mut next, split, wanted)
+            let right = second.view().resize_from(mut next, split, wanted)
+            split_of(is_vertical, if own == split { wanted } else { percent }, left, right)
+        }
+    }
+}

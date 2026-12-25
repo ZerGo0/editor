@@ -1,69 +1,118 @@
 namespace app
 
-fn App.restore(mut a: App) needs { std.sys.Fs } {
-    let .Some(project) = a.session.state.projects.get_view(a.root) else { return }
-    let width = project.sidebar_width.to_f32()
-    let is_hidden = project.sidebar_hidden
-    let expanded = [std.path.join(a.root, path) for path in project.expanded.clone()]
-    let tabs: Vec<session.Tab> = []
-    let active = if project.layout is .Some(node) { collect_tabs(node, mut tabs) } else { 0 }
-    if width > 0.0 { a.sidebar_width = width }
-    a.has_sidebar = !is_hidden
-    a.tree.expand(expanded)
-    let shown = ""
-    for i in 0..tabs.len() {
-        let path = std.path.join(a.root, tabs[i].path)
-        if a.file_of(path) is .Some(_) || !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) || !a.load_file(path) { continue }
-        let selections = [text.Selection { anchor: count_of(s.anchor), head: count_of(s.head) } for s in tabs[i].selections]
-        a.files[a.files.len() - 1].editor.restore(count_of(tabs[i].line), count_of(tabs[i].col), selections, tabs[i].scroll_y)
-        if i == active || shown.is_empty() { shown = path }
-    }
-    if a.file_of(shown) is .Some(i) { a.show_file(i) }
+fn App.restore(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(project) = a.session.state.projects.lookup(a.root) else { return }
+    if project.sidebar_width > 0.0 { a.sidebar_width = project.sidebar_width.to_f32() }
+    a.has_sidebar = !project.sidebar_hidden
+    a.has_open_editors = project.open_editors
+    a.closed = [std.path.join(a.root, tab.path) for tab in project.closed_tabs]
+    a.tree.expand([std.path.join(a.root, path) for path in project.expanded])
+    let .Some(node) = project.layout else { return }
+    let groups: Vec<layout.Group> = []
+    let next: u64 = 1
+    let .Some(root) = a.restore_node(node, mut groups, mut next) else { return }
+    let ids = root.ids()
+    let active = ids[std.num.min(count_of(project.active_group), ids.len() - 1)]
+    a.layout = layout.Layout.restored(groups, root, active)
+    if a.layout.active_path() is .Some(_) { a.focus = .Page }
+    a.settle()
 }
 
 priv fn count_of(value: i64) -> u64 { std.num.max(value, 0).to_u64() }
 
-priv fn collect_tabs(node: session.Node, mut tabs: Vec<session.Tab>) -> u64 {
-    if node.group is .Some(group) {
-        for tab in group.tabs { tabs.push(tab.clone()) }
-        return count_of(group.active)
+priv fn App.restore_node(mut a: App, node: session.Node, mut groups: Vec<layout.Group>, mut next: u64) -> Option<layout.Node> needs { std.sys.Fs, std.sys.Clock } {
+    if node.group is .Some(saved) {
+        let id = next
+        next += 1
+        let group = a.restore_group(saved, id)
+        if group.tabs.is_empty() { return .None }
+        groups.push(group)
+        return .Some(.Leaf(id))
     }
-    let active: u64 = 0
-    if node.first is .Some(first) { active = collect_tabs(first.view(), mut tabs) }
-    if node.second is .Some(second) { let _ = collect_tabs(second.view(), mut tabs) }
-    active
+    let first: Option<layout.Node> = if node.first is .Some(child) { a.restore_node(child.view(), mut groups, mut next) } else { .None }
+    let second: Option<layout.Node> = if node.second is .Some(child) { a.restore_node(child.view(), mut groups, mut next) } else { .None }
+    let .Some(left) = first else { return second }
+    let .Some(right) = second else { return .Some(left) }
+    let percent: f32 = if node.percent > 0.0 && node.percent < FULL_PERCENT.to_f64() { node.percent.to_f32() } else { FULL_PERCENT / 2.0 }
+    .Some(.Split { is_vertical: node.vertical, percent, first: Box.new(left), second: Box.new(right) })
 }
 
-priv fn App.tab_state(a: App, i: u64) -> session.Tab {
-    let document = a.files[i].editor.document
-    let main = document.selections.main()
-    let line = document.buffer.line_at(main.head)
-    let has_selection = document.selections.items.any({ s => !s.is_empty() }) || document.selections.items.len() > 1
-    session.Tab {
-        path: a.relative(a.files[i].path)
-        line: line.to_i64()
-        col: (main.head - document.buffer.line_start(line)).to_i64()
-        scroll_y: a.files[i].editor.scroll.y
-        selections: if has_selection { [session.Selection { anchor: s.anchor.to_i64(), head: s.head.to_i64() } for s in document.selections.items] } else { [] }
+priv fn App.restore_group(mut a: App, saved: session.Group, id: u64) -> layout.Group needs { std.sys.Fs, std.sys.Clock } {
+    let group = layout.Group { id }
+    let shown: u64 = 0
+    for i in 0..saved.tabs.len() {
+        let tab = saved.tabs[i].clone()
+        let path = if tab.path == SETTINGS_TAB || tab.path.starts_with(UNTITLED) { tab.path.clone() } else { std.path.join(a.root, tab.path) }
+        if path != SETTINGS_TAB && !a.reopen(path, tab, id) { continue }
+        if i == count_of(saved.active) { shown = group.tabs.len() }
+        group.tabs.push(layout.Tab { path, is_preview: tab.preview, is_pinned: tab.pinned })
+    }
+    group.recent = [tab.path.clone() for tab in group.tabs]
+    group.show(shown)
+    group
+}
+
+priv fn App.reopen(mut a: App, path: str, tab: session.Tab, group: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if a.file_of(path) is .None && !a.load_quietly(path) { return false }
+    let .Some(i) = a.file_of(path) else { return false }
+    let selections = [text.Selection { anchor: count_of(s.anchor), head: count_of(s.head) } for s in tab.selections]
+    a.files[i].editor.show(group)
+    a.files[i].editor.restore(count_of(tab.line), count_of(tab.col), selections, tab.scroll_y)
+    true
+}
+
+priv fn App.tab_state(a: App, tab: layout.Tab, group: u64) -> session.Tab {
+    let saved = session.Tab { path: a.relative(tab.path), preview: tab.is_preview, pinned: tab.is_pinned }
+    let .Some(i) = a.file_of(tab.path) else { return saved }
+    let buffer = a.files[i].editor.document.buffer
+    let view = a.files[i].editor.view_of(group)
+    let main = view.selections.main()
+    let line = buffer.line_at(main.head)
+    let has_selection = view.selections.items.any({ s => !s.is_empty() }) || view.selections.items.len() > 1
+    saved.line = line.to_i64()
+    saved.col = (main.head - buffer.line_start(line)).to_i64()
+    saved.scroll_y = view.scroll.y
+    if has_selection { saved.selections = [session.Selection { anchor: s.anchor.to_i64(), head: s.head.to_i64() } for s in view.selections.items] }
+    saved
+}
+
+priv fn App.node_state(a: App, node: layout.Node) -> session.Node {
+    match node {
+        .Leaf(id) => {
+            let g = a.layout.groups[a.layout.at(id)]
+            let tabs = [a.tab_state(tab, id) for tab in g.tabs if !a.is_version(tab.path)]
+            let shown = tabs.find_index({ tab => tab.path == a.relative(g.active_path() ?? "") }) ?? 0
+            session.Node { group: .Some(session.Group { tabs, active: shown.to_i64() }) }
+        }
+        .Split { is_vertical, percent, first, second } => session.Node {
+            vertical: is_vertical
+            percent: percent.to_f64()
+            first: .Some(Box.new(a.node_state(first.view())))
+            second: .Some(Box.new(a.node_state(second.view())))
+        }
     }
 }
 
-pub fn App.remember(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs } {
+pub fn App.remember(mut a: App) needs { std.sys.Fs } {
     a.session.state.commands = [id.clone() for id in a.registry.recent()]
     if a.root.is_empty() { return }
-    let project = if a.session.state.projects.lookup(a.root) is .Some(saved) { saved } else { session.Project {} }
+    let project = a.session.state.projects.lookup(a.root) ?? session.Project {}
     project.sidebar_width = a.sidebar_width.to_f64()
     project.sidebar_hidden = !a.has_sidebar
+    project.open_editors = a.has_open_editors
     project.expanded = [a.relative(path) for path in a.tree.expanded()]
-    let group = session.Group { tabs: [a.tab_state(i) for i in 0..a.files.len()], active: (a.active() ?? 0).to_i64() }
-    project.layout = .Some(session.Node { group: .Some(group) })
+    project.closed_tabs = [session.Tab { path: a.relative(path) } for path in a.closed]
+    project.layout = .Some(a.node_state(a.layout.root))
+    project.active_group = (a.layout.root.ids().find_index({ id => id == a.layout.active }) ?? 0).to_i64()
     a.session.state.projects.insert(a.root.clone(), project)
     a.session.state.open = [a.root.clone()]
-    a.save_window(metrics)
+    a.save_window()
 }
 
-priv fn App.save_window(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs } {
-    if metrics.width <= 0.0 { return }
+priv fn App.save_window(mut a: App) needs { std.sys.Fs } {
+    let .Some(bounds) = a.normal_window else { return }
+    let state = session.WindowState { bounds, maximized: a.metrics.is_maximized }
+    if a.saved_window == .Some(state.clone()) { return }
     let path = a.paths.windows()
     let states = session.load_window_states(path) catch {
         e => {
@@ -71,14 +120,18 @@ priv fn App.save_window(mut a: App, metrics: canvas.Metrics) needs { std.sys.Fs 
             Map.new()
         }
     }
-    let origin = metrics.origin ?? canvas.Point { x: 0.0, y: 0.0 }
-    let bounds = session.Rect { x: whole(origin.x), y: whole(origin.y), width: whole(metrics.width), height: whole(metrics.height) }
-    states.insert(session.project_state_key(a.root), session.WindowState { bounds })
+    states.insert(session.project_state_key(a.root), state.clone())
+    a.saved_window = .Some(state)
     session.save_window_states(path, states) catch { e => a.log.push("Could not save window-state.json: ${e.kind.message()}") }
 }
 
-priv fn whole(value: f32) -> i64 { std.f32.round(value).to_i64() }
-
 pub fn App.save_session(mut a: App) needs { std.sys.Fs } {
-    a.session.save() catch { e => a.fail_with("Could not save session.json: ${e.kind.message()}") }
+    a.session.save() catch {
+        e => {
+            if !a.has_session_error { a.fail_with("Could not save session.json: ${e.kind.message()}") }
+            a.has_session_error = true
+            return
+        }
+    }
+    a.has_session_error = false
 }

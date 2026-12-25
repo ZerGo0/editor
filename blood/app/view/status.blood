@@ -5,17 +5,40 @@ fn App.draw_status(a: App, at: canvas.Rect, mut p: design.Painter) {
     p.fill(canvas.Rect { h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base)
     let right = at.w - design.PAD_ROW
     if a.active() is .Some(i) {
-        let file = a.files[i]
-        right = a.status_label(file.editor.language().label(), "", right, mut p)
-        right = a.status_label(position_of(file.editor.document), "workbench.action.gotoLine", right, mut p)
+        for (label, id) in a.file_status(i) { right = a.status_label(label, id, right, mut p) }
     }
     let left = canvas.Rect { x: design.PAD_ROW, w: std.num.max(right - design.PAD_ROW, 0.0), ..p.bounds() }
     if a.pending is .Some(stroke) {
         p.status_item("(${stroke.label()}) was pressed. Waiting for the second key...", left, false)
     } else if a.active() is .Some(i) {
-        p.status_item(a.relative(a.files[i].path), left, false)
+        p.status_item(a.left_status(i), left, false)
     }
 }
+
+fn App.file_status(a: App, i: u64) -> Vec<(str, str)> {
+    let file = a.files[i]
+    let items: Vec<(str, str)> = [
+        (file.editor.language().label(), "")
+        (if file.editor.document.line_break == "\n" { "LF" } else { "CRLF" }, "")
+        (file.encoding.label(), "")
+        (indent_label(file.editor.indent), "")
+        (position_of(file.editor.document), "workbench.action.gotoLine")
+    ]
+    if file.editor.is_read_only { items.push(("Read-only", "")) }
+    items
+}
+
+priv fn App.left_status(a: App, i: u64) -> str {
+    let path = a.files[i].path
+    let name = if is_on_disk(path) { a.relative(path) } else { a.title_of(path) }
+    match a.files[i].disk {
+        .Same => name
+        .Changed => "$name (newer on disk)"
+        .Missing => "$name (deleted from disk)"
+    }
+}
+
+fn indent_label(indent: str) -> str { if indent == TAB { "Tabs" } else { "Spaces: ${indent.len()}" } }
 
 priv fn App.status_label(a: App, label: str, id: str, right: f32, mut p: design.Painter) -> f32 {
     let w = p.status_width(label)

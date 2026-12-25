@@ -9,6 +9,8 @@ fn check_readable(p: design.Palette) {
         assert design.contrast(p.accent.focus, base) >= design.CONTRAST_LARGE
     }
     assert design.contrast(p.list.pick_selection_text, p.list.pick_selection) >= design.CONTRAST_TEXT
+    assert design.contrast(p.list.pick_highlight, p.list.pick_selection) >= design.CONTRAST_TEXT
+    assert design.contrast(p.list.highlight, p.layer.quick_input) >= design.CONTRAST_TEXT
     assert design.contrast(p.accent.text, p.accent.base) >= design.CONTRAST_TEXT
     assert design.contrast(p.syntax.comment, p.layer.editor) >= design.CONTRAST_TEXT
 }
@@ -39,4 +41,20 @@ test "derived colors are the same as in the Go app" {
     assert light.accent.focus.rgb == 0x005FB8
     let strong_light = design.Palette.of(.Light, true)
     assert strong_light.list.indent_guide.rgb == 0x6B6B6B
+}
+
+test "each system accent keeps text and focus readable" {
+    for accent in [0x007AFFu32, 0xFFC600, 0xFF5257, 0x62BA46, 0xF74F9E, 0x8C8C8C, 0xFFFFFF, 0x000000] {
+        for strong in [false, true] {
+            for appearance in [design.Appearance.Dark, .Light] { check_readable(design.Palette.of(appearance, strong, .Some(canvas.Color { rgb: accent }))) }
+        }
+    }
+}
+
+test "the accent colors the focus and the selection" {
+    let blue = design.Palette.of(.Light, false, .Some(canvas.Color { rgb: 0x0000AA }))
+    assert blue.accent.base.rgb == 0x0000AA
+    assert blue.menu.selection.rgb == 0x0000AA
+    assert blue.list.pick_selection.rgb == 0x0000AA
+    assert design.Palette.of(.Dark, false, .Some(canvas.Color { rgb: 0x0000AA })).list.active_selection != design.Palette.of(.Dark, false).list.active_selection
 }

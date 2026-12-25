@@ -1,0 +1,56 @@
+namespace history
+
+const BLOBS_DIR: str = "blobs"
+const SHARD_LEN: u64 = 2
+
+priv fn blob_path(dir: str, hash: str) -> str {
+    "$dir/$BLOBS_DIR/${hash[0..SHARD_LEN]}/$hash"
+}
+
+priv fn write_blob(dir: str, hash: str, content: [u8]) needs { std.sys.Fs } fails { Error } {
+    let path = blob_path(dir, hash)
+    try {
+        if std.sys.Fs.exists(path)? { return }
+        std.sys.Fs.make_dir_all("$dir/$BLOBS_DIR/${hash[0..SHARD_LEN]}")?
+        std.sys.Fs.write_durable(path, std.compress.deflate.deflate(content).view_of(), .Stable)?
+    } catch {
+        cause => fail Error.Io(cause.clone())
+    }
+}
+
+priv fn read_blob(dir: str, hash: str, max_bytes: u64) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if !is_hash(hash) { fail Error.BadHash }
+    let packed = std.sys.Fs.read(blob_path(dir, hash)) catch {
+        e => {
+            if e.kind == .NotFound { fail Error.MissingVersion }
+            fail Error.Io(e)
+        }
+    }
+    let content = std.compress.deflate.inflate_raw(packed.view_of(), max_bytes) catch { _ => fail Error.DamagedVersion }
+    if hash_of(content.view_of()) != hash { fail Error.DamagedVersion }
+    content
+}
+
+priv fn blob_size(dir: str, hash: str) -> Option<u64> needs { std.sys.Fs } fails { Error } {
+    let stat = std.sys.Fs.stat(blob_path(dir, hash)) catch {
+        e => {
+            if e.kind == .NotFound { return .None }
+            fail Error.Io(e)
+        }
+    }
+    .Some(stat.len)
+}
+
+priv fn remove_unreferenced(dir: str, kept: Set<str>) needs { std.sys.Fs } fails { Error } {
+    let root = "$dir/$BLOBS_DIR"
+    try {
+        for shard in std.sys.Fs.list(root)? {
+            if shard.kind != .Dir { continue }
+            for file in std.sys.Fs.list("$root/${shard.name}")? {
+                if is_hash(file.name) && !kept.contains(file.name) { std.sys.Fs.remove("$root/${shard.name}/${file.name}")? }
+            }
+        }
+    } catch {
+        cause => fail Error.Io(cause.clone())
+    }
+}

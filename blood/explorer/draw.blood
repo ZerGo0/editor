@@ -1,37 +1,74 @@
 namespace explorer
 
 pub const ROWS: str = "explorer"
+pub const NAME_FIELD: str = "explorer-name"
 
 pub fn Tree.draw(t: Tree, is_focused: bool, is_modified: |str| -> bool, mut p: design.Painter) {
-    let at = p.bounds()
+    let pane = p.pane
+    let top = t.list_top()
+    if t.is_finding() {
+        t.draw_find(is_focused, mut p)
+        p.open(canvas.Rect { y: pane.y + top, h: pane.h - top, ..pane }, p.palette.layer.side_bar)
+    }
     if t.nodes.is_empty() {
-        p.empty("folder", "The folder is empty", "Files that you add show here.")
+        t.draw_empty(mut p)
         return
     }
+    let list = p.bounds()
     let i = (t.scroll / design.ROW_HEIGHT).to_u64()
-    while i < t.nodes.len() && i.to_f32() * design.ROW_HEIGHT < t.scroll + at.h {
+    while i < t.nodes.len() && t.row_top(i) < list.h {
         t.draw_row(i, is_focused, is_modified(t.nodes[i].path), mut p)
         i += 1
     }
-    p.scrollbar(t.scroll, t.nodes.len().to_f32() * design.ROW_HEIGHT, at)
+    p.scrollbar(t.scroll, t.content_height(), list)
+    t.draw_edit_error(mut p)
+    p.pane = pane
+    t.draw_drag(mut p)
 }
+
+fn Tree.row_top(t: Tree, i: u64) -> f32 { i.to_f32() * design.ROW_HEIGHT - t.scroll }
 
 priv fn Tree.draw_row(t: Tree, i: u64, is_focused: bool, is_modified: bool, mut p: design.Painter) {
     let node = t.nodes[i]
-    let at = canvas.Rect { x: 0.0, y: i.to_f32() * design.ROW_HEIGHT - t.scroll, w: p.pane.w, h: design.ROW_HEIGHT }
-    let state = design.RowState { is_selected: i == t.cursor, is_focused }
+    let at = canvas.Rect { x: 0.0, y: t.row_top(i), w: p.pane.w, h: design.ROW_HEIGHT }
+    let is_edited = t.is_edited(node)
+    let has_list_focus = is_focused && !t.has_text_focus()
+    let state = design.RowState { is_selected: t.is_chosen(i) && !is_edited, is_focused: has_list_focus }
     p.row(at, state)
-    p.item(at, ROWS, i)
+    if t.is_drop_target(node.path) { p.fill(at, p.palette.list.drop) }
+    if has_list_focus && i == t.cursor && !state.is_selected { p.focus_ring(at) }
+    p.item(at, if is_edited { NAME_FIELD } else { ROWS }, i)
     for level in 0..node.depth {
         let x = design.PAD_ROW + level.to_f32() * design.INDENT_STEP + design.TWISTIE_WIDTH / 2.0
         p.fill(canvas.Rect { x, w: design.BORDER_WIDTH, ..at }, p.palette.list.indent_guide)
     }
-    let x = design.PAD_ROW + node.depth.to_f32() * design.INDENT_STEP
-    let color = if is_modified && !(state.is_selected && is_focused) { p.palette.git.modified } else { p.row_text(state) }
+    let is_muted = !node.is_new && (t.is_cut(node.path) || t.is_ignored(node.path))
+    let color = if state.is_selected && has_list_focus { p.row_text(state) } else if is_modified { p.palette.git.modified } else if is_muted { p.palette.git.ignored } else { p.row_text(state) }
+    let x = twistie_x(node)
     if node.is_dir { p.twistie(node.is_open, canvas.Rect { x, ..at }, color) }
-    x += design.TWISTIE_WIDTH
-    let icon = if node.is_dir { fileicons.for_folder(node.name, node.is_open) } else { fileicons.for_file(node.name) }
-    p.file_icon(fileicons.svg_name(icon, !p.palette.is_dark), canvas.Rect { x, w: design.ICON_SIZE, ..at })
-    x += design.ICON_SIZE + design.GAP_ROW_ICON
-    p.text(node.name, canvas.Rect { x, w: at.w - x - design.PAD_ROW, ..at }, color)
+    p.file_icon(fileicons.svg_name(t.icon_of(node), !p.palette.is_dark), canvas.Rect { x: x + design.TWISTIE_WIDTH, w: design.ICON_SIZE, ..at })
+    let label = label_rect(node, at)
+    if is_edited {
+        t.draw_field(at, is_focused, mut p)
+        return
+    }
+    p.matched_text(node.name, matches_of(t.query(), node.name), label, color, if state.is_selected && has_list_focus { p.palette.list.focus_highlight } else { p.palette.list.highlight })
+}
+
+priv fn twistie_x(node: Node) -> f32 { design.PAD_ROW + node.depth.to_f32() * design.INDENT_STEP }
+
+fn label_rect(node: Node, row: canvas.Rect) -> canvas.Rect {
+    let x = twistie_x(node) + design.TWISTIE_WIDTH + design.ICON_SIZE + design.GAP_ROW_ICON
+    canvas.Rect { x, w: row.w - x - design.PAD_ROW, ..row }
+}
+
+priv fn Tree.icon_of(t: Tree, node: Node) -> str {
+    let is_folder = node.is_dir || node.is_new && t.edit is .Some(e) && e.kind == .NewFolder
+    if is_folder { fileicons.for_folder(fileops.name_of(node.path), node.is_open) } else { fileicons.for_file(node.name) }
+}
+
+priv fn matches_of(query: str, name: str) -> Vec<u64> {
+    if query.is_empty() { return [] }
+    let .Some(found) = fuzzy.find(query, name) else { return [] }
+    found.positions.clone()
 }

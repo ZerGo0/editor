@@ -1,0 +1,17 @@
+namespace explorer
+
+fn Tree.draw_empty(t: Tree, mut p: design.Painter) {
+    if !t.query().is_empty() {
+        p.empty("filter", "No matching files", "")
+        return
+    }
+    let .Some(problem) = t.problem else {
+        p.empty_action("folder", "This folder is empty.", "", design.EmptyAction { label: "New File", command: "explorer.newFile" })
+        return
+    }
+    let name = fileops.name_of(t.root)
+    let is_missing = problem.kind == .NotFound
+    let title = if is_missing { "The folder $name is no longer available" } else { "Cannot read the folder $name" }
+    let message = if is_missing { "It was moved, renamed or deleted, or its drive is not connected." } else { "${problem.kind.message()}." }
+    p.empty_action("folder", title, message, design.EmptyAction { label: "Open Folder...", command: "workbench.action.files.openFolder" })
+}

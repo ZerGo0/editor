@@ -1,0 +1,19 @@
+namespace editorconfig.properties_tests
+
+priv fn of(text: str) -> editorconfig.Properties {
+    let parsed = editorconfig.parse("[*]\n$text")
+    editorconfig.Properties.from_values(parsed.config.sections[0].values)
+}
+
+test "indent size and tab width fill each other in" {
+    let tabs = of("indent_style = tab\nindent_size = tab\ntab_width = 3")
+    assert tabs.indent_size == .Some(3)
+    assert tabs.tab_width == .Some(3)
+    assert of("indent_size = 5").tab_width == .Some(5)
+}
+
+test "invalid and unset values are absent" {
+    let properties = of("trim_trailing_whitespace = false\nmax_line_length = off\nindent_size = 0\nindent_style = both\nend_of_line = x\ncharset = unset")
+    assert properties == editorconfig.Properties { trim_trailing_whitespace: .Some(false) }
+    assert of("") == editorconfig.Properties {}
+}

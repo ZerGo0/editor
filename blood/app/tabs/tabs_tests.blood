@@ -1,0 +1,195 @@
+namespace app.tabs_tests
+
+test "a click previews a file, and an edit or a double click keeps the tab" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let row = app.support_tests.place_of(a, "b.go") ?? canvas.Point { x: 0.0, y: 0.0 }
+            let _ = app.support_tests.click_on(mut a, "A.txt")
+            assert app.support_tests.tabs_of(a) == "A.txt?*"
+            let _ = app.support_tests.click_on(mut a, "b.go")
+            assert app.support_tests.tabs_of(a) == "b.go?*" && a.focus == .Tree
+            let _ = app.support_tests.click(mut a, row.x, row.y, .Left, 2)
+            assert app.support_tests.tabs_of(a) == "b.go*" && a.focus == .Page
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            assert app.support_tests.tabs_of(a) == "b.go*"
+            a.tree.choose(2)
+            a.focus = .Tree
+            let _ = app.support_tests.press(mut a, .Space)
+            assert app.support_tests.tabs_of(a) == "b.go A.txt?*" && a.focus == .Tree
+            let _ = app.support_tests.press(mut a, .Down, app.support_tests.CMD)
+            assert app.support_tests.tabs_of(a) == "b.go A.txt*" && a.focus == .Page
+        }
+    }
+}
+
+test "splits show the same text with their own cursors" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            let _ = app.support_tests.run(mut a, "workbench.action.splitEditorRight")
+            assert app.support_tests.tabs_of(a) == "b.go | b.go*"
+            let _ = app.support_tests.press(mut a, .Down, app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Text("// end"))
+            assert app.support_tests.content_of(a, path) == "package b\n// end"
+            let _ = app.support_tests.run(mut a, "workbench.action.focusFirstEditorGroup")
+            let _ = app.support_tests.send(mut a, .Text("// start\n"))
+            assert app.support_tests.content_of(a, path) == "// start\npackage b\n// end"
+            let _ = app.support_tests.run(mut a, "workbench.action.focusNextGroup")
+            let _ = app.support_tests.send(mut a, .Text("!"))
+            assert app.support_tests.content_of(a, path) == "// start\npackage b\n// end!"
+            let _ = app.support_tests.press(mut a, .Char('w'), app.support_tests.CMD)
+            assert a.dialog is .None && app.support_tests.tabs_of(a) == "b.go*" && app.support_tests.is_modified(a)
+            let _ = app.support_tests.press(mut a, .Char('w'), app.support_tests.CMD)
+            assert a.dialog is .Some(_)
+        }
+    }
+}
+
+test "editors move between groups, and a new group opens when there is none" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            for name in ["A.txt", "b.go", "pkg/c.go"] { a.open_file(dir.join("work/$name")?) }
+            let _ = app.support_tests.run(mut a, "workbench.action.moveEditorToRightGroup")
+            assert app.support_tests.tabs_of(a) == "A.txt b.go | c.go*"
+            let _ = app.support_tests.run(mut a, "workbench.action.moveEditorToLeftGroup")
+            assert app.support_tests.tabs_of(a) == "A.txt b.go c.go*"
+            let _ = app.support_tests.run(mut a, "workbench.action.moveEditorToBelowGroup")
+            let _ = app.support_tests.run(mut a, "workbench.action.focusPreviousGroup")
+            let _ = app.support_tests.run(mut a, "workbench.action.moveEditorToNextGroup")
+            assert app.support_tests.tabs_of(a) == "A.txt | c.go b.go*"
+            let _ = app.support_tests.run(mut a, "workbench.action.moveEditorLeftInGroup")
+            assert app.support_tests.tabs_of(a) == "A.txt | b.go c.go*"
+            let _ = app.support_tests.run(mut a, "workbench.action.toggleMaximizeEditorGroup")
+            assert a.areas(app.support_tests.metrics()).groups.len() == 1
+            let _ = app.support_tests.run(mut a, "workbench.action.toggleMaximizeEditorGroup")
+            assert a.areas(app.support_tests.metrics()).groups.len() == 2
+        }
+    }
+}
+
+test "close commands keep pinned editors, and one question covers all unsaved files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/A.txt")?)
+            let _ = app.support_tests.run(mut a, "workbench.action.pinEditor")
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Text("1"))
+            a.open_file(dir.join("work/pkg/c.go")?)
+            let _ = app.support_tests.send(mut a, .Text("2"))
+            assert app.support_tests.tabs_of(a) == "A.txt! b.go c.go*"
+            let _ = app.support_tests.run(mut a, "workbench.action.closeAllEditors")
+            assert app.support_tests.title_of(a) == "Do you want to save the changes to the following 2 files?"
+            let _ = app.support_tests.click_on(mut a, "Save All")
+            assert app.support_tests.tabs_of(a) == "A.txt!*"
+            assert app.support_tests.read(dir.join("work/b.go")?) == "1package b\n" && app.support_tests.read(dir.join("work/pkg/c.go")?) == "2package c\n"
+            let _ = app.support_tests.run(mut a, "workbench.action.reopenClosedEditor")
+            let _ = app.support_tests.run(mut a, "workbench.action.reopenClosedEditor")
+            assert app.support_tests.tabs_of(a) == "A.txt! c.go b.go*"
+        }
+    }
+}
+
+test "a tab is dragged to a new place, to a side and back" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            for name in ["A.txt", "b.go", "pkg/c.go"] { a.open_file(dir.join("work/$name")?) }
+            let strip = a.areas(app.support_tests.metrics()).groups[0].tabs
+            let first = canvas.Point { x: strip.x + 40.0, y: strip.y + 10.0 }
+            app.support_tests.drag(mut a, first, canvas.Point { x: strip.right() - 5.0, y: first.y })
+            assert app.support_tests.tabs_of(a) == "b.go c.go A.txt*"
+            let page = a.areas(app.support_tests.metrics()).groups[0].editor.at
+            app.support_tests.drag(mut a, first, canvas.Point { x: page.right() - 5.0, y: page.y + 200.0 })
+            assert app.support_tests.tabs_of(a) == "c.go A.txt | b.go*"
+            app.support_tests.drag(mut a, first, canvas.Point { x: page.right() - 100.0, y: page.y + 200.0 }, canvas.Mods { opt: true })
+            assert app.support_tests.tabs_of(a) == "c.go A.txt | b.go c.go*"
+            assert a.areas(app.support_tests.metrics()).edges.len() == 1
+        }
+    }
+}
+
+test "a middle click closes a tab, and a double click on the empty strip makes a file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/A.txt")?)
+            let strip = a.areas(app.support_tests.metrics()).groups[0].tabs
+            let _ = app.support_tests.click(mut a, strip.x + 200.0, strip.y + 10.0, .Left, 2)
+            assert app.support_tests.tabs_of(a) == "A.txt Untitled-1*"
+            let _ = app.support_tests.click(mut a, strip.x + 30.0, strip.y + 10.0, .Middle)
+            assert app.support_tests.tabs_of(a) == "Untitled-1*"
+            let _ = app.support_tests.send(mut a, .Text("new"))
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            let _ = app.support_tests.press(mut a, .Char('a'), app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Paste(dir.join("work/A.txt")?))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.shows(a, "\"A.txt\" already exists. Do you want to replace it?")
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert app.support_tests.read(dir.join("work/A.txt")?) == "text"
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            let _ = app.support_tests.press(mut a, .Char('a'), app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Paste(dir.join("work/new.go")?))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.tabs_of(a) == "new.go*" && !app.support_tests.is_modified(a)
+            assert app.support_tests.read(dir.join("work/new.go")?) == "new" && app.support_tests.shows(a, "Go")
+        }
+    }
+}
+
+test "the tab menu and the open editors list act on the tab under the pointer" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            for name in ["A.txt", "b.go", "pkg/c.go"] { a.open_file(dir.join("work/$name")?) }
+            let _ = app.support_tests.run(mut a, "workbench.explorer.openEditorsView.toggle")
+            assert app.support_tests.shows(a, "OPEN EDITORS")
+            let areas = a.areas(app.support_tests.metrics())
+            assert areas.open_rows.h == 3.0 * design.ROW_HEIGHT
+            let _ = app.support_tests.click(mut a, areas.open_rows.x + 60.0, areas.open_rows.y + 5.0)
+            assert app.support_tests.tabs_of(a) == "A.txt b.go c.go*"
+            assert a.title() == "A.txt - work"
+            let strip = areas.groups[0].tabs
+            let _ = app.support_tests.click(mut a, strip.x + 30.0, strip.y + 10.0, .Right)
+            let _ = app.support_tests.click_on(mut a, "Close Others")
+            assert app.support_tests.tabs_of(a) == "A.txt*"
+            let _ = app.support_tests.click(mut a, strip.x + 30.0, strip.y + 10.0, .Right)
+            let copied = app.support_tests.click_on(mut a, "Copy Relative Path")
+            assert copied.copy == .Some("A.txt")
+        }
+    }
+}
+
+test "breadcrumbs open a folder of the path" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/pkg/c.go")?)
+            let crumbs = a.areas(app.support_tests.metrics()).groups[0].crumbs
+            let _ = app.support_tests.click(mut a, crumbs.x + 20.0, crumbs.y + 10.0)
+            let _ = app.support_tests.press(mut a, .Down)
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.tabs_of(a) == "c.go*" && a.picker is .None
+        }
+    }
+}

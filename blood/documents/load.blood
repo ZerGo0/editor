@@ -1,0 +1,31 @@
+namespace documents
+
+const BINARY_PROBE_BYTES: u64 = 8000
+const WRITE_BITS: u16 = 0o222
+
+pub struct Loaded {
+    pub content: str
+    pub stamp: Stamp
+    pub encoding: Encoding
+    pub is_locked: bool
+}
+
+// TECHDEBT: Reads the file on the UI thread; load it in a task when files of hundreds of megabytes must open.
+pub fn load(path: str) -> Loaded needs { std.sys.Fs } fails { LoadError } {
+    let stat = stat_of(path) catch { e => fail LoadError.Io(e) }
+    if stat.kind != .File { fail LoadError.NotAFile }
+    let bytes = std.sys.Fs.read(path) catch { e => fail LoadError.Io(e) }
+    let encoding = detect_encoding(bytes)
+    let is_wide = encoding == .Utf16Le || encoding == .Utf16Be
+    if !is_wide && has_nul(bytes) { fail LoadError.Binary }
+    let content = decode(move bytes, encoding) catch { _ => fail LoadError.NotUtf8 }
+    if is_wide && has_nul(content) { fail LoadError.Binary }
+    Loaded { content, stamp: stamp_of(stat), encoding, is_locked: !has_write_bit(stat) }
+}
+
+priv fn has_nul(bytes: [u8]) -> bool {
+    let probe = std.num.min(bytes.len(), BINARY_PROBE_BYTES)
+    bytes.find_byte(0, probe, 0) < probe
+}
+
+priv fn has_write_bit(stat: std.sys.Stat) -> bool { stat.mode & WRITE_BITS != 0 }

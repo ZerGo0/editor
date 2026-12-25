@@ -1,0 +1,130 @@
+namespace layout
+
+@derive(Eq, Show)
+pub struct Tab {
+    pub path: str
+    pub is_preview: bool = false
+    pub is_pinned: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Group {
+    pub id: u64
+    pub tabs: Vec<Tab> = []
+    pub active: u64 = 0
+    pub recent: Vec<str> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum Slot {
+    AfterActive
+    At(u64)
+}
+
+pub fn Group.active_path(g: Group) -> Option<str> { if g.active < g.tabs.len() { .Some(g.tabs[g.active].path.clone()) } else { .None } }
+
+pub fn Group.find(g: Group, path: str) -> Option<u64> {
+    for i in 0..g.tabs.len() { if g.tabs[i].path == path { return .Some(i) } }
+    .None
+}
+
+pub fn Group.pinned_count(g: Group) -> u64 {
+    let count: u64 = 0
+    for tab in g.tabs { if tab.is_pinned { count += 1 } }
+    count
+}
+
+pub fn Group.show(mut g: Group, i: u64) {
+    if i >= g.tabs.len() { return }
+    g.active = i
+    let path = g.tabs[i].path.clone()
+    g.recent.retain({ p => p != path })
+    g.recent.push(path)
+}
+
+pub fn Group.open(mut g: Group, path: str, is_preview: bool) -> Option<Tab> {
+    if g.find(path) is .Some(i) {
+        g.show(i)
+        if !is_preview { g.tabs[i].is_preview = false }
+        return .None
+    }
+    let tab = Tab { path: path.clone(), is_preview }
+    if is_preview && g.preview() is .Some(i) {
+        let replaced = std.mem.replace(mut g.tabs[i], tab)
+        g.recent.retain({ p => p != replaced.path })
+        g.show(i)
+        return .Some(replaced)
+    }
+    let at = g.after_active()
+    g.add(at, tab)
+    g.show(at)
+    .None
+}
+
+priv fn Group.add(mut g: Group, at: u64, move tab: Tab) {
+    g.tabs.push(tab)
+    let count = g.tabs.len()
+    std.slice.rotate(mut g.tabs, at, count - 1, count)
+}
+
+priv fn Group.preview(g: Group) -> Option<u64> {
+    for i in 0..g.tabs.len() { if g.tabs[i].is_preview { return .Some(i) } }
+    .None
+}
+
+priv fn Group.after_active(g: Group) -> u64 { std.num.max(std.num.min(g.active + 1, g.tabs.len()), g.pinned_count()) }
+
+pub fn Group.close(mut g: Group, i: u64) {
+    let was_active = i == g.active
+    let _ = g.remove(i)
+    if !was_active || g.recent.is_empty() { return }
+    if g.find(g.recent[g.recent.len() - 1]) is .Some(last) { g.active = last }
+}
+
+priv fn Group.remove(mut g: Group, i: u64) -> Option<Tab> {
+    let tab = g.tabs.remove(i) catch { std.NotFound { .. } => return .None }
+    g.recent.retain({ p => p != tab.path })
+    if i < g.active { g.active -= 1 }
+    g.active = std.num.min(g.active, std.num.max(g.tabs.len(), 1) - 1)
+    .Some(tab)
+}
+
+pub fn Group.keep_open(mut g: Group, i: u64) { if i < g.tabs.len() { g.tabs[i].is_preview = false } }
+
+pub fn Group.set_pinned(mut g: Group, i: u64, is_pinned: bool) {
+    if i >= g.tabs.len() || g.tabs[i].is_pinned == is_pinned { return }
+    let shown = g.active_path() ?? ""
+    let tab = g.tabs.remove(i) catch { std.NotFound { .. } => return }
+    let at = g.pinned_count()
+    tab.is_pinned = is_pinned
+    if is_pinned { tab.is_preview = false }
+    g.add(at, tab)
+    g.active = g.find(shown) ?? 0
+}
+
+pub fn Group.put(mut g: Group, move tab: Tab, slot: Slot) {
+    let shown = g.active_path()
+    let pinned = g.pinned_count()
+    let at = match slot {
+        .AfterActive => if tab.is_pinned { pinned } else { g.after_active() }
+        .At(i) => {
+            tab.is_pinned = i < pinned
+            std.num.min(i, g.tabs.len())
+        }
+    }
+    if tab.is_pinned { tab.is_preview = false }
+    g.add(at, tab)
+    g.active = if shown is .Some(path) { g.find(path) ?? 0 } else { 0 }
+}
+
+pub fn Group.move_tab(mut g: Group, from: u64, to: u64) {
+    let .Some(tab) = g.remove(from) else { return }
+    let path = tab.path.clone()
+    g.put(tab, .At(if to > from { to - 1 } else { to }))
+    g.show(g.find(path) ?? 0)
+}
+
+pub fn Group.rename(mut g: Group, from: str, to: str) {
+    for tab in mut g.tabs { if tab.path == from { tab.path = to.clone() } }
+    for path in mut g.recent { if path == from { path = to.clone() } }
+}

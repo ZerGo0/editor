@@ -20,10 +20,13 @@ fn Host.receive<S>(mut host: Host<S>, move msg: Msg) -> Option<canvas.Event> {
         .Wake(n) => if n == host.wakes { .Some(.Wake) } else { .None }
         .Shown => .Some(.Shown)
         .Close => .Some(.Close)
+        .Poll => .Some(.Poll)
+        .Native => .None
     }
 }
 
-fn Host.fulfil<S>(mut host: Host<S>, move requests: canvas.Requests, mut cmds: ui.Cmds<Msg>, window: u64) -> Option<canvas.Event> needs { ui.WindowHost } {
+fn Host.fulfil<S>(mut host: Host<S>, move requests: canvas.Requests, mut cmds: ui.Cmds<Msg>, window: u64) -> Vec<canvas.Event> needs { ui.WindowHost, native.Host, ui.desktop.Host } {
+    let next: Vec<canvas.Event> = []
     if requests.copy is .Some(content) { let _ = ui.engine.host_clipboard_write(window, content) }
     if requests.screenshot is .Some(path) { host.screenshot = .Some(path.clone()) }
     if requests.tick && !host.is_ticking {
@@ -34,8 +37,10 @@ fn Host.fulfil<S>(mut host: Host<S>, move requests: canvas.Requests, mut cmds: u
         host.wakes += 1
         cmds.after(std.time.millis(delay.to_i64()), .Wake(host.wakes))
     }
+    if requests.menus is .Some(description) { let _ = native.Host.set_menus(std.bytes.of_str(description)) }
     if requests.quit { cmds.quit() }
-    if !requests.paste { return .None }
-    let .Some(content) = ui.engine.host_clipboard_read(window) else { return .None }
-    .Some(.Paste(content))
+    if requests.paste && ui.engine.host_clipboard_read(window) is .Some(content) { next.push(.Paste(content)) }
+    if requests.ask is .Some(ask) && answer_of(ask) is .Some(event) { next.push(event) }
+    if requests.reveal is .Some(path) && reveal(path) is .Some(event) { next.push(event) }
+    next
 }

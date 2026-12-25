@@ -1,0 +1,68 @@
+namespace editorconfig
+
+const MAX_LINE_BYTES: u64 = 65536
+const BYTE_ORDER_MARK: str = "\u{feff}"
+const ROOT_KEY: str = "root"
+const TRUE_VALUE: str = "true"
+
+pub struct Section {
+    pub glob: str
+    pub values: Map<str, str>
+}
+
+pub struct Config {
+    pub is_root: bool = false
+    pub sections: Vec<Section> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum LineProblem {
+    Invalid
+    TooLong
+}
+
+@derive(Copy, Eq, Show)
+pub struct BadLine {
+    pub number: u64
+    pub problem: LineProblem
+}
+
+pub struct Parsed {
+    pub config: Config
+    pub bad_lines: Vec<BadLine>
+}
+
+pub fn parse(text: str) -> Parsed {
+    let config = Config {}
+    let bad_lines: Vec<BadLine> = []
+    let number = 0u64
+    for raw in text.split("\n") {
+        number += 1
+        if raw.len() >= MAX_LINE_BYTES {
+            bad_lines.push(BadLine { number, problem: .TooLong })
+            break
+        }
+        let line = raw.trim().clone()
+        if number == 1 && line.starts_with(BYTE_ORDER_MARK) { line = line[BYTE_ORDER_MARK.len()..line.len()].clone() }
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") && line.ends_with("]") {
+            config.sections.push(Section { glob: line[1..line.len() - 1].clone(), values: Map.new() })
+            continue
+        }
+        if !add_pair(mut config, line) { bad_lines.push(BadLine { number, problem: .Invalid }) }
+    }
+    Parsed { config, bad_lines }
+}
+
+priv fn add_pair(mut config: Config, line: str) -> bool {
+    let .Some(at) = (try line.find("=")).ok() else { return false }
+    let key = std.text.lower(line[0..at].trim())
+    let value = std.text.lower(line[at + 1..line.len()].trim())
+    let count = config.sections.len()
+    if count > 0 {
+        config.sections[count - 1].values.insert(key, value)
+    } else if key == ROOT_KEY {
+        config.is_root = value == TRUE_VALUE
+    }
+    true
+}

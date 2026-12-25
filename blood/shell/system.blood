@@ -1,0 +1,46 @@
+namespace shell
+
+const NATIVE_FAILED: str = "The system could not"
+
+fn native_events(window: u64) -> Vec<canvas.Event> needs { native.Host } {
+    let events: Vec<canvas.Event> = []
+    while native.next_event() is .Some(event) {
+        match event {
+            .Menu(id) => events.push(.Menu(id.clone()))
+            .Look => if look() is .Some(seen) { events.push(.Look(seen)) }
+            .Screens => native.Host.keep_visible(window)
+        }
+    }
+    events
+}
+
+pub fn look() -> Option<canvas.Look> needs { native.Host } {
+    let seen = native.look_of(native.Host.look())?
+    .Some(canvas.Look { is_dark: seen.is_dark, has_contrast: seen.has_contrast, accent: seen.accent })
+}
+
+fn answer_of(ask: canvas.Ask) -> Option<canvas.Event> needs { ui.desktop.Host } {
+    let path = path_for(ask) catch { e => return .Some(.Refused("$NATIVE_FAILED show the dialog: ${message_of(e)}")) }
+    if path is .Some(chosen) { .Some(.Answered { ask: ask.clone(), path: chosen }) } else { .None }
+}
+
+priv fn path_for(ask: canvas.Ask) -> Option<str> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    if ask is .SaveFile { folder, name } {
+        return ui.desktop.save_file(ui.desktop.SaveFileOptions { directory: .Some(folder.clone()), default_name: .Some(name.clone()) })?
+    }
+    let is_folder = ask == .OpenFolder
+    let chosen = ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: !is_folder, can_choose_directories: is_folder })?
+    if chosen is .Some(paths) && !paths.is_empty() { .Some(paths[0].clone()) } else { .None }
+}
+
+fn reveal(path: str) -> Option<canvas.Event> needs { ui.desktop.Host } {
+    ui.desktop.reveal_file(path) catch { e => return .Some(.Refused("$NATIVE_FAILED show $path: ${message_of(e)}")) }
+    .None
+}
+
+priv fn message_of(e: ui.desktop.Error) -> str {
+    match e {
+        .Unsupported => "this system does not support it"
+        .InvalidUrl { message } | .InvalidInput { message } | .Failed { message } => message.clone()
+    }
+}

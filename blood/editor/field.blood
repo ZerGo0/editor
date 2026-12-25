@@ -13,6 +13,10 @@ pub fn Field.new(content: str = "") -> Field {
 
 pub fn Field.content(f: Field) -> str { f.document.buffer.slice(0, f.document.buffer.len()) }
 
+pub fn Field.end(mut f: Field) { f.document.select([text.Selection.caret(f.document.buffer.len())], 0) }
+
+pub fn Field.select(mut f: Field, from: u64, to: u64) { f.document.select([text.Selection { anchor: from, head: to }], 0) }
+
 pub fn Field.caret(f: Field) -> u64 { f.document.selections.main().head }
 
 priv fn first_line(content: str) -> str { content.replace("\r\n", "\n").split("\n")[0].clone() }

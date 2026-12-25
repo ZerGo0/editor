@@ -1,0 +1,38 @@
+namespace text.reshape_tests
+
+fn content(d: text.Document) -> str { d.buffer.slice(0, d.buffer.len()) }
+
+fn check(from: str, to: str) {
+    let d = text.Document.new(from)
+    d.reshape(to)
+    assert content(d) == to
+    d.undo()
+    assert content(d) == from
+    assert !d.is_modified()
+    d.redo()
+    assert content(d) == to
+}
+
+test "a document takes a new shape, and can go back" {
+    check("a  \nb\t\nc", "a\nb\nc\n")
+    check("a\r\nb\r\n", "a\nb\n")
+    check("a\nb\n", "a\r\nb\r\n")
+    check("one\ntwo\nthree", "one")
+    check("one", "one\ntwo\nthree\n")
+    check("", "a\n")
+    check("a\n\n\n", "")
+    check("é è\n", "é ê\n")
+}
+
+test "the same text makes no change" {
+    let d = text.Document.new("a\nb")
+    d.reshape("a\nb")
+    assert !d.is_modified()
+}
+
+test "the cursor keeps its place when spaces before it go away" {
+    let d = text.Document.new("one   \ntwo\n")
+    d.select([text.Selection.caret(9)], 0)
+    d.reshape("one\ntwo\n")
+    assert d.selections.main().head == 6
+}

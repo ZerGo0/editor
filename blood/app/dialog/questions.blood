@@ -1,0 +1,49 @@
+namespace app
+
+const MAX_NAMES: u64 = 10
+
+priv fn button(label: str, move act: Act) -> Button { Button { label: label.clone(), act } }
+
+priv fn cancel() -> Button { button("Cancel", .Cancel) }
+
+fn App.save_question(a: App, paths: [str], move save: Act, move discard: Act) -> Dialog {
+    let count = paths.len
+    let title = if count == 1 { "Do you want to save the changes you made to ${a.title_of(paths[0])}?" } else { "Do you want to save the changes to the following $count files?" }
+    let names = [a.title_of(paths[i]) for i in 0..std.num.min(count, MAX_NAMES) if count > 1]
+    if count > MAX_NAMES { names.push("...${count - MAX_NAMES} more") }
+    names.push("Your changes will be lost if you don't save them.")
+    Dialog { title, detail: std.text.join(names, "\n"), buttons: [button(if count == 1 { "Save" } else { "Save All" }, save), button("Don't Save", discard), cancel()] }
+}
+
+fn overwrite_question(path: str) -> Dialog {
+    Dialog {
+        title: "\"${documents.name_of(path)}\" is newer on disk."
+        detail: "Another program changed the file. Overwrite replaces that version with yours."
+        buttons: [button("Overwrite", .Overwrite(path.clone())), button("Compare", .Compare(path.clone())), cancel()]
+        choice: 1
+    }
+}
+
+fn recreate_question(path: str) -> Dialog {
+    Dialog {
+        title: "\"${documents.name_of(path)}\" was deleted from disk."
+        detail: "Save makes the file again."
+        buttons: [button("Save", .Overwrite(path.clone())), cancel()]
+    }
+}
+
+fn replace_question(from: str, to: str) -> Dialog {
+    Dialog {
+        title: "\"${documents.name_of(to)}\" already exists. Do you want to replace it?"
+        detail: "Replacing it overwrites its current contents."
+        buttons: [button("Replace", .Replace { from: from.clone(), to: to.clone() }), cancel()]
+        choice: 1
+    }
+}
+
+fn question_dialog(question: fileops.Question, move act: Act) -> Dialog {
+    let buttons: Vec<Button> = [button(question.button, act.clone())]
+    if question.can_silence && act is .Delete { paths, .. } { buttons.push(button("Delete, Do Not Ask Again", .DeleteAndSilence(paths.clone()))) }
+    buttons.push(cancel())
+    Dialog { title: question.message.clone(), detail: question.detail.clone(), buttons }
+}

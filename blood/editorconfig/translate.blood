@@ -1,0 +1,199 @@
+namespace editorconfig
+
+const NUMBER_PATTERN: str = "([+-]?[0-9]+)"
+const ANY_DIRS_PATTERN: str = "(?:.*/)?"
+const ANY_PATTERN: str = ".*"
+const SEGMENT_PATTERN: str = "[^/]*"
+const CHAR_PATTERN: str = "[^/]"
+const REGEX_META: str = "\\.+*?()|[]{}^$"
+const RANGE_DOTS: str = ".."
+
+@derive(Copy)
+priv struct NumberRange {
+    low: i64
+    high: i64
+}
+
+priv struct Translated {
+    pattern: str
+    ranges: Vec<NumberRange>
+}
+
+priv fn translate_glob(glob: str) -> Translated {
+    let rooted = if glob.starts_with("/") {
+        glob[1..glob.len()].clone()
+    } else if glob.contains("/") {
+        glob.clone()
+    } else {
+        "**/$glob"
+    }
+    let out = std.bytes.Bytes.new()
+    let ranges: Vec<NumberRange> = []
+    out.push_byte('^')
+    translate(rooted, mut out, mut ranges)
+    out.push_byte('$')
+    Translated { pattern: (move out).into_str_lossy(), ranges }
+}
+
+priv fn translate(p: str, mut out: std.bytes.Bytes, mut ranges: Vec<NumberRange>) {
+    let b: [u8] = p
+    let i = 0u64
+    while i < b.len {
+        match b[i] {
+            '\\' => {
+                if i + 1 < b.len {
+                    i += 1
+                    push_literal(mut out, b[i])
+                }
+            }
+            '*' => {
+                if i + 1 < b.len && b[i + 1] == '*' {
+                    let is_segment_start = i == 0 || b[i - 1] == '/'
+                    i += 1
+                    if is_segment_start && i + 1 < b.len && b[i + 1] == '/' {
+                        i += 1
+                        out.push_str(ANY_DIRS_PATTERN)
+                    } else {
+                        out.push_str(ANY_PATTERN)
+                    }
+                } else {
+                    out.push_str(SEGMENT_PATTERN)
+                }
+            }
+            '?' => out.push_str(CHAR_PATTERN)
+            '[' => {
+                if class_end(b, i) is .Some(end) {
+                    push_class(mut out, b[i + 1..end])
+                    i = end
+                } else {
+                    push_literal(mut out, '[')
+                }
+            }
+            '{' => {
+                if brace_end(b, i) is .Some(end) {
+                    push_brace(p[i + 1..end], mut out, mut ranges)
+                    i = end
+                } else {
+                    push_literal(mut out, '{')
+                }
+            }
+            other => push_literal(mut out, other)
+        }
+        i += 1
+    }
+}
+
+priv fn push_literal(mut out: std.bytes.Bytes, byte: u8) {
+    for i in 0..REGEX_META.len() {
+        if REGEX_META.byte(i) == byte { out.push_byte('\\') }
+    }
+    out.push_byte(byte)
+}
+
+priv fn class_end(b: [u8], start: u64) -> Option<u64> {
+    let i = start + 1
+    while i < b.len {
+        match b[i] {
+            '\\' => i += 1
+            '/' => return .None
+            ']' => {
+                if i > start + 1 { return .Some(i) }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn push_class(mut out: std.bytes.Bytes, body: [u8]) {
+    let is_negated = body.len > 0 && (body[0] == '!' || body[0] == '^')
+    out.push_byte('[')
+    if is_negated { out.push_byte('^') }
+    let i: u64 = if is_negated { 1 } else { 0 }
+    while i < body.len {
+        let byte = body[i]
+        if byte == '\\' && i + 1 < body.len {
+            i += 1
+            push_literal(mut out, body[i])
+        } else if byte == ']' || byte == '[' || byte == '^' || byte == '\\' {
+            out.push_byte('\\')
+            out.push_byte(byte)
+        } else {
+            out.push_byte(byte)
+        }
+        i += 1
+    }
+    out.push_byte(']')
+}
+
+priv fn brace_end(b: [u8], start: u64) -> Option<u64> {
+    let depth = 0u64
+    let i = start
+    while i < b.len {
+        match b[i] {
+            '\\' => i += 1
+            '{' => depth += 1
+            '}' => {
+                depth -= 1
+                if depth == 0 { return .Some(i) }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn push_brace(body: str, mut out: std.bytes.Bytes, mut ranges: Vec<NumberRange>) {
+    if number_range(body) is .Some(range) {
+        ranges.push(range)
+        out.push_str(NUMBER_PATTERN)
+        return
+    }
+    let parts = split_top(body)
+    if parts.len() < 2 {
+        push_literal(mut out, '{')
+        translate(body, mut out, mut ranges)
+        push_literal(mut out, '}')
+        return
+    }
+    out.push_str("(?:")
+    for i in 0..parts.len() {
+        if i > 0 { out.push_byte('|') }
+        translate(parts[i], mut out, mut ranges)
+    }
+    out.push_byte(')')
+}
+
+priv fn number_range(body: str) -> Option<NumberRange> {
+    let .Some(at) = (try body.find(RANGE_DOTS)).ok() else { return .None }
+    let .Some(a) = (try std.num.parse_i64(body[0..at].clone())).ok() else { return .None }
+    let .Some(b) = (try std.num.parse_i64(body[at + RANGE_DOTS.len()..body.len()].clone())).ok() else { return .None }
+    .Some(NumberRange { low: std.num.min(a, b), high: std.num.max(a, b) })
+}
+
+priv fn split_top(body: str) -> Vec<str> {
+    let b: [u8] = body
+    let parts: Vec<str> = []
+    let depth = 0i64
+    let start = 0u64
+    let i = 0u64
+    while i < b.len {
+        match b[i] {
+            '\\' => i += 1
+            '{' => depth += 1
+            '}' => depth -= 1
+            ',' => {
+                if depth == 0 {
+                    parts.push(body[start..i].clone())
+                    start = i + 1
+                }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    parts.push(body[start..body.len()].clone())
+    parts
+}

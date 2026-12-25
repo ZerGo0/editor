@@ -5,7 +5,12 @@ pub struct Tab {
     pub icon: str
     pub is_modified: bool = false
     pub is_active: bool = false
+    pub is_preview: bool = false
+    pub is_pinned: bool = false
+    pub is_missing: bool = false
 }
+
+const PREVIEW_ALPHA: f32 = 0.75
 
 pub fn Painter.tab_width(p: Painter, title: str) -> f32 {
     std.num.clamp(p.width_of(title) + 2.0 * PAD_TAB + ICON_SIZE + GAP_ROW_ICON + ICON_BUTTON_SIZE, TAB_MIN_WIDTH, TAB_MAX_WIDTH)
@@ -24,12 +29,12 @@ pub fn Painter.tab(mut p: Painter, tab: Tab, at: canvas.Rect) {
     p.file_icon(tab.icon, canvas.Rect { x: at.x + PAD_TAB, w: ICON_SIZE, ..at })
     let x = at.x + PAD_TAB + ICON_SIZE + GAP_ROW_ICON
     let close = tab_close(at)
-    let color = if tab.is_modified { c.git.modified } else if tab.is_active { c.tab.active_text } else { c.tab.inactive_text }
-    p.text(tab.title, canvas.Rect { x, w: close.x - x, ..at }, color)
+    let color = if tab.is_missing { c.severity.error } else if tab.is_modified { c.git.modified } else if tab.is_active { c.tab.active_text } else { c.tab.inactive_text }
+    p.text(tab.title, canvas.Rect { x, w: close.x - x, ..at }, if tab.is_preview { faded(color, PREVIEW_ALPHA) } else { color })
     if tab.is_modified && !p.is_over(close) {
         p.fill(close.centered(DIRTY_DOT_SIZE, DIRTY_DOT_SIZE), color, DIRTY_DOT_SIZE / 2.0)
-    } else if tab.is_active || is_hot {
-        p.icon_button("close", close)
+    } else if tab.is_active || is_hot || tab.is_pinned {
+        p.icon_button(if tab.is_pinned { "pin" } else { "close" }, close)
     }
 }
 
@@ -39,6 +44,26 @@ pub fn Painter.status_item(mut p: Painter, label: str, at: canvas.Rect, is_butto
     if is_button && p.is_over(at) { p.fill(at, p.palette.bar.status_hover) }
     p.text(label, canvas.Rect { x: at.x + PAD_STATUS_ITEM, w: at.w - PAD_STATUS_ITEM, ..at }, p.palette.bar.status_text, LABEL)
 }
+
+pub fn Painter.crumb_width(p: Painter, label: str) -> f32 { p.width_of(label, LABEL) + 2.0 * PAD_KEY }
+
+pub fn Painter.crumb(mut p: Painter, label: str, at: canvas.Rect) {
+    let is_hot = p.is_over(at)
+    p.text(label, canvas.Rect { x: at.x + PAD_KEY, w: at.w - PAD_KEY, ..at }, if is_hot { p.palette.text.primary } else { p.palette.text.secondary }, LABEL)
+}
+
+pub fn Painter.drop_mark(mut p: Painter, at: canvas.Rect) { p.outlined(at, faded(p.palette.accent.focus, DROP_ALPHA), p.palette.accent.focus) }
+
+const DROP_ALPHA: f32 = 0.2
+
+pub fn Painter.ghost(mut p: Painter, label: str) {
+    let .Some(pointer) = p.pointer else { return }
+    let w = std.num.min(p.width_of(label, LABEL) + 2.0 * PAD_TOOLTIP, TOOLTIP_MAX_WIDTH)
+    p.open_popover(canvas.Rect { x: pointer.x + GHOST_OFFSET, y: pointer.y + GHOST_OFFSET, w, h: TOOLTIP_HEIGHT }, p.palette.layer.widget, p.palette.border.widget)
+    p.text(label, canvas.Rect { x: PAD_TOOLTIP, w: w - PAD_TOOLTIP, ..p.bounds() }, p.palette.text.primary, LABEL)
+}
+
+const GHOST_OFFSET: f32 = 12.0
 
 pub fn Painter.command_center(mut p: Painter, label: str, at: canvas.Rect) {
     let c = p.palette.bar

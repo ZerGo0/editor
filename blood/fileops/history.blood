@@ -1,0 +1,78 @@
+namespace fileops
+
+pub const UNDO_LIMIT: u64 = 50
+
+pub struct History {
+    priv undone: Vec<Change> = []
+    priv done: Vec<Change> = []
+}
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.record(mut h: History, change: Change) {
+    if change.is_empty() { return }
+    h.undone.clear()
+    h.push_done(change)
+}
+
+priv fn History.push_done(mut h: History, change: Change) {
+    h.done.push(change.clone())
+    if h.done.len() > UNDO_LIMIT { h.done.drop_front(1) }
+}
+
+pub fn History.undo_label(h: History) -> Option<str> { last_label("Undo", h.done) }
+
+pub fn History.redo_label(h: History) -> Option<str> { last_label("Redo", h.undone) }
+
+priv fn last_label(action: str, changes: Vec<Change>) -> Option<str> {
+    if changes.is_empty() { .None } else { .Some("$action ${changes[changes.len() - 1].label}") }
+}
+
+pub fn History.undo_question(h: History) -> Option<Question> {
+    let last = h.done.get_view(std.num.max(h.done.len(), 1) - 1)?
+    undo_question(last)
+}
+
+pub fn History.undo(mut h: History) -> Option<Batch> needs { std.sys.Fs, Trash } {
+    let change = h.done.try_pop()?
+    let batch = revert(change)
+    if batch.failure is .None { h.undone.push(batch.change.clone()) }
+    .Some(batch)
+}
+
+pub fn History.redo(mut h: History) -> Option<Batch> needs { std.sys.Fs, Trash } {
+    let change = h.undone.try_pop()?
+    let batch = revert(change)
+    if batch.failure is .None { h.push_done(batch.change) }
+    .Some(batch)
+}
+
+priv fn revert(change: Change) -> Batch needs { std.sys.Fs, Trash } {
+    let batch = Batch { change: Change { label: change.label.clone() } }
+    for item in change.removed {
+        restore(item) catch {
+            e => {
+                batch.failure = failure_at(item.path, e)
+                return batch
+            }
+        }
+        batch.change.created.push(item.path.clone())
+    }
+    let i = change.moves.len()
+    while i > 0 {
+        i -= 1
+        let Move { from, to } = change.moves[i].clone()
+        move_entry(to, from) catch {
+            e => {
+                batch.failure = failure_at(to, e)
+                return batch
+            }
+        }
+        batch.change.moves.push(Move { from: to, to: from })
+    }
+    if change.created.is_empty() { return batch }
+    let trashed = trash(change.created)
+    batch.change.removed = trashed.change.removed.clone()
+    batch.failure = trashed.failure.clone()
+    batch
+}

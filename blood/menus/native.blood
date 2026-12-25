@@ -1,0 +1,67 @@
+namespace menus
+
+const DISABLED: u32 = 1
+const CHECKED: u32 = 2
+const CMD: u32 = 1
+const SHIFT: u32 = 2
+const OPT: u32 = 4
+const CTRL: u32 = 8
+const FUNCTION_KEYS: u32 = 0xF703
+const VIEW: str = "View"
+
+@derive(Copy, Eq, Show)
+pub struct Shortcut {
+    pub key: canvas.Key
+    pub mods: canvas.Mods
+}
+
+pub fn describe(find: |str| -> Option<Command>) -> str {
+    let out = ""
+    for menu in 0..MENUS.len() {
+        if menu > 0 { out.push("menu\t${MENUS[menu]}\n") }
+        let open = Open.new(menu, { id =>
+            let command = find(id)?
+            if command.shortcut is .Some(s) && has_command_key(s.mods) { command.keys = "${code_of(s.key)}\t${mods_of(s.mods)}" } else { command.keys = "0\t0" }
+            .Some(command)
+        })
+        for i in 0..open.entries.len() {
+            match open.entries[i] {
+                .Separator => out.push("line\n")
+                .Item { label, keys, is_checked, is_disabled } => {
+                    let flags = (if is_disabled { DISABLED } else { 0 }) | (if is_checked { CHECKED } else { 0 })
+                    out.push("item\t${open.ids[i]}\t$label\t$keys\t$flags\n")
+                }
+            }
+        }
+        if MENUS[menu] == VIEW { out.push("line\nfullscreen\n") }
+    }
+    out
+}
+
+priv fn has_command_key(mods: canvas.Mods) -> bool { mods.cmd || mods.ctrl }
+
+priv fn mods_of(mods: canvas.Mods) -> u32 {
+    (if mods.cmd { CMD } else { 0 }) | (if mods.shift { SHIFT } else { 0 }) | (if mods.opt { OPT } else { 0 }) | (if mods.ctrl { CTRL } else { 0 })
+}
+
+priv fn code_of(key: canvas.Key) -> u32 {
+    match key {
+        .Enter => 0x0D
+        .Tab => 0x09
+        .Space => 0x20
+        .Escape => 0x1B
+        .Backspace => 0x08
+        .Delete => 0xF728
+        .Left => 0xF702
+        .Right => 0xF703
+        .Up => 0xF700
+        .Down => 0xF701
+        .Home => 0xF729
+        .End => 0xF72B
+        .PageUp => 0xF72C
+        .PageDown => 0xF72D
+        .Insert => 0xF727
+        .F(n) => FUNCTION_KEYS + n.to_u32()
+        .Char(c) => c
+    }
+}

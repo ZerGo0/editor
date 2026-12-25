@@ -1,0 +1,51 @@
+namespace app
+
+pub fn App.is_enabled(a: App, id: str) -> bool {
+    let has_tab = a.layout.active_path() is .Some(_)
+    let is_real = a.active_path() is .Some(_)
+    let has_folder = !a.root.is_empty()
+    let has_groups = a.layout.groups.len() > 1
+    match id {
+        "workbench.action.files.save" | "workbench.action.files.saveAs" => a.active() is .Some(i) && !a.is_version(a.files[i].path)
+        "workbench.action.gotoLine" => a.active() is .Some(_)
+        "workbench.action.files.revert" | "breadcrumbs.focus" | "breadcrumbs.focusAndSelect" | "history.show"
+        | "workbench.files.action.compareWithSaved" => is_real && a.active() is .Some(_)
+        "workbench.action.files.copyPathOfActiveFile" | "workbench.action.files.revealActiveFileInFinder" => !a.subject_paths().is_empty()
+        "workbench.action.files.copyRelativePathOfActiveFile" => has_folder && !a.subject_paths().is_empty()
+        "workbench.files.action.showActiveFileInExplorer" => a.active_path() is .Some(path) && a.is_in_folder(path)
+        "history.restore" => a.layout.active_path() is .Some(path) && path.starts_with(VERSION_TAB)
+        "workbench.action.openFolderSettings" | "workbench.action.openFolderSettingsFile" | "workbench.view.explorer" | "list.find"
+        | "explorer.newFile" | "explorer.newFolder" | "workbench.files.action.refreshFilesExplorer"
+        | "workbench.files.action.collapseExplorerFolders" => has_folder
+        "explorer.showHistory" | "explorer.openToSide" => a.tree_file() is .Some(_)
+        "explorer.open" | "explorer.preview" | "renameFile" | "moveFileToTrash" | "deleteFile" | "filesExplorer.cut" | "filesExplorer.copy"
+        | "explorer.duplicate" => !a.tree.nodes.is_empty()
+        "filesExplorer.paste" => a.tree.has_clipboard()
+        "explorer.undo" => a.file_changes.undo_label() is .Some(_)
+        "explorer.redo" => a.file_changes.redo_label() is .Some(_)
+        "workbench.action.reopenClosedEditor" => !a.closed.is_empty()
+        "workbench.action.keepEditor" => a.active_tab() is .Some(tab) && tab.is_preview
+        "workbench.action.pinEditor" => a.active_tab() is .Some(tab) && !tab.is_pinned
+        "workbench.action.unpinEditor" => a.active_tab() is .Some(tab) && tab.is_pinned
+        "workbench.action.focusNextGroup" | "workbench.action.focusPreviousGroup" | "workbench.action.toggleMaximizeEditorGroup"
+        | "workbench.action.evenEditorWidths" => has_groups
+        "workbench.action.closeOtherEditors" => a.tab_count() > 1
+        "workbench.action.closeEditorsToTheRight" => a.layout.groups[a.layout.current()].active + 1 < a.tab_count()
+        "workbench.action.closeActiveEditor" | "workbench.action.nextEditor" | "workbench.action.previousEditor"
+        | "workbench.action.lastEditorInGroup" | "workbench.action.showAllEditors" | "workbench.action.closeEditorsInGroup"
+        | "workbench.action.closeUnmodifiedEditors" => has_tab
+        _ if id.starts_with("workbench.action.splitEditor") || id.starts_with("workbench.action.moveEditor") => has_tab
+        _ => a.can_edit(id)
+    }
+}
+
+priv fn App.can_edit(a: App, id: str) -> bool {
+    if !editor.has_command(id) || a.picker is .Some(_) { return true }
+    if a.focus == .Tree {
+        let same = tree_id_for(id)
+        return a.tree.has_text_focus() || !same.is_empty() && a.is_enabled(same)
+    }
+    a.page() != .Empty
+}
+
+fn App.is_version(a: App, path: str) -> bool { path.starts_with(VERSION_TAB) || path.starts_with(DISK_TAB) }

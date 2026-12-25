@@ -1,0 +1,41 @@
+namespace design
+
+const HOVER_MIX: f32 = 0.1
+const ON_ACCENT_DARK: canvas.Color = canvas.Color { rgb: 0x1F1F1F }
+const DARK_SELECTION_MIX: f32 = 0.7
+const DARK_LINK_MIX: f32 = 0.3
+const DARK_MATCH_MIX: f32 = 0.35
+const TOGGLE_DARK_ALPHA: u8 = 128
+const TOGGLE_LIGHT_ALPHA: u8 = 64
+
+priv fn text_on(base: canvas.Color) -> canvas.Color { if contrast(WHITE, base) >= CONTRAST_TEXT { WHITE } else { ON_ACCENT_DARK } }
+
+fn Palette.apply_accent(mut p: Palette, accent: canvas.Color) {
+    let text = text_on(accent)
+    let base = ensure(accent, CONTRAST_TEXT, [text])
+    p.accent = Accents { base, hover: mix(base, BLACK, HOVER_MIX), text, focus: base }
+    p.badge.accent = base
+    p.badge.accent_text = text
+    p.tab.active_border_top = base
+    p.list.focus_outline = base
+    p.menu.selection = base
+    p.menu.selection_text = text
+    p.control.toggle_active = canvas.Color { alpha: if p.is_dark { TOGGLE_DARK_ALPHA } else { TOGGLE_LIGHT_ALPHA }, ..base }
+    p.control.toggle_active_border = base
+    p.diff.gutter_modified = base
+    let is_dark = p.is_dark
+    let highlight = if is_dark { mix(base, WHITE, DARK_MATCH_MIX) } else { base }
+    p.list.highlight = highlight
+    p.list.focus_highlight = highlight
+    p.text.link = if is_dark { mix(base, WHITE, DARK_LINK_MIX) } else { base }
+    if is_dark {
+        let selection = mix(base, p.layer.side_bar, DARK_SELECTION_MIX)
+        p.list.active_selection = selection
+        p.list.pick_selection = selection
+        p.list.pick_highlight = highlight
+    } else {
+        p.list.pick_selection = base
+        p.list.pick_selection_text = text
+        p.list.pick_highlight = text
+    }
+}

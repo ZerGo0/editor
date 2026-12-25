@@ -1,0 +1,45 @@
+namespace history
+
+const JUST_NOW_SECS: i64 = 45
+const MINUTE_SECS: i64 = 60
+const HOUR_SECS: i64 = 60 * MINUTE_SECS
+const DAY_SECS: i64 = 24 * HOUR_SECS
+const WEEK_SECS: i64 = 7 * DAY_SECS
+const KILOBYTE: u64 = 1024
+const MEGABYTE: u64 = KILOBYTE * 1024
+
+pub fn relative_time(now: std.time.Timestamp, then: std.time.Timestamp) -> str {
+    let span = std.time.between(then, now)
+    let secs = span.ns / 1_000_000_000
+    if span.ns < JUST_NOW_SECS * 1_000_000_000 { return "just now" }
+    if secs < HOUR_SECS { return ago(secs / MINUTE_SECS, "minute") }
+    if secs < DAY_SECS { return ago(secs / HOUR_SECS, "hour") }
+    if secs < WEEK_SECS { return ago(secs / DAY_SECS, "day") }
+    ago(secs / WEEK_SECS, "week")
+}
+
+priv fn ago(count: i64, unit: str) -> str {
+    let n = std.num.max(count, 1)
+    if n == 1 { "1 $unit ago" } else { "$n ${unit}s ago" }
+}
+
+pub fn absolute_time(now: std.time.DateTime, then: std.time.DateTime) -> str {
+    let month = std.time.format_civil(then, "%b")
+    let clock = std.time.format_civil(then, "%H:%M")
+    let year = if then.date.year == now.date.year { "" } else { " ${then.date.year}" }
+    let day: u8 = then.date.day
+    "$month $day$year, $clock"
+}
+
+pub fn format_size(bytes: u64) -> str {
+    if bytes < KILOBYTE { return "$bytes B" }
+    if bytes < MEGABYTE { return "${one_decimal(bytes, KILOBYTE)} KB" }
+    "${one_decimal(bytes, MEGABYTE)} MB"
+}
+
+priv fn one_decimal(bytes: u64, unit: u64) -> str {
+    let tenths = bytes * 10 / unit
+    let twice_rest = bytes * 10 % unit * 2
+    if twice_rest > unit || (twice_rest == unit && tenths % 2 == 1) { tenths += 1 }
+    "${tenths / 10}.${tenths % 10}"
+}

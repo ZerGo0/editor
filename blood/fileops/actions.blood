@@ -1,0 +1,74 @@
+namespace fileops
+
+pub fn create_file(folder: str, name: str) -> Change needs { std.sys.Fs } fails { Error } {
+    let path = new_path(folder, name)?
+    let parent = folder_of(path)
+    std.sys.Fs.make_dir_all(parent) catch { e => fail error_at(e, parent) }
+    try { std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)? } catch { e => fail error_at(e, path) }
+    created("New File", path)
+}
+
+pub fn create_folder(folder: str, name: str) -> Change needs { std.sys.Fs } fails { Error } {
+    let path = new_path(folder, name)?
+    let parent = folder_of(path)
+    std.sys.Fs.make_dir_all(parent) catch { e => fail error_at(e, parent) }
+    std.sys.Fs.create_dir(path) catch { e => fail error_at(e, path) }
+    created("New Folder", path)
+}
+
+priv fn created(action: str, path: str) -> Change { Change { label: label_of(action, [path.clone()]), created: [path.clone()] } }
+
+pub fn rename(path: str, name: str) -> Change needs { std.sys.Fs } fails { Error } {
+    let to = renamed_path(path, name)?
+    move_entry(path, to)?
+    Change { label: label_of("Rename", [path.clone()]), moves: [Move { from: path.clone(), to }] }
+}
+
+pub fn move_into(paths: [str], folder: str) -> Batch needs { std.sys.Fs } {
+    let batch = Batch { change: Change { label: "" } }
+    for path in paths {
+        if folder_of(path) == folder { continue }
+        let to = std.path.join(folder, name_of(path))
+        move_entry(path, to) catch {
+            e => {
+                batch.failure = failure_at(path, e)
+                break
+            }
+        }
+        batch.change.moves.push(Move { from: path.clone(), to })
+    }
+    batch.change.label = label_of("Move", [m.from.clone() for m in batch.change.moves])
+    batch
+}
+
+pub fn copy_into(paths: [str], folder: str) -> Batch needs { std.sys.Fs } { copy_all("Paste", paths, { _ => folder.clone() }) }
+
+pub fn duplicate(paths: [str]) -> Batch needs { std.sys.Fs } { copy_all("Duplicate", paths, { path => folder_of(path) }) }
+
+// TECHDEBT: Copies on the calling thread and cannot be cancelled; copy in a task with progress when folders of gigabytes are common.
+priv fn copy_all(action: str, paths: [str], folder_for: str -> str) -> Batch needs { std.sys.Fs } {
+    let batch = Batch { change: Change { label: "" } }
+    for path in paths {
+        let to = copy_one(path, folder_for(path)) catch {
+            e => {
+                batch.failure = failure_at(path, e)
+                break
+            }
+        }
+        batch.change.created.push(to)
+    }
+    batch.change.label = label_of(action, batch.change.created)
+    batch
+}
+
+priv fn copy_one(path: str, folder: str) -> str needs { std.sys.Fs } fails { Error } {
+    let stat = std.sys.Fs.lstat(path) catch { e => fail error_at(e, path) }
+    if stat.kind == .Dir {
+        let source = std.sys.Fs.resolve(path) catch { e => fail error_at(e, path) }
+        let target = std.sys.Fs.resolve(folder) catch { e => fail error_at(e, folder) }
+        if target == source || is_inside(target, source) { fail Error.IntoItself }
+    }
+    let to = free_copy_path(folder, name_of(path))?
+    copy_entry(path, to)?
+    to
+}

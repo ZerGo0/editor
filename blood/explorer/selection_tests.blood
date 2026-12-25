@@ -1,0 +1,106 @@
+namespace explorer.selection_tests
+
+const HEIGHT: f32 = 10.0 * design.ROW_HEIGHT
+
+fn tree(files: [str], open: Vec<str> = []) -> explorer.Tree needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in files {
+        let path = std.path.join("/r", file)
+        std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+        std.sys.Fs.write(path, [])?
+    }
+    let t = explorer.Tree.open("/r")?
+    t.expand(open)
+    t
+}
+
+fn press(mut t: explorer.Tree, key: canvas.Key, mods: canvas.Mods = canvas.Mods {}) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { t.press(key, mods, HEIGHT)? }
+
+const SHIFT: canvas.Mods = canvas.Mods { shift: true }
+const CMD: canvas.Mods = canvas.Mods { cmd: true }
+
+test "Shift and Cmd choose many rows" {
+    provide { std.sys.MemFs } {
+        let t = tree(["a", "b", "c", "d", "e"])?
+        assert t.selected_paths() == ["/r/a"]
+        t.choose(1)
+        assert press(mut t, .Down, SHIFT)? && press(mut t, .Down, SHIFT)?
+        assert t.selected_paths() == ["/r/b", "/r/c", "/r/d"] && t.cursor == 3
+        let _ = press(mut t, .Up, SHIFT)?
+        assert t.selected_paths() == ["/r/b", "/r/c"]
+        t.choose_to(0)
+        assert t.selected_paths() == ["/r/a", "/r/b"]
+        t.toggle_chosen(4)
+        t.toggle_chosen(0)
+        assert t.selected_paths() == ["/r/b", "/r/e"] && t.cursor == 0
+        assert t.targets(1) == ["/r/b", "/r/e"]
+        assert t.targets(2) == ["/r/c"]
+        assert press(mut t, .Char('a'), CMD)?
+        assert t.selected_paths().len() == 5
+        assert press(mut t, .Escape)?
+        assert t.selected_paths() == ["/r/a"]
+        assert !press(mut t, .Escape)?
+    }
+}
+
+test "files in a chosen folder are not listed twice" {
+    provide { std.sys.MemFs } {
+        let t = tree(["src/a.go", "src/deep/b.go", "src/deep/c.go", "src2.go", "z.go"], ["/r/src", "/r/src/deep"])?
+        t.choose_all()
+        assert t.selected_paths() == ["/r/src", "/r/src2.go", "/r/z.go"]
+        t.choose(1)
+        t.choose_to(4)
+        assert t.selected_paths() == ["/r/src/deep", "/r/src/a.go"]
+    }
+}
+
+test "arrows open and close folders and pages stop at the ends" {
+    provide { std.sys.MemFs } {
+        let files = ["x${i + 100}" for i in 0..30]
+        files.push("src/a.go")
+        files.push("src/b.go")
+        let t = tree(files)?
+        assert press(mut t, .Right)? && t.nodes[0].is_open && t.cursor == 0
+        let _ = press(mut t, .Right)?
+        assert t.nodes[t.cursor].name == "a.go"
+        let _ = press(mut t, .Left)?
+        assert t.cursor == 0
+        let _ = press(mut t, .Left)?
+        assert !t.nodes[0].is_open
+        let _ = press(mut t, .PageDown)?
+        assert t.cursor == 9 && t.scroll == 0.0
+        let _ = press(mut t, .PageDown)?
+        assert t.cursor == 18 && t.scroll == 9.0 * design.ROW_HEIGHT
+        let _ = press(mut t, .End, SHIFT)?
+        assert t.selected_paths().len() == 13 && t.cursor == 30
+        let _ = press(mut t, .Home)?
+        assert t.cursor == 0 && t.scroll == 0.0
+        let _ = press(mut t, .PageUp)?
+        assert t.cursor == 0
+        assert !press(mut t, .Down, CMD)? && !press(mut t, .Enter)?
+    }
+}
+
+test "an empty tree has nothing to choose" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        let t = tree([])?
+        assert !press(mut t, .Down)?
+        assert press(mut t, .Char('a'), CMD)?
+        t.choose(0)
+        assert t.selected_paths().is_empty() && t.folder_at(t.cursor) == "/r"
+    }
+}
+
+test "cut files leave the clipboard after a paste, copied files stay" {
+    provide { std.sys.MemFs } {
+        let t = tree(["a", "b"])?
+        t.set_clipboard(t.selected_paths(), false)
+        assert t.take_clipboard() is .Some(c) && !c.is_cut && c.paths == ["/r/a"]
+        assert t.has_clipboard()
+        t.set_clipboard(["/r/b"], true)
+        assert t.take_clipboard() is .Some(c) && c.is_cut
+        assert !t.has_clipboard()
+        t.set_clipboard(["/r/b"], true)
+        assert press(mut t, .Escape)? && !t.has_clipboard()
+    }
+}

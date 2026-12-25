@@ -1,0 +1,125 @@
+namespace history.store_tests
+
+test "records versions newest first and reads them back" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "one", "", 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "two", "", 60)?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 2
+        assert found[0].time == history.support_tests.at(60)?
+        assert found[0].size == 3
+        assert history.support_tests.text_of(store, found[0].hash)? == "two"
+        assert store.versions("/other", history.support_tests.FILE)?.is_empty()
+    }
+}
+
+test "unchanged content is skipped unless it gets a label" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "same", "", 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "same", "", 0)?
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 1
+        history.support_tests.put(mut store, history.support_tests.FILE, "same", "Release", 0)?
+        let again = history.support_tests.open_at(top, history.Limits {}, 1)?
+        let found = again.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 2
+        assert found[0].label == "Release"
+    }
+}
+
+test "rejects large files and bad or unknown hashes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits { max_file_bytes: 4 }, 0)?
+        let refused = 0u64
+        let now = history.support_tests.at(0)?
+        store.record(history.support_tests.ROOT, history.support_tests.FILE, std.bytes.of_str("12345").view_of(), "", now) catch {
+            e => {
+                assert e == .TooLarge
+                refused += 1
+            }
+        }
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 0
+        for hash in ["", "../../etc/passwd", "z".repeat(64)] {
+            try { let _ = store.read(hash)? } catch {
+                e => {
+                    assert e == .BadHash
+                    refused += 1
+                }
+            }
+        }
+        assert refused == 4
+    }
+}
+
+test "renaming a file or folder keeps its versions, also after reopening" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "v1", "", 0)?
+        history.support_tests.put(mut store, "/proj/dir/c.txt", "c", "", 0)?
+        history.support_tests.put(mut store, "/proj/dirt.txt", "d", "", 0)?
+        store.record_rename(history.support_tests.ROOT, history.support_tests.FILE, "/proj/b.txt", history.support_tests.at(1)?)?
+        store.record_rename(history.support_tests.ROOT, "/proj/dir", "/proj/moved", history.support_tests.at(2)?)?
+        let again = history.support_tests.open_at(top, history.Limits {}, 3)?
+        assert history.support_tests.count(again, "/proj/b.txt")? == 1
+        assert history.support_tests.count(again, "/proj/moved/c.txt")? == 1
+        assert history.support_tests.count(again, "/proj/dirt.txt")? == 1
+        assert history.support_tests.count(again, history.support_tests.FILE)? == 0
+    }
+}
+
+test "reads and writes the index lines of the Go store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "one", "Saved", 0)?
+        let hash = history.support_tests.digest("one")
+        let line = std.sys.Fs.read_text(history.support_tests.index_of(top))?
+        assert line == "{\"path\":\"/proj/a.txt\",\"time\":\"2026-01-01T12:00:00Z\",\"hash\":\"$hash\",\"size\":3,\"label\":\"Saved\"}\n"
+        std.sys.write_text(history.support_tests.index_of(top), "{\"path\":\"/proj/a.txt\",\"time\":\"2026-01-01T13:00:00.123456789+01:00\",\"hash\":\"$hash\",\"size\":3}\n")?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 1
+        assert history.support_tests.text_of(store, found[0].hash)? == "one"
+    }
+}
+
+test "blobs are compressed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        let content = "abc".repeat(10000)
+        history.support_tests.put(mut store, history.support_tests.FILE, content, "", 0)?
+        assert store.total_size()? < content.len() / 10
+    }
+}
+
+test "reads a blob and index written by the Go store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        let content = "written by the Go store\nwritten by the Go store\n"
+        let packed: [u8; 32] = [0x2a, 0x2f, 0xca, 0x2c, 0x29, 0x49, 0xcd, 0x53, 0x48, 0xaa, 0x54, 0x28, 0xc9, 0x48, 0x55, 0x70, 0xcf, 0x57, 0x28, 0x2e, 0xc9, 0x2f, 0x4a, 0xe5, 0xc2, 0x25, 0x0e, 0x08, 0x00, 0x00, 0xff, 0xff]
+        let blob = history.support_tests.blob_of(top, content)
+        std.sys.Fs.make_dir_all(std.path.parent(blob)?)?
+        std.sys.Fs.write_atomic(blob, packed)?
+        assert history.support_tests.text_of(store, history.support_tests.digest(content))? == content
+    }
+}

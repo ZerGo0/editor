@@ -28,14 +28,14 @@ fn x_of(cell: u64) -> f32 { LAYOUT.at.x + GUTTER + cell.to_f32() * CELL }
 fn y_of(row: u64) -> f32 { LAYOUT.at.y + (row.to_f32() + 0.5) * LINE }
 
 fn click(mut e: editor.Editor, row: u64, cell: u64, clicks: u32, mods: canvas.Mods) {
-    let _ = send(mut e, .Down { x: x_of(cell), y: y_of(row), clicks, mods })
+    let _ = send(mut e, .Down { x: x_of(cell), y: y_of(row), button: .Left, clicks, mods })
 }
 
 fn palette() -> design.Palette { design.Palette.of(.Dark, false) }
 
 fn draw(e: editor.Editor) -> canvas.Frame {
     let frame = canvas.Frame {}
-    e.draw(LAYOUT, palette(), true, mut frame)
+    e.draw(0, LAYOUT, palette(), true, mut frame)
     frame
 }
 
@@ -141,14 +141,14 @@ test "copy, cut and paste go through requests" {
 test "the pointer selects characters, words and lines" {
     let e = open("one two\nthree four\nfive")
     click(mut e, 0, 4, 1, NONE)
-    let _ = send(mut e, .Move { x: x_of(3), y: y_of(1) })
+    let _ = send(mut e, .Move { x: x_of(3), y: y_of(1), mods: canvas.Mods {} })
     assert selected(e) == "two\nthr"
     let _ = send(mut e, .Up)
-    let _ = send(mut e, .Move { x: x_of(0), y: y_of(2) })
+    let _ = send(mut e, .Move { x: x_of(0), y: y_of(2), mods: canvas.Mods {} })
     assert selected(e) == "two\nthr"
     click(mut e, 1, 8, 2, NONE)
     assert selected(e) == "four"
-    let _ = send(mut e, .Move { x: x_of(1), y: y_of(1) })
+    let _ = send(mut e, .Move { x: x_of(1), y: y_of(1), mods: canvas.Mods {} })
     assert selected(e) == "three four"
     click(mut e, 1, 2, 3, NONE)
     assert selected(e) == "three four\n"
@@ -160,7 +160,7 @@ test "the pointer selects characters, words and lines" {
 test "a selection fills its cells and one more for a line break" {
     let e = open("one\ntwo")
     click(mut e, 0, 1, 1, NONE)
-    let _ = send(mut e, .Move { x: x_of(2), y: y_of(1) })
+    let _ = send(mut e, .Move { x: x_of(2), y: y_of(1), mods: canvas.Mods {} })
     let frame = draw(e)
     let fills = [(f.at.x, f.at.y, f.at.w) for f in frame.fills_of(0) if f.color == palette().text.selection]
     assert fills == [(CELL, 0.0, 3.0 * CELL), (0.0, LINE, 2.0 * CELL)]
@@ -172,7 +172,7 @@ test "option click adds a caret and a gutter click selects the line" {
     click(mut e, 1, 1, 1, OPT)
     let _ = send(mut e, .Text("-"))
     assert content(e) == "o-ne\nt-wo\nthree"
-    let _ = send(mut e, .Down { x: LAYOUT.at.x + 1.0, y: y_of(1), clicks: 1, mods: canvas.Mods {} })
+    let _ = send(mut e, .Down { x: LAYOUT.at.x + 1.0, y: y_of(1), button: .Left, clicks: 1, mods: canvas.Mods {} })
     assert selected(e) == "t-wo\n"
 }
 
@@ -191,8 +191,8 @@ test "scrolling stops at the ends and follows the caret" {
 test "the scrollbar thumb drags the view" {
     let e = open(numbered(100))
     let x = LAYOUT.at.x + LAYOUT.at.w - 1.0
-    let _ = send(mut e, .Down { x, y: LAYOUT.at.y, clicks: 1, mods: canvas.Mods {} })
-    let _ = send(mut e, .Move { x, y: LAYOUT.at.y + LAYOUT.at.h })
+    let _ = send(mut e, .Down { x, y: LAYOUT.at.y, button: .Left, clicks: 1, mods: canvas.Mods {} })
+    let _ = send(mut e, .Move { x, y: LAYOUT.at.y + LAYOUT.at.h, mods: canvas.Mods {} })
     assert e.rows(LAYOUT)[VISIBLE_ROWS - 1].line == 99
     assert selected(e) == ""
 }
@@ -201,7 +201,7 @@ test "a drag past the edge scrolls on each tick" {
     let e = open(numbered(100))
     click(mut e, 0, 0, 1, NONE)
     let below = LAYOUT.at.y + LAYOUT.at.h + LINE
-    assert send(mut e, .Move { x: x_of(0), y: below }).tick
+    assert send(mut e, .Move { x: x_of(0), y: below, mods: canvas.Mods {} }).tick
     let before = selected(e).len()
     assert send(mut e, .Tick).tick
     assert e.scroll.y == LINE.to_f64()
@@ -264,10 +264,10 @@ test "relative line numbers count from the caret, and off hides the gutter" {
     let e = open(numbered(5))
     let _ = run(mut e, "cursorDown")
     let frame = canvas.Frame {}
-    e.draw(editor.Layout { numbers: .Relative, ..LAYOUT }, palette(), true, mut frame)
+    e.draw(0, editor.Layout { numbers: .Relative, ..LAYOUT }, palette(), true, mut frame)
     assert labels(frame, 1) == ["1", "2", "1", "2", "3"]
     let bare = canvas.Frame {}
-    e.draw(editor.Layout { numbers: .Off, ..LAYOUT }, palette(), true, mut bare)
+    e.draw(0, editor.Layout { numbers: .Off, ..LAYOUT }, palette(), true, mut bare)
     assert bare.panes.len() == 1
 }
 
@@ -293,9 +293,57 @@ test "go to line moves the caret and shows it, and replace can be undone" {
     assert e.rows(LAYOUT).any({ r => r.line == 49 })
     e.go_to(5000, 0, LAYOUT)
     assert e.document.buffer.line_at(e.document.selections.main().head) == 99
-    e.replace("one\ntwo")
+    e.replace("one\ntwo", LAYOUT)
     assert content(e) == "one\ntwo" && !e.document.is_modified()
     assert labels(draw(e), 1).len() == 2
     let _ = run(mut e, "undo")
     assert content(e) == numbered(100)
+}
+
+test "two views of one file have their own cursor and scroll position" {
+    let e = open(numbered(100))
+    e.go_to(50, 0, LAYOUT)
+    e.show(1)
+    e.go_to(0, 0, LAYOUT)
+    let _ = send(mut e, .Text("one more\n"))
+    let other = e.view_of(0)
+    assert e.document.buffer.line_at(other.selections.main().head) == 51
+    assert e.document.buffer.line_at(e.view_of(1).selections.main().head) == 1
+    e.show(0)
+    assert e.document.buffer.line_at(e.document.selections.main().head) == 51
+    assert e.scroll.y > 0.0
+    assert e.view_of(1).scroll.y == 0.0
+    e.keep_views([0])
+    assert e.view_of(1) == e.view_of(0)
+}
+
+test "a new version from disk keeps the place" {
+    let e = open(numbered(100))
+    e.go_to(50, 3, LAYOUT)
+    e.replace("first\n${numbered(100)}", LAYOUT)
+    assert e.document.buffer.line_at(e.document.selections.main().head) == 50
+    assert !e.document.is_modified()
+    e.replace("short", LAYOUT)
+    assert e.document.selections.main().head == 0
+}
+
+test "a right click keeps a selection under the pointer" {
+    let e = open(numbered(100))
+    e.document.select([text.Selection { anchor: 0, head: 6 }], 0)
+    let _ = send(mut e, .Down { x: x_of(2), y: y_of(0), button: .Right, clicks: 1, mods: NONE })
+    assert selected(e) == "line 0"
+    let _ = send(mut e, .Down { x: x_of(2), y: y_of(3), button: .Right, clicks: 1, mods: NONE })
+    assert selected(e) == ""
+    assert e.document.buffer.line_at(e.document.selections.main().head) == 3
+}
+
+test "a read-only editor moves the cursor and takes no edits" {
+    let e = open("one")
+    e.is_read_only = true
+    let _ = send(mut e, .Text("x"))
+    let _ = send(mut e, .Paste("x"))
+    for id in ["tab", "editor.newline", "deleteRight", "editor.action.clipboardCutAction"] { let _ = run(mut e, id) }
+    let _ = run(mut e, "cursorRight")
+    assert content(e) == "one"
+    assert e.document.selections.main().head == 1
 }

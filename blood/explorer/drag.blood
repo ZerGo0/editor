@@ -1,0 +1,85 @@
+namespace explorer
+
+const DRAG_THRESHOLD: f32 = 4.0
+const OPEN_DELAY_MS: u64 = 500
+
+pub struct Drag {
+    pub paths: Vec<str>
+    pub folder: Option<str> = .None
+    pub is_copy: bool = false
+    pub has_started: bool = false
+    priv from: canvas.Point
+    priv click: Option<u64>
+    priv hovered: str = ""
+    priv hovered_at_ms: u64 = 0
+}
+
+pub enum Release {
+    Nothing
+    Click(u64)
+    Drop { paths: Vec<str>, folder: str, is_copy: bool }
+}
+
+pub fn has_moved(from: canvas.Point, to: canvas.Point) -> bool {
+    let (dx, dy) = (to.x - from.x, to.y - from.y)
+    dx * dx + dy * dy >= DRAG_THRESHOLD * DRAG_THRESHOLD
+}
+
+pub fn can_drop(paths: [str], folder: str, is_copy: bool) -> bool {
+    if paths.any({ p => p == folder || fileops.is_inside(folder, p) }) { return false }
+    is_copy || paths.any({ p => fileops.folder_of(p) != folder })
+}
+
+pub fn Tree.press_row(mut t: Tree, i: u64, at: canvas.Point, mods: canvas.Mods) {
+    if i >= t.nodes.len() { return }
+    let is_plain = !mods.cmd && !mods.shift
+    if mods.shift { t.choose_to(i) } else if mods.cmd { t.toggle_chosen(i) } else if !t.is_chosen(i) { t.choose(i) }
+    if !t.is_chosen(i) { return }
+    t.drag = .Some(Drag { paths: t.targets(i), from: at, click: if is_plain { .Some(i) } else { .None } })
+}
+
+pub fn Tree.drag_to(mut t: Tree, at: canvas.Point, pane: canvas.Rect, is_copy: bool, now_ms: u64, mut requests: canvas.Requests) {
+    let .Some(old) = std.mem.replace(mut t.drag, .None) else { return }
+    let drag = move old
+    drag.has_started = drag.has_started || has_moved(drag.from, at)
+    drag.is_copy = is_copy
+    drag.folder = .None
+    let hovered = ""
+    if drag.has_started && pane.contains(at.x, at.y) && at.y >= pane.y + t.list_top() {
+        let row = t.row_at(at.y - pane.y) ?? t.nodes.len()
+        let folder = t.folder_at(row)
+        if row < t.nodes.len() && t.nodes[row].is_dir && !t.nodes[row].is_open && !drag.paths.contains(folder) { hovered = folder.clone() }
+        if can_drop(drag.paths, folder, is_copy) { drag.folder = .Some(folder) }
+    }
+    if hovered != drag.hovered {
+        drag.hovered_at_ms = now_ms
+        if !hovered.is_empty() { requests.wake_ms = .Some(OPEN_DELAY_MS) }
+    }
+    drag.hovered = hovered
+    t.drag = .Some(drag)
+}
+
+pub fn Tree.open_hovered(mut t: Tree, now_ms: u64) needs { std.sys.Fs } {
+    let .Some(drag) = t.drag else { return }
+    if drag.hovered.is_empty() || now_ms < drag.hovered_at_ms + OPEN_DELAY_MS { return }
+    t.expand([drag.hovered.clone()])
+}
+
+pub fn Tree.release(mut t: Tree) -> Release {
+    let .Some(drag) = std.mem.replace(mut t.drag, .None) else { return .Nothing }
+    if drag.has_started {
+        let .Some(folder) = drag.folder else { return .Nothing }
+        return .Drop { paths: drag.paths.clone(), folder: folder.clone(), is_copy: drag.is_copy }
+    }
+    let .Some(i) = drag.click else { return .Nothing }
+    t.choose(i)
+    .Click(i)
+}
+
+pub fn Tree.cancel_drag(mut t: Tree) { t.drag = .None }
+
+pub fn Tree.is_dragging(t: Tree) -> bool { t.drag is .Some(d) && d.has_started }
+
+fn Tree.is_drop_target(t: Tree, path: str) -> bool {
+    t.drag is .Some(drag) && drag.folder is .Some(folder) && (path == folder || fileops.is_inside(path, folder))
+}

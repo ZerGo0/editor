@@ -1,0 +1,43 @@
+namespace explorer
+
+pub fn Tree.press(mut t: Tree, key: canvas.Key, mods: canvas.Mods, height: f32) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if t.is_editing() { return false }
+    if t.is_find_focused() { return t.press_in_find(key, mods, height) }
+    if mods == (canvas.Mods { cmd: true }) && key == .Char('a') {
+        t.choose_all()
+        return true
+    }
+    if mods.cmd || mods.ctrl || mods.opt { return false }
+    if key == .Escape { return !mods.shift && t.step_back() }
+    if t.nodes.is_empty() { return false }
+    let (at, last) = (t.cursor, t.nodes.len() - 1)
+    let page = std.num.max(((height - t.list_top()) / design.ROW_HEIGHT).to_u64(), 2) - 1
+    match key {
+        .Up => t.go_to(std.num.max(at, 1) - 1, mods.shift)
+        .Down => t.go_to(std.num.min(at + 1, last), mods.shift)
+        .PageUp => t.go_to(std.num.max(at, page) - page, mods.shift)
+        .PageDown => t.go_to(std.num.min(at + page, last), mods.shift)
+        .Home => t.go_to(0, mods.shift)
+        .End => t.go_to(last, mods.shift)
+        .Left if !mods.shift => if t.nodes[at].is_open { t.toggle(at)? } else { t.choose(t.parent(at) ?? at) }
+        .Right if !mods.shift => if t.nodes[at].is_open { t.choose(std.num.min(at + 1, last)) } else { t.toggle(at)? }
+        _ => return false
+    }
+    t.reveal(height)
+    true
+}
+
+priv fn Tree.go_to(mut t: Tree, i: u64, extends: bool) { if extends { t.choose_to(i) } else { t.choose(i) } }
+
+priv fn Tree.step_back(mut t: Tree) -> bool needs { std.sys.Fs } {
+    if t.clipboard is .Some(c) && c.is_cut {
+        t.clipboard = .None
+    } else if t.selected.len() > 1 {
+        t.choose(t.cursor)
+    } else if t.is_finding() {
+        t.close_find()
+    } else {
+        return false
+    }
+    true
+}

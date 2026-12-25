@@ -1,0 +1,37 @@
+namespace backup
+
+const TEXT_EXTENSION: str = "txt"
+const META_EXTENSION: str = "json"
+const BROKEN_SUFFIX: str = ".broken"
+const KEY_BYTES: u64 = 16
+const FILE_MODE: u32 = 0o600
+const FOLDER_MODE: u32 = 0o700
+
+priv fn key_of(path: str) -> str {
+    let digest = std.crypto.sha256(path)
+    std.enc.hex_str(digest[..KEY_BYTES])
+}
+
+priv fn text_file(dir: str, key: str) -> str { std.path.join(dir, "$key.$TEXT_EXTENSION") }
+
+priv fn meta_file(dir: str, key: str) -> str { std.path.join(dir, "$key.$META_EXTENSION") }
+
+priv fn make_private_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(path, FOLDER_MODE) catch {
+        e => {
+            if e.kind == .Exists { return }
+            if e.kind != .NotFound { fail e }
+            let parent = std.path.parent(path) catch { std.NotFound { .. } => fail e }
+            make_private_folder(parent)?
+            std.sys.Fs.create_dir_mode(path, FOLDER_MODE)?
+        }
+    }
+}
+
+priv fn remove_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(path) catch { e => if e.kind != .NotFound { fail e } }
+}
+
+priv fn set_aside(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.rename(path, "$path$BROKEN_SUFFIX") catch { e => if e.kind != .NotFound { fail e } }
+}

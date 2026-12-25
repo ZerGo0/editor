@@ -21,6 +21,8 @@ pub struct Metrics {
     pub heavy: f32 = 1.06
     pub letters: [f32; 95] = [0.55; 95]
     pub origin: Option<Point> = .None
+    pub is_maximized: bool = false
+    pub is_full_screen: bool = false
 }
 
 pub fn Metrics.width_of(m: Metrics, content: str, font: Font) -> f32 {

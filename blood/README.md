@@ -1,6 +1,6 @@
 # Editor in Blood
 
-The rewrite of the editor in [Blood](https://blood-lang.org), with its own text editor component. It opens a folder, edits files with syntax colors for Go, and has commands, keys, settings, themes and session restore. The Go app in the repo root does not use this code. [PARITY.md](PARITY.md) lists what works and what is missing.
+The rewrite of the editor in [Blood](https://blood-lang.org), with its own text editor component. It opens a folder, edits files in tabs and groups with syntax colors for Go, changes files in the tree, keeps unsaved text after a crash, and has a local history, commands, keys, settings, themes and session restore. The Go app in the repo root does not use this code. [PARITY.md](PARITY.md) lists what works and what is missing.
 
 The pinned Blood version is **0.0.23** (`workspace.blood`). Blood is pre-alpha: read the release notes before you change the version.
 
@@ -37,7 +37,7 @@ The app does not share files with the Go app, but the file formats are the same.
 
 | Content | macOS | Linux |
 | --- | --- | --- |
-| `settings.json`, `keybindings.json`, `session.json`, `window-state.json` | `~/Library/Application Support/Editor Blood` | `~/.config/Editor Blood` |
+| `settings.json`, `keybindings.json`, `session.json`, `window-state.json`, `Backups`, `Recovered`, `History` | `~/Library/Application Support/Editor Blood` | `~/.config/Editor Blood` |
 | `editor.log`, `crash.log` | `~/Library/Logs/Editor Blood` | `~/.config/Editor Blood/logs` |
 
 Folder settings are in `.editor/settings.json` of the open folder, as in the Go app.
@@ -47,6 +47,7 @@ Folder settings are in `.editor/settings.json` of the open folder, as in the Go 
 | `EDITOR_BLOOD_DATA` | Folder for all user data and logs |
 | `EDITOR_BLOOD_RESOURCES` | Folder with the icons and fonts |
 | `EDITOR_BLOOD_SCREENSHOT` | macOS: saves a PNG of the window after the first frame |
+| `EDITOR_BLOOD_PROBE` | macOS, for checks: writes the menu bar to the log, opens a context menu with a real right click, and runs one command from the menu bar |
 
 ## Check and measure
 
@@ -57,22 +58,25 @@ blood test
 blood build bench --release -o ../build/blood-bench && ../build/blood-bench
 ```
 
-The benchmark prints the time to start the app without a window, to open and filter the command palette, to open a file, and from a key event to a finished frame description, for 1,000 and 1,000,000 lines. It does not include text shaping by the system or GPU work.
+The benchmark prints the time to start the app without a window, to open and filter the command palette, to switch tabs, to open a folder with 10,000 files, to open a file, and from a key event to a finished frame description, for 1,000 and 1,000,000 lines. It does not include text shaping by the system or GPU work.
 
-`.github/workflows/blood.yml` runs the checks on macOS with Apple Silicon, builds the app, starts it with a test folder and saves a screenshot and the logs in the `window` artifact.
+`blood lint` also prints advice for `vendor/ui`. That code is a copy of Blood's `ui` and stays as it is. A warning in our packages makes the command fail.
 
-### Window checks
+`.github/workflows/blood.yml` runs the checks on macOS with Apple Silicon, builds the app, runs the window check and saves the screenshots and logs in the `window` artifact.
 
-`tools/check-window.sh <binary> <output folder>` starts the app with a test folder. It fails if the app draws no frame, closes, or shows a blank window. It saves the screenshot and the logs in the output folder.
+### Window check
 
-On Linux, a normal build cannot open a window ([blood#229](https://github.com/anomalyco/blood/issues/229)). For checks only, build with this script (Ubuntu x86_64, uses `sudo apt-get`):
+`tools/check-window.sh <binary> <output folder>` starts the app with a test folder. All data stays in a temporary folder. It fails if the app draws no frame, closes, or shows a blank window. It also checks:
 
-```sh
-tools/build-linux-window.sh ../build/linux/blood-editor
-tools/check-window.sh ../build/linux/blood-editor ../build/linux/window
-```
+- **macOS:** the native menu bar, a context menu after a right click, and a command from the menu bar.
+- **Linux:** unsaved text comes back after `kill -9`, and the file on disk does not change. It needs `xvfb`, `xdotool` and `imagemagick`.
 
-The script copies the code to a temporary workspace in `~/.cache/blood-editor-linux` and adds `ui` as a workspace package. Remove it when blood#229 is corrected.
+## Data safety
+
+- **Save:** writes a temporary file in the same folder, syncs it, and renames it over the old file. Permissions, symlinks, encoding and line endings stay the same. If a step fails, the old file stays and the text stays unsaved.
+- **Change on disk:** a file without changes loads the new text, and the old text goes to the local history. A file with changes is marked, and a save asks first.
+- **Crash:** unsaved text goes to `Backups` about one second after the last edit, and comes back at the next start. A damaged backup goes to `Recovered`.
+- **Delete:** moves to the Trash of the system. Undo brings the file back.
 
 ## Keys
 
@@ -93,10 +97,16 @@ The app uses the keys of VS Code, and `keybindings.json` changes them. The comma
 | `fuzzy` | Fuzzy match and score |
 | `session` | Session, window position and recent files |
 | `applog` | Log files and the crash log |
-| `documents` | Load and save files |
+| `documents` | Load files; atomic saves, encoding, changes on disk |
+| `backup` | Copies of unsaved text |
+| `history`, `editorconfig` | Local history; `.editorconfig` rules |
+| `layout` | Tabs, groups and splits |
+| `glob`, `fileops` | File patterns; create, move, copy, trash and undo |
 | `editor` | The editor component and the one-line text field |
-| `quick`, `menus`, `explorer`, `preferences` | Pickers, menu bar, file tree, settings view |
-| `shell` | The only package with `ui` code: window, input, clipboard, fonts, images, painting |
+| `quick`, `menus`, `explorer`, `preferences` | Pickers, menus, file tree, settings view |
+| `native` | macOS code (AppKit): menu bar, appearance, displays, Trash |
+| `shell` | The only package with `ui` code: window, input, dialogs, clipboard, fonts, images, painting |
+| `vendor/ui` | Our copy of Blood's `ui`; `UPSTREAM.md` lists the source and the local changes |
 | `app` | Commands, layout, dialogs, start and quit |
 | `bench` | Benchmarks |
 
@@ -115,19 +125,14 @@ Add a variant to `Language` in `syntax/language.blood`, its file name to `Langua
 
 ## Limits
 
-Blood's `ui` does not have these yet:
-
-- The native menu bar. The app draws its own in the window.
-- File dialogs. The app has a picker for paths.
-- The system appearance, accent color and contrast. The `System` theme is dark.
-- Right and middle clicks, so there are no context menus.
-
-Other limits:
-
-- Most settings have no effect yet. The settings view marks them.
-- The app does not watch the folder. Close and open a folder in the tree to read it again. A save finds a file that changed on disk and asks first.
-- Files that are binary or not UTF-8 do not open.
-- Tab inserts a tab and does not indent selected lines.
+- On Linux, the menu bar and the path pickers are in the window, and the `System` theme is dark.
+- The settings view marks the settings that have no effect yet.
+- Files that are binary or not UTF-8 or UTF-16 do not open.
+- Compare and the local history show a version in a read-only editor. There is no diff view yet.
+- Backups are written on the UI thread. A very large unsaved file can stop typing for a moment.
+- The Open Editors list shows 9 rows.
+- Two copies of the app on the same folder share its backups and session. A copy writes a missing backup again, but the last one that writes wins.
+- Tab does not indent selected lines.
 - The editor draws the first 10,000 bytes of a line.
 - Screen readers cannot read the editor text.
 - The scroll bars of the file tree and the settings view cannot be dragged.

@@ -1,0 +1,6 @@
+Package {
+    name: "editorconfig"
+    caps: [.Fs]
+    test_caps: [.Env]
+    deps: [Dep { name: "regex", source: .Blood }]
+}

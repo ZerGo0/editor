@@ -1,0 +1,53 @@
+namespace explorer
+
+pub struct Finder {
+    pub field: editor.Field
+    pub has_focus: bool = true
+}
+
+pub fn Tree.start_find(mut t: Tree) {
+    let field = if t.finder is .Some(f) { editor.Field.new(f.field.content()) } else { editor.Field.new() }
+    t.finder = .Some(Finder { field })
+}
+
+pub fn Tree.is_finding(t: Tree) -> bool { t.finder is .Some(_) }
+
+pub fn Tree.is_find_focused(t: Tree) -> bool { t.finder is .Some(f) && f.has_focus }
+
+pub fn Tree.leave_find(mut t: Tree) { t.change_finder({ f => f.has_focus = false }) }
+
+fn Tree.change_finder(mut t: Tree, change: (mut Finder) -> ()) {
+    let .Some(taken) = std.mem.replace(mut t.finder, .None) else { return }
+    let finder = taken
+    change(mut finder)
+    t.finder = .Some(move finder)
+}
+
+pub fn Tree.close_find(mut t: Tree) needs { std.sys.Fs } {
+    t.finder = .None
+    t.rebuild()
+}
+
+pub fn Tree.focus_first_match(mut t: Tree) {
+    t.leave_find()
+    let query = t.query()
+    for i in 0..t.nodes.len() {
+        if query.is_empty() || fuzzy.find(query, t.nodes[i].name) is .Some(_) {
+            t.choose(i)
+            return
+        }
+    }
+}
+
+fn Tree.query(t: Tree) -> str { if t.finder is .Some(f) { f.field.content().trim() } else { "" } }
+
+fn Tree.press_in_find(mut t: Tree, key: canvas.Key, mods: canvas.Mods, height: f32) -> bool needs { std.sys.Fs } {
+    if mods != (canvas.Mods {}) { return false }
+    match key {
+        .Escape => t.close_find()
+        .Enter | .Down => t.focus_first_match()
+        _ => return false
+    }
+    t.reveal(height)
+    true
+}

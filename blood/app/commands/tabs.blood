@@ -1,0 +1,62 @@
+namespace app
+
+fn App.run_on_tabs(mut a: App, id: str) -> bool needs { std.sys.Fs } {
+    match id {
+        "workbench.action.closeActiveEditor" => a.close_active()
+        "workbench.action.closeAllEditors" => a.close_all()
+        "workbench.action.closeEditorsInGroup" => a.close_where(a.layout.active, { _, _ => true })
+        "workbench.action.closeUnmodifiedEditors" => {
+            let unsaved = a.unsaved()
+            a.close_where(a.layout.active, { _, tab => !unsaved.contains(tab.path) })
+        }
+        "workbench.action.closeOtherEditors" => {
+            let at = a.layout.groups[a.layout.current()].active
+            a.close_where(a.layout.active, { i, _ => i != at })
+        }
+        "workbench.action.closeEditorsToTheRight" => {
+            let at = a.layout.groups[a.layout.current()].active
+            a.close_where(a.layout.active, { i, _ => i > at })
+        }
+        "workbench.action.reopenClosedEditor" => a.reopen_closed()
+        "workbench.action.keepEditor" => if a.layout.active_path() is .Some(path) { a.keep_open(path) }
+        "workbench.action.pinEditor" | "workbench.action.unpinEditor" => a.toggle_pin()
+        "workbench.action.nextEditor" => a.show_beside(1)
+        "workbench.action.previousEditor" => a.show_beside(std.num.max(a.tab_count(), 1) - 1)
+        "workbench.action.lastEditorInGroup" => a.show_tab(a.layout.active, a.tab_count() - 1)
+        "workbench.action.splitEditorRight" => a.split(.Right)
+        "workbench.action.splitEditorDown" => a.split(.Down)
+        "workbench.action.splitEditorLeft" => a.split(.Left)
+        "workbench.action.splitEditorUp" => a.split(.Up)
+        "workbench.action.moveEditorToLeftGroup" => a.move_to_side(.Left)
+        "workbench.action.moveEditorToRightGroup" => a.move_to_side(.Right)
+        "workbench.action.moveEditorToAboveGroup" => a.move_to_side(.Up)
+        "workbench.action.moveEditorToBelowGroup" => a.move_to_side(.Down)
+        "workbench.action.moveEditorToNextGroup" => a.move_to_adjacent(true)
+        "workbench.action.moveEditorToPreviousGroup" => a.move_to_adjacent(false)
+        "workbench.action.moveEditorToFirstGroup" => a.move_to_edge(false)
+        "workbench.action.moveEditorToLastGroup" => a.move_to_edge(true)
+        "workbench.action.moveEditorLeftInGroup" => a.move_in_group(false)
+        "workbench.action.moveEditorRightInGroup" => a.move_in_group(true)
+        "workbench.action.focusNextGroup" => a.focus_group(a.layout.beside(1))
+        "workbench.action.focusPreviousGroup" => a.focus_group(a.layout.beside(-1))
+        "workbench.action.toggleMaximizeEditorGroup" => a.toggle_maximized()
+        "workbench.action.maximizeEditorHideSidebar" => a.toggle_only_editor()
+        "workbench.action.evenEditorWidths" => a.layout.even()
+        _ => return a.run_numbered(id)
+    }
+    true
+}
+
+priv fn App.run_numbered(mut a: App, id: str) -> bool needs { std.sys.Fs } {
+    if id.starts_with(TAB_COMMAND) {
+        a.show_tab(a.layout.active, (std.num.parse_u64(id[TAB_COMMAND.len()..]) ?? 1) - 1)
+        return true
+    }
+    for i in 0..GROUP_NAMES.len() {
+        if id == "workbench.action.focus${GROUP_NAMES[i]}EditorGroup" {
+            a.focus_group_at(i)
+            return true
+        }
+    }
+    false
+}

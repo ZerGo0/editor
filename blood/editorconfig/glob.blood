@@ -1,0 +1,14 @@
+namespace editorconfig
+
+pub fn matches(glob: str, rel: str) -> bool {
+    let translated = translate_glob(glob)
+    let options = regex.CompileOptions { budget: .Runtime }
+    let .Some(matcher) = (try regex.Matcher.compile(translated.pattern, options)).ok() else { return false }
+    let .Some(captures) = matcher.captures(rel) else { return false }
+    for i in 0..translated.ranges.len() {
+        let .Some(text) = captures.text(rel, i + 1) else { continue }
+        let .Some(n) = (try std.num.parse_i64(text)).ok() else { return false }
+        if n < translated.ranges[i].low || n > translated.ranges[i].high { return false }
+    }
+    true
+}

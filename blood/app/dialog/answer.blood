@@ -1,0 +1,46 @@
+namespace app
+
+fn App.answer(mut a: App, move act: Act, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    a.dialog = .None
+    match act {
+        .Cancel => {}
+        .Quit { is_saving } => {
+            if is_saving { requests.quit = a.save_all(mut requests) } else {
+                a.drop_all_backups()
+                requests.quit = true
+            }
+        }
+        .Close { tabs, is_saving } => if !is_saving || a.save_paths(a.unsaved_in(tabs), mut requests) { a.drop_tabs(tabs) }
+        .OpenFolder { path, is_saving } => if !is_saving || a.save_all(mut requests) {
+            if !is_saving { a.drop_all_backups() }
+            a.leave_for(path)
+        }
+        .Overwrite(path) => if a.file_of(path) is .Some(i) { let _ = a.save_file(i, true, mut requests) }
+        .Compare(path) => a.compare_with_disk(path)
+        .Replace { from, to } => a.save_as(from, to, true)
+        .Delete { paths, uses_trash } => a.delete(paths, uses_trash)
+        .DeleteAndSilence(paths) => {
+            let _ = a.change_setting(settings.CONFIRM_DELETE, .Bool(false), .User)
+            a.delete(paths, true)
+        }
+        .UndoFiles => a.undo_files_now()
+    }
+}
+
+fn App.answered(mut a: App, ask: canvas.Ask, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    match ask {
+        .OpenFile => a.open_file(path)
+        .OpenFolder => a.switch_folder(path)
+        .SaveFile { .. } => if a.active() is .Some(i) { a.save_as(a.files[i].path.clone(), path, true) }
+    }
+}
+
+fn App.switch_folder(mut a: App, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let unsaved = a.unsaved()
+    if unsaved.is_empty() || a.sync_backups(true) { a.leave_for(path) } else { a.dialog = .Some(a.save_question(unsaved, .OpenFolder { path: path.clone(), is_saving: true }, .OpenFolder { path: path.clone(), is_saving: false })) }
+}
+
+priv fn App.leave_for(mut a: App, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    a.remember()
+    if a.open_folder(path) { a.save_session() }
+}

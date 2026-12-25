@@ -1,0 +1,84 @@
+namespace editorconfig
+
+pub const FILE_NAME: str = ".editorconfig"
+const CURRENT_DIR: str = "."
+
+@derive(Eq, Show)
+pub enum LoadError {
+    Read { file: str, cause: std.sys.IoError }
+    Line { file: str, line: BadLine }
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Read { file, cause } => "Cannot read $file: ${cause.kind.message()}"
+        .Line { file, line } => match line.problem {
+            .Invalid => "$file line ${line.number} is not a section, a property or a comment"
+            .TooLong => "$file line ${line.number} is too long; the rest of the file is ignored"
+        }
+    }
+}
+
+pub struct Resolved {
+    pub properties: Properties
+    pub consulted: Vec<str>
+    pub problems: Vec<LoadError>
+}
+
+pub fn load(path: str) -> Properties needs { std.sys.Fs } fails { LoadError } {
+    let resolved = resolve(path)
+    if resolved.problems.get_cloned(0) is .Some(problem) { fail problem }
+    resolved.properties.clone()
+}
+
+priv struct Found {
+    rel: str
+    config: Config
+}
+
+pub fn resolve(path: str) -> Resolved needs { std.sys.Fs } {
+    let target = std.path.normalize(path)
+    let b: [u8] = target
+    let chain: Vec<Found> = []
+    let consulted: Vec<str> = []
+    let problems: Vec<LoadError> = []
+    let end = b.len
+    let is_done = false
+    while !is_done && end > 0 {
+        end -= 1
+        while end > 0 && b[end] != '/' { end -= 1 }
+        let has_slash = b[end] == '/'
+        let dir = if !has_slash { CURRENT_DIR.clone() } else if end == 0 { "/" } else { target[0..end].clone() }
+        let rel = target[if has_slash { end + 1 } else { 0 }..b.len].clone()
+        let file = if has_slash { std.path.join(dir, FILE_NAME) } else { FILE_NAME.clone() }
+        consulted.push(file.clone())
+        try {
+            let parsed = parse(std.text.from_utf8_lossy(std.sys.Fs.read(file)?.view_of()))
+            for line in parsed.bad_lines {
+                problems.push(.Line { file: file.clone(), line })
+            }
+            is_done = parsed.config.is_root
+            chain.push(Found { rel, config: parsed.config.clone() })
+        } catch {
+            cause => {
+                if cause.kind != .NotFound { problems.push(.Read { file: file.clone(), cause: cause.clone() }) }
+            }
+        }
+    }
+    Resolved { properties: merge(chain), consulted, problems }
+}
+
+priv fn merge(chain: Vec<Found>) -> Properties {
+    let values: Map<str, str> = Map.new()
+    let i = chain.len()
+    while i > 0 {
+        i -= 1
+        for section in chain[i].config.sections {
+            if !matches(section.glob, chain[i].rel) { continue }
+            for key in section.values.keys_view() {
+                if section.values.get_view(key) is .Some(value) { values.insert(key.clone(), value.to_owned()) }
+            }
+        }
+    }
+    Properties.from_values(values)
+}

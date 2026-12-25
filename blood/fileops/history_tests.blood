@@ -1,0 +1,123 @@
+namespace fileops.history_tests
+
+fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+test "a rename can be undone and done again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let (a, b) = (dir.join("a.go")?, dir.join("b.go")?)
+        put(a, "a")?
+        let history = fileops.History.new()
+        history.record(fileops.rename(a, "b.go")?)
+        assert history.undo_label() == .Some("Undo Rename a.go")
+        assert history.undo_question() is .None
+        provide { fileops.XdgTrash(dir.join("trash")?) } {
+            let .Some(undone) = history.undo() else { return }
+            assert undone.failure is .None
+            assert undone.change.moves == [fileops.Move { from: b.clone(), to: a.clone() }]
+            assert read(a) == "a" && !is_there(b)
+            assert history.undo_label() is .None
+            assert history.redo_label() == .Some("Redo Rename a.go")
+            let .Some(redone) = history.redo() else { return }
+            assert redone.change.moves == [fileops.Move { from: a.clone(), to: b.clone() }]
+            assert read(b) == "a" && !is_there(a)
+            assert history.redo() is .None
+        }
+    }
+}
+
+test "an undo of a new file asks first and moves it to the trash" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let history = fileops.History.new()
+        history.record(fileops.create_file(dir.path(), "a.go")?)
+        let path = dir.join("a.go")?
+        put(path, "typed later")?
+        assert history.undo_question() == .Some(fileops.Question { message: "Undo New File a.go?", detail: "This moves \"a.go\" to the Trash.", button: "Undo" })
+        provide { fileops.XdgTrash(dir.join("trash")?) } {
+            let .Some(undone) = history.undo() else { return }
+            assert undone.change.removed == [fileops.Trashed { path: path.clone(), place: dir.join("trash/files/a.go")? }]
+            assert !is_there(path)
+            let .Some(redone) = history.redo() else { return }
+            assert redone.change.created == [path.clone()]
+            assert read(path) == "typed later"
+        }
+    }
+}
+
+test "an undo brings files back from the trash" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let (a, src) = (dir.join("a.go")?, dir.join("deep/src")?)
+        put(a, "a")?
+        put(dir.join("deep/src/b.go")?, "b")?
+        provide { fileops.XdgTrash(dir.join("trash")?) } {
+            let history = fileops.History.new()
+            history.record(fileops.trash([a.clone(), src.clone()]).change)
+            assert history.undo_label() == .Some("Undo Move to Trash 2 items")
+            assert !is_there(a) && !is_there(src)
+            std.sys.Fs.remove_tree(dir.join("deep")?)?
+            let .Some(undone) = history.undo() else { return }
+            assert undone.failure is .None
+            assert undone.change.created == [a.clone(), src]
+            assert read(a) == "a" && read(dir.join("deep/src/b.go")?) == "b"
+            assert std.sys.Fs.list(dir.join("trash/info")?)?.is_empty()
+        }
+    }
+}
+
+test "an undo never replaces a file and reports what is gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let (a, b) = (dir.join("a.go")?, dir.join("b.go")?)
+        put(a, "old")?
+        provide { fileops.XdgTrash(dir.join("trash")?) } {
+            let history = fileops.History.new()
+            history.record(fileops.rename(a, "b.go")?)
+            put(a, "new")?
+            assert (history.undo() ?? empty()).failure == .Some(fileops.Failure { path: b.clone(), error: .Taken("a.go") })
+            assert read(a) == "new" && read(b) == "old"
+            assert history.undo() is .None && history.redo() is .None
+            history.record(fileops.rename(b, "c.go")?)
+            std.sys.Fs.remove(dir.join("c.go")?)?
+            assert (history.undo() ?? empty()).failure == .Some(fileops.Failure { path: dir.join("c.go")?, error: .Missing("c.go") })
+            history.record(fileops.trash([a.clone()]).change)
+            std.sys.Fs.remove(dir.join("trash/files/a.go")?)?
+            assert (history.undo() ?? empty()).failure == .Some(fileops.Failure { path: a, error: .NotInTrash })
+        }
+    }
+}
+
+fn empty() -> fileops.Batch { fileops.Batch { change: fileops.Change { label: "" } } }
+
+test "a new change clears redo, and the history has a limit" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        put(dir.join("0")?, "")?
+        let history = fileops.History.new()
+        provide { fileops.XdgTrash(dir.join("trash")?) } {
+            history.record(fileops.rename(dir.join("0")?, "1")?)
+            let _ = history.undo()
+            history.record(fileops.Change { label: "nothing" })
+            assert history.redo_label() is .Some(_)
+            for i in 0..fileops.UNDO_LIMIT + 1 { history.record(fileops.rename(dir.join("$i")?, "${i + 1}")?) }
+            assert history.redo_label() is .None
+            let count: u64 = 0
+            while history.undo() is .Some(_) { count += 1 }
+            assert count == fileops.UNDO_LIMIT
+            assert is_there(dir.join("1")?)
+        }
+    }
+}

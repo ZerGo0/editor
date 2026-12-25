@@ -1,0 +1,122 @@
+namespace explorer.draw_tests
+
+const PANE: canvas.Rect = canvas.Rect { x: 0.0, y: 100.0, w: 240.0, h: 400.0 }
+
+fn tree(files: [str]) -> explorer.Tree needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/r")?
+    for file in files {
+        let path = std.path.join("/r", file)
+        std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+        std.sys.Fs.write(path, [])?
+    }
+    explorer.Tree.open("/r")?
+}
+
+fn painted(t: explorer.Tree, pointer: Option<design.Pointer> = .None) -> design.Painter {
+    let p = design.Painter { palette: design.Palette.of(.Light, false), metrics: canvas.Metrics { width: 800.0, height: 800.0 }, pointer }
+    p.open(PANE, p.palette.layer.side_bar)
+    t.draw(true, { path => path == "/r/src/a.go" }, mut p)
+    p
+}
+
+fn labels(p: design.Painter) -> Vec<str> { [p.frame.text_of(l).clone() for l in p.frame.labels] }
+
+fn color_of(p: design.Painter, label: str) -> canvas.Color {
+    for l in p.frame.labels { if p.frame.text_of(l) == label { return l.color } }
+    design.TRANSPARENT
+}
+
+fn has_fill(p: design.Painter, color: canvas.Color) -> bool { p.frame.fills.any({ f => f.color == color }) }
+
+test "a row shows its icon, its state and a change" {
+    provide { std.sys.MemFs } {
+        let t = tree(["src/a.go", "src/b.go", "out.log", "cut.txt"])?
+        t.expand(["/r/src"])
+        t.set_ignored(explorer.Ignored.parse("out.log\0"))
+        t.set_clipboard(["/r/cut.txt"], true)
+        let p = painted(t)
+        let icons = [p.frame.path_of(i).clone() for i in p.frame.icons]
+        assert icons[0] == "icons/chevron-down.svg"
+        assert icons[2] == "fileicons/go.svg"
+        assert color_of(p, "a.go") == p.palette.git.modified
+        assert color_of(p, "b.go") == p.palette.text.primary
+        assert color_of(p, "out.log") == p.palette.git.ignored && color_of(p, "cut.txt") == p.palette.git.ignored
+        assert p.targets.len() == 5
+        assert p.targets[1].hit == (design.Hit.Item { list: explorer.ROWS, index: 1 })
+    }
+}
+
+test "only the rows in the pane are drawn" {
+    provide { std.sys.MemFs } {
+        let t = tree(["f${i + 1000}" for i in 0..200])?
+        t.scroll_by(1000.0, PANE.h)
+        let p = painted(t)
+        assert p.targets.len() < 21
+        assert p.targets[0].hit == (design.Hit.Item { list: explorer.ROWS, index: 45 })
+    }
+}
+
+test "the name field shows in its row, with the error below" {
+    provide { std.sys.MemFs } {
+        let t = tree(["a.go", "b.go"])?
+        t.start_rename(0)
+        let p = painted(t)
+        assert p.frame.caret is .Some(_)
+        assert p.targets[0].hit == (design.Hit.Item { list: explorer.NAME_FIELD, index: 0 })
+        assert !has_fill(p, p.palette.severity.error_background)
+        t.type_in(.Text("b"))
+        let wrong = painted(t)
+        assert has_fill(wrong, wrong.palette.severity.error_background)
+        let below = wrong.frame.panes[wrong.frame.panes.len() - 1].at
+        assert below.y == PANE.y + design.ROW_HEIGHT
+        assert std.text.join(labels(wrong), " ").contains("b.go already exists.")
+        t.click_name(0.0, PANE, wrong.metrics)
+        t.type_in(.Text("x"))
+        assert t.edit is .Some(e) && e.field.content() == "xb.go"
+    }
+}
+
+test "the filter bar moves the rows down and marks the matches" {
+    provide { std.sys.MemFs } {
+        let t = tree(["äbc.go", "xyz.go"])?
+        t.start_find()
+        t.type_in(.Text("bc"))
+        let p = painted(t)
+        assert p.targets[0].hit == (design.Hit.Item { list: explorer.FIND_FIELD, index: 0 })
+        assert p.targets[1].keys == "Esc"
+        let row = p.targets[2].at
+        assert row.y > PANE.y && t.row_at(row.y - PANE.y) == .Some(0) && t.row_at(1.0) is .None
+        assert labels(p) == ["bc", "ä", "bc", ".go"]
+        assert p.frame.labels[2].color == p.palette.list.highlight && color_of(p, "ä") == p.palette.text.primary
+        t.type_in(.Text("q"))
+        assert labels(painted(t)).contains("No matching files")
+    }
+}
+
+test "a drag marks the target folder and shows what moves" {
+    provide { std.sys.MemFs } {
+        let t = tree(["src/a.go", "src/b.go", "m.go"])?
+        let requests = canvas.Requests {}
+        let from = canvas.Point { x: 20.0, y: PANE.y + 1.5 * design.ROW_HEIGHT }
+        let to = canvas.Point { x: 20.0, y: PANE.y + 5.0 }
+        t.press_row(1, from, canvas.Mods {})
+        t.drag_to(to, PANE, true, 0, mut requests)
+        let p = painted(t, .Some(design.Pointer { x: to.x, y: to.y, is_down: true }))
+        assert p.frame.fills.count({ f => f.color == p.palette.list.drop }) == 1
+        assert labels(p).contains("Copy m.go")
+    }
+}
+
+test "an empty or missing folder offers a way on" {
+    provide { std.sys.MemFs } {
+        let t = tree([])?
+        let empty = painted(t)
+        assert labels(empty).contains("This folder is empty.")
+        assert empty.targets[0].hit == design.Hit.Command("explorer.newFile")
+        std.sys.Fs.remove_tree("/r")?
+        t.refresh(PANE.h)
+        let missing = painted(t)
+        assert std.text.join(labels(missing), " ").contains("no longer available")
+        assert missing.targets[0].hit == design.Hit.Command("workbench.action.files.openFolder")
+    }
+}

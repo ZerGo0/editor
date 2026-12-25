@@ -1,0 +1,12 @@
+namespace fileops
+
+pub fn name_of(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+pub fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+pub fn is_inside(path: str, folder: str) -> bool { std.path.is_under_in(.Posix, path, folder) }
+
+pub fn stem_len(name: str) -> u64 {
+    let dot = name.rfind(".") ?? 0
+    if dot == 0 { name.len() } else { dot }
+}

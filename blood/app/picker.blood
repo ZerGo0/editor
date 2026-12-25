@@ -13,7 +13,9 @@ pub enum Pick {
     RecentFiles
     Line
     Setting(str)
+    Versions(str)
     Browse { wants_folder: bool }
+    SaveAs { path: str, folder: str }
 }
 
 pub struct Picker {
@@ -21,7 +23,7 @@ pub struct Picker {
     pub input: quick.Input
 }
 
-fn App.pick(mut a: App, move pick: Pick) needs { std.sys.Fs } {
+fn App.pick(mut a: App, move pick: Pick) needs { std.sys.Fs, std.sys.Clock } {
     let input = match pick {
         .Commands => quick.Input.new("Type the name of a command to run", "No matching commands", a.command_items())
         .Themes => quick.Input.new("Select Color Theme", "No matching themes", a.choice_items(settings.COLOR_THEME))
@@ -30,23 +32,40 @@ fn App.pick(mut a: App, move pick: Pick) needs { std.sys.Fs } {
         .RecentFiles => quick.Input.new("Search recent files", "No recent files", [a.file_item(path) for path in a.session.state.recent_files])
         .Line => quick.Input.new("Type a line number, with an optional column, for example 12:5", "Type a line number", [])
         .Setting(key) => quick.Input.new("Select a value", "No matching values", a.choice_items(key))
+        .Versions(path) => quick.Input.new("Search versions of ${documents.name_of(path)}", "No saved versions of this file", a.version_items(path))
         .Browse { wants_folder } => {
-            let start = if a.root.is_empty() { a.paths.home.clone() } else { a.root.clone() }
-            let input = quick.Input.new(if wants_folder { "Type the path of a folder" } else { "Type the path of a file" }, "Nothing in this folder matches", [], "$start/")
-            let requests = canvas.Requests {}
-            let _ = input.field.run("cursorEnd", mut requests)
-            input.set_items(a.browse_items(input.query(), wants_folder))
-            input
+            a.pick_from(if a.root.is_empty() { a.paths.home.clone() } else { a.root.clone() }, wants_folder)
+            return
         }
+        .SaveAs { path, folder } => quick.Input.new("Type the path for the file", "", [], "$folder/${a.title_of(path)}")
     }
     let current = match pick {
         .Themes => a.settings.str(settings.COLOR_THEME)
         .Setting(key) => a.settings.str(key)
+        .Editors => a.layout.active_path() ?? ""
         _ => ""
     }
     input.select_id(current)
+    a.show_picker(Picker { pick, input })
+}
+
+priv fn App.show_picker(mut a: App, move picker: Picker) needs { std.sys.Fs } {
     a.menu = .None
-    a.picker = .Some(Picker { pick, input })
+    let shown = picker
+    if shown.pick is .SaveAs { .. } {
+        shown.input.field.end()
+        a.query_changed(mut shown)
+    }
+    a.picker = .Some(shown)
+}
+
+fn App.pick_in(mut a: App, folder: str) needs { std.sys.Fs } { a.pick_from(folder, false) }
+
+priv fn App.pick_from(mut a: App, folder: str, wants_folder: bool) needs { std.sys.Fs } {
+    let input = quick.Input.new(if wants_folder { "Type the path of a folder" } else { "Type the path of a file" }, "Nothing in this folder matches", [], "$folder/")
+    input.field.end()
+    input.set_items(a.browse_items(input.query(), wants_folder))
+    a.show_picker(Picker { pick: .Browse { wants_folder }, input })
 }
 
 priv fn App.command_items(a: App) -> Vec<quick.Item> {
@@ -89,8 +108,8 @@ priv fn App.browse_items(a: App, query: str, wants_folder: bool) -> Vec<quick.It
     let typed = if query.ends_with("/") { "" } else { documents.name_of(query).lower() }
     let items: Vec<quick.Item> = []
     if wants_folder && query.ends_with("/") { items.push(quick.Item { id: query.clone(), icon: "folder-open", label: OPEN_THIS_FOLDER.clone(), detail: query.clone() }) }
-    let nodes = explorer.Tree.open(folder) catch { std.sys.IoError { .. } => return items }
-    for node in nodes.nodes {
+    let nodes = explorer.list_folder(folder, folder, a.excluded()) catch { std.sys.IoError { .. } => return items }
+    for node in nodes {
         if (wants_folder && !node.is_dir) || !node.name.lower().starts_with(typed) { continue }
         items.push(quick.Item { id: if node.is_dir { "${node.path}/" } else { node.path.clone() }, icon: if node.is_dir { "folder" } else { a.file_icon(node.name) }, label: node.name.clone() })
     }
@@ -105,6 +124,11 @@ fn App.query_changed(mut a: App, mut picker: Picker) needs { std.sys.Fs } {
             picker.input.set_items(if label.is_empty() { [] } else { [quick.Item { id: query, label }] })
         }
         .Browse { wants_folder } => picker.input.set_items(a.browse_items(picker.input.query(), wants_folder))
+        .SaveAs { .. } => {
+            let query = picker.input.query()
+            let can_save = is_on_disk(query) && !query.ends_with("/")
+            picker.input.set_items(if can_save { [quick.Item { id: query, icon: "file", label: "Save as ${documents.name_of(query)}", detail: a.paths.display(fileops.folder_of(query)) }] } else { [] })
+        }
         _ => picker.input.filter()
     }
     a.preview_theme(picker)
@@ -112,7 +136,7 @@ fn App.query_changed(mut a: App, mut picker: Picker) needs { std.sys.Fs } {
 
 fn App.preview_theme(mut a: App, picker: Picker) {
     if picker.pick != .Themes { return }
-    if picker.input.item(picker.input.selected) is .Some(item) { a.palette = palette_of(item.id) }
+    if picker.input.item(picker.input.selected) is .Some(item) { a.palette = a.palette_of(item.id) }
 }
 
 priv fn line_of(query: str) -> Option<(u64, u64)> {
@@ -129,10 +153,10 @@ fn App.take_picker(mut a: App) -> Option<Picker> { std.mem.replace(mut a.picker,
 
 fn App.close_picker(mut a: App) {
     a.picker = .None
-    a.palette = palette_of(a.settings.str(settings.COLOR_THEME))
+    a.palette = a.palette_of(a.settings.str(settings.COLOR_THEME))
 }
 
-fn App.accept(mut a: App, row: u64, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+fn App.accept(mut a: App, row: u64, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
     let .Some(picker) = a.take_picker() else { return }
     let .Some(item) = picker.input.item(row) else {
         a.picker = .Some(move picker)
@@ -141,19 +165,20 @@ fn App.accept(mut a: App, row: u64, metrics: canvas.Metrics, mut requests: canva
     match picker.pick {
         .Commands => {
             a.registry.mark_used(item.id)
-            a.run_chosen(item.id, metrics, mut requests)
+            a.run_chosen(item.id, mut requests)
         }
         .Themes => { let _ = a.change_setting(settings.COLOR_THEME, .Text(item.id), .User) }
         .Setting(key) => { let _ = a.change_setting(key, .Text(item.id), if a.preferences is .Some(view) { view.scope } else { .User }) }
         .Editors | .RecentFiles => a.open_file(item.id)
-        .RecentFolders => a.switch_folder(item.id, metrics)
-        .Line => if line_of(item.id) is .Some((line, column)) && a.active() is .Some(i) { a.files[i].editor.go_to(line - 1, column - 1, a.areas(metrics).editor) }
+        .RecentFolders => a.switch_folder(item.id)
+        .Line => if line_of(item.id) is .Some((line, column)) && a.active() is .Some(i) { a.files[i].editor.go_to(line - 1, column - 1, a.editor_layout(a.metrics)) }
+        .Versions(path) => a.show_saved_version(path, item.id)
+        .SaveAs { path, .. } => a.save_as(path, item.id, false)
         .Browse { wants_folder } => {
             let is_choice = wants_folder && item.label == OPEN_THIS_FOLDER
-            if is_choice { a.switch_folder(item.id, metrics) } else if item.id.ends_with("/") {
+            if is_choice { a.switch_folder(item.id) } else if item.id.ends_with("/") {
                 picker.input.field = editor.Field.new(item.id)
-                let ignored = canvas.Requests {}
-                let _ = picker.input.field.run("cursorEnd", mut ignored)
+                picker.input.field.end()
                 a.query_changed(mut picker)
                 a.picker = .Some(move picker)
             } else {
@@ -161,13 +186,4 @@ fn App.accept(mut a: App, row: u64, metrics: canvas.Metrics, mut requests: canva
             }
         }
     }
-}
-
-fn App.switch_folder(mut a: App, path: str, metrics: canvas.Metrics) needs { std.sys.Fs } {
-    if a.is_modified() {
-        a.say("Save or close the files with changes before you open another folder.")
-        return
-    }
-    a.remember(metrics)
-    if a.open_folder(path) { a.save_session() }
 }

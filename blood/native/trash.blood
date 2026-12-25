@@ -1,0 +1,5 @@
+namespace native
+
+pub layer SystemTrash: fileops.Trash needs { Host } {
+    fn put(path: str) -> str fails { fileops.TrashError } { trash(path) catch { e => fail fileops.TrashError { reason: e.message.clone() } } }
+}

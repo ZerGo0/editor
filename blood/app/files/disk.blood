@@ -1,0 +1,54 @@
+namespace app
+
+fn App.check_file(mut a: App, i: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(stamp) = a.files[i].stamp else { return }
+    if !is_on_disk(a.files[i].path) { return }
+    let state = documents.disk_state(a.files[i].path, stamp)
+    let was = a.files[i].disk
+    a.files[i].disk = state
+    if state == .Same {
+        let is_locked = documents.is_locked(a.files[i].path)
+        a.files[i].is_locked = is_locked
+        a.files[i].editor.is_read_only = is_locked
+    }
+    if state == .Changed && !a.files[i].editor.document.is_modified() { a.reload_file(i, was) }
+}
+
+priv fn App.reload_file(mut a: App, i: u64, was: documents.DiskState) needs { std.sys.Fs, std.sys.Clock } {
+    let path = a.files[i].path.clone()
+    let loaded = documents.load(path) catch {
+        e => {
+            if was != .Changed { a.fail_with("Could not read the new version of ${documents.name_of(path)}: ${e.message()}") }
+            return
+        }
+    }
+    a.record(path, "")
+    a.take_loaded(i, loaded)
+    a.record(path, history.LABEL_EXTERNAL_CHANGE)
+}
+
+fn App.check_shown(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    for g in 0..a.layout.groups.len() {
+        if a.layout.groups[g].active_path() is .Some(path) && a.file_of(path) is .Some(i) { a.check_file(i) }
+    }
+}
+
+fn App.check_all(mut a: App) needs { std.sys.Fs, std.sys.Clock } { for i in 0..a.files.len() { a.check_file(i) } }
+
+pub fn App.paths_changed(mut a: App, paths: [str], has_moves: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if has_moves && !a.root.is_empty() { a.tree.refresh(a.areas(a.metrics).tree.h) }
+    let has_rules = false
+    let has_config = false
+    for path in paths {
+        if a.file_of(path) is .Some(i) { a.check_file(i) }
+        has_rules = has_rules || documents.name_of(path) == editorconfig.FILE_NAME
+        has_config = has_config || path == settings.folder_file(a.root)
+    }
+    if has_rules { a.resolve_all_rules() }
+    if has_config { a.reload_config() }
+}
+
+pub fn App.folder_lost_track(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    a.paths_changed([], true)
+    a.check_all()
+}

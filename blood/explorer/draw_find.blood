@@ -1,0 +1,34 @@
+namespace explorer
+
+pub const FIND_FIELD: str = "explorer-find"
+pub const FIND_CLOSE: str = "explorer-find-close"
+
+priv fn find_field(pane: canvas.Rect) -> canvas.Rect {
+    canvas.Rect { x: design.PAD_ROW, y: design.GAP_INLINE, w: pane.w - 2.0 * design.PAD_ROW - design.ICON_BUTTON_SIZE - design.GAP_INLINE, h: design.CONTROL_HEIGHT }
+}
+
+fn Tree.draw_find(t: Tree, is_focused: bool, mut p: design.Painter) {
+    let .Some(finder) = t.finder else { return }
+    let at = find_field(p.pane)
+    finder.field.draw(at, "Filter", is_focused && t.is_find_focused(), mut p)
+    p.target(at, .Item { list: FIND_FIELD, index: 0 }, "Filter Files")
+    let close = canvas.Rect { x: at.right() + design.GAP_INLINE, w: design.ICON_BUTTON_SIZE, ..at }.centered(design.ICON_BUTTON_SIZE, design.ICON_BUTTON_SIZE)
+    p.icon_button("close", close)
+    p.target(close, .Item { list: FIND_CLOSE, index: 0 }, "Close Filter", "Esc")
+}
+
+pub fn Tree.click_find(mut t: Tree, x: f32, pane: canvas.Rect, metrics: canvas.Metrics) {
+    t.change_finder({ finder =>
+        finder.has_focus = true
+        finder.field.click(x - pane.x - find_field(pane).x - design.PAD_INPUT, metrics)
+    })
+}
+
+fn Tree.draw_drag(t: Tree, mut p: design.Painter) {
+    let .Some(drag) = t.drag else { return }
+    if !drag.has_started { return }
+    let name = if drag.paths.len() == 1 { fileops.name_of(drag.paths[0]) } else { "${drag.paths.len()} items" }
+    let pane = p.pane
+    p.ghost(if drag.is_copy { "Copy $name" } else { name })
+    p.pane = pane
+}

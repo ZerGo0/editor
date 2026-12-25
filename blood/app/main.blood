@@ -3,7 +3,6 @@ namespace app
 const EXIT_USAGE: u8 = 64
 const EXIT_NO_FOLDER: u8 = 1
 const EXIT_NO_LOG: u8 = 73
-const RESTORE_NONE: str = "none"
 const SCREENSHOT_VARIABLE: str = "EDITOR_BLOOD_SCREENSHOT"
 const CODE_FONT: str = "fonts/OpenMonoNerd-Regular.ttf"
 const WINDOW_WIDTH: f32 = 1280.0
@@ -11,15 +10,14 @@ const WINDOW_HEIGHT: f32 = 820.0
 const WINDOW_MIN_WIDTH: f32 = 640.0
 const WINDOW_MIN_HEIGHT: f32 = 400.0
 
-priv fn App.open_start_folder(mut a: App, args: [str]) -> bool needs { std.sys.Fs } {
+priv fn App.open_start_folder(mut a: App, args: [str]) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if !args.is_empty() { return a.open_folder(args[0]) }
-    if a.settings.str(settings.RESTORE_WINDOWS) == RESTORE_NONE { return true }
-    if a.session.state.open.is_empty() { return true }
-    let _ = a.open_folder(a.session.state.open[0].clone())
+    let restores = a.settings.bool(settings.RESTORE_WINDOWS) && !a.session.state.open.is_empty()
+    if !restores || !a.open_folder(a.session.state.open[0].clone()) { a.start_empty() }
     true
 }
 
-priv fn App.start(a: App, paths: Paths) -> shell.Start needs { std.sys.Fs } {
+priv fn App.start(mut a: App, paths: Paths) -> shell.Start needs { std.sys.Fs } {
     let code_font = paths.resource(CODE_FONT)
     let has_font = std.sys.Fs.exists(code_font) catch { std.sys.IoError { .. } => false }
     let start = shell.Start {
@@ -42,6 +40,8 @@ priv fn App.start(a: App, paths: Paths) -> shell.Start needs { std.sys.Fs } {
         start.width = std.num.max(state.bounds.width.to_f32(), WINDOW_MIN_WIDTH)
         start.height = std.num.max(state.bounds.height.to_f32(), WINDOW_MIN_HEIGHT)
         start.origin = .Some(canvas.Point { x: state.bounds.x.to_f32(), y: state.bounds.y.to_f32() })
+        start.is_maximized = state.maximized
+        a.normal_window = .Some(state.bounds)
     }
     start
 }
@@ -52,54 +52,74 @@ priv fn write_log(writer: applog.Writer, mut lines: Vec<str>) needs { std.sys.Ho
     }
 }
 
-priv fn App.receive(mut a: App, event: canvas.Event, metrics: canvas.Metrics, started: u64, screenshot: Option<str>, writer: applog.Writer, mut requests: canvas.Requests) needs { std.sys.Host } {
+priv fn App.receive(mut a: App, event: canvas.Event, metrics: canvas.Metrics, run: Run, mut watching: Watching, mut requests: canvas.Requests) needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host } {
     if event is .Shown {
-        a.log.push("first frame: ${(std.perf.now_ns() - started) / NS_PER_MS} ms, ${metrics.width.to_u64()} x ${metrics.height.to_u64()}")
-        requests.screenshot = screenshot.clone()
+        a.log.push("first frame: ${(std.perf.now_ns() - run.started) / NS_PER_MS} ms, ${metrics.width.to_u64()} x ${metrics.height.to_u64()}")
+        requests.screenshot = run.screenshot.clone()
     }
+    if event is .Poll { watching.follow(mut a) }
     a.update(event, metrics, mut requests)
+    if run.is_probing { a.probe(event) }
     if event is .Blur || requests.quit {
-        a.remember(metrics)
+        a.remember()
         a.save_session()
     }
-    write_log(writer, mut a.log)
+    write_log(run.writer, mut a.log)
+}
+
+struct Run {
+    started: u64
+    screenshot: Option<str>
+    is_probing: bool
+    writer: applog.Writer
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
-        let started = std.perf.now_ns()
-        let args = std.os.args()
-        if args.len() > 1 {
-            std.sys.Stdio.eprintln("usage: editor [folder]")
-            return EXIT_USAGE
-        }
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, native.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let paths = Paths.find()
-        let resources = paths.resources.clone()
-        let screenshot = variable(SCREENSHOT_VARIABLE)
-        let writer = applog.setup(paths.logs) catch {
-            e => {
-                std.sys.Stdio.eprintln("Could not open the log in ${paths.logs}: ${e.kind.message()}")
-                return EXIT_NO_LOG
-            }
+        if std.os.target() is .MacOs {
+            provide { native.SystemTrash } { start(paths) }
+        } else {
+            provide { fileops.XdgTrash(trash_folder(paths.home)) } { start(paths) }
         }
-        let app = App.new(paths)
-        let is_open = app.open_start_folder(args)
-        app.log.push("start: folder \"${app.root}\", ${app.files.len()} open files")
-        write_log(writer, mut app.log)
-        if !is_open {
-            if app.notice is .Some(notice) { std.sys.Stdio.eprintln(notice.message) }
-            return EXIT_NO_FOLDER
-        }
-        app.save_session()
-        let start = app.start(app.paths)
-        let code = shell.run(move app, start, view,
-            { a, move event, metrics, requests => a.receive(event, metrics, started, screenshot, writer, mut requests) },
-            { path, is_dark => load_icon(resources, path, is_dark) })
-        if code != 0 { std.sys.Stdio.eprintln("Could not open a window.") }
-        let last: Vec<str> = ["exit: $code"]
-        write_log(writer, mut last)
-        code
     }
+}
+
+priv fn start(paths: Paths) -> u8 needs { std.sys.Host, std.os.Libc, fileops.Trash, native.Host, ui.WindowHost, ui.desktop.Host } {
+    let started = std.perf.now_ns()
+    let args = std.os.args()
+    if args.len() > 1 {
+        std.sys.Stdio.eprintln("usage: editor [folder]")
+        return EXIT_USAGE
+    }
+    let resources = paths.resources.clone()
+    let writer = applog.setup(paths.logs) catch {
+        e => {
+            std.sys.Stdio.eprintln("Could not open the log in ${paths.logs}: ${e.kind.message()}")
+            return EXIT_NO_LOG
+        }
+    }
+    let run = Run { started, screenshot: variable(SCREENSHOT_VARIABLE), is_probing: variable(PROBE_VARIABLE) is .Some(_), writer }
+    let app = App.new(paths, shell.look())
+    app.is_native = std.os.target() is .MacOs
+    let is_open = app.open_start_folder(args)
+    app.log.push("start: folder \"${app.root}\", ${app.files.len()} open files")
+    write_log(run.writer, mut app.log)
+    if !is_open {
+        if app.notice is .Some(notice) { std.sys.Stdio.eprintln(notice.message) }
+        return EXIT_NO_FOLDER
+    }
+    app.save_session()
+    let window = app.start(app.paths)
+    let watching = Watching.new()
+    let code = shell.run(move app, window, view,
+        { a, move event, metrics, requests => a.receive(event, metrics, run, mut watching, mut requests) },
+        { path, is_dark => load_icon(resources, path, is_dark) })
+    watching.close()
+    if code != 0 { std.sys.Stdio.eprintln("Could not open a window.") }
+    let last: Vec<str> = ["exit: $code"]
+    write_log(run.writer, mut last)
+    code
 }
 
 const NS_PER_MS: u64 = 1000000

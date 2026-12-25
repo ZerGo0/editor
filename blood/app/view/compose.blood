@@ -16,9 +16,11 @@ fn App.compose(a: App, metrics: canvas.Metrics) -> design.Painter {
     p.frame.zoom = a.zoom()
     a.draw_title_bar(areas.title, mut p)
     if a.has_sidebar { a.draw_sidebar(areas, mut p) }
-    a.draw_page(areas, mut p)
+    for g in areas.groups { a.draw_group(g, mut p) }
     a.draw_status(areas.status, mut p)
-    if a.has_sidebar { a.draw_sash(areas.sash, mut p) }
+    if a.has_sidebar { a.draw_sash(areas.sash, a.pressed == .Some(.Sidebar), mut p) }
+    for edge in areas.edges { a.draw_sash(edge_rect(edge), a.pressed == .Some(.Edge(edge.split)), mut p) }
+    a.draw_drop(areas, mut p)
     if a.notice is .Some(notice) { draw_notice(notice, areas.status.y, mut p) }
     if has_layer {
         p.targets = []
@@ -59,12 +61,12 @@ priv fn draw_notice(notice: Notice, bottom: f32, mut p: design.Painter) {
 priv fn App.draw_title_bar(a: App, at: canvas.Rect, mut p: design.Painter) {
     p.open(at, p.palette.layer.title_bar)
     p.fill(canvas.Rect { y: at.h - design.BORDER_WIDTH, h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base)
-    menus.draw_bar(.None, mut p)
+    if !a.is_native { menus.draw_bar(.None, mut p) }
     let button = canvas.Rect { x: at.w - design.PAD_ROW - design.ICON_BUTTON_SIZE, w: design.ICON_BUTTON_SIZE, ..p.bounds() }.centered(design.ICON_BUTTON_SIZE, design.ICON_BUTTON_SIZE)
-    a.command_icon("workbench.action.openSettings", "settings", button, a.page == .Settings, mut p)
+    a.command_icon("workbench.action.openSettings", "settings", button, a.page() == .Settings, mut p)
     let sidebar = canvas.Rect { x: button.x - design.ICON_BUTTON_SIZE - design.GAP_INLINE, ..button }
     a.command_icon("workbench.action.toggleSidebarVisibility", "sidebar", sidebar, a.has_sidebar, mut p)
-    let left = menus.bar_width(p) + design.GAP_GROUP
+    let left = if a.is_native { design.PAD_ROW } else { menus.bar_width(p) + design.GAP_GROUP }
     let room = sidebar.x - design.GAP_GROUP - left
     if room < design.COMMAND_CENTER_MIN_WIDTH { return }
     let w = std.num.min(room, design.COMMAND_CENTER_WIDTH)
@@ -74,26 +76,49 @@ priv fn App.draw_title_bar(a: App, at: canvas.Rect, mut p: design.Painter) {
     a.command_target("workbench.action.showCommands", center, mut p)
 }
 
-priv fn App.draw_sidebar(a: App, areas: Areas, mut p: design.Painter) {
-    p.open(areas.view_title, p.palette.layer.side_bar)
-    p.view_title("Explorer")
-    p.open(areas.section, p.palette.layer.section_header)
-    p.section_header(if a.root.is_empty() { "No Folder Open" } else { documents.name_of(a.root) }, p.bounds())
-    p.open(areas.tree, p.palette.layer.side_bar)
-    if a.root.is_empty() {
-        p.empty("folder-open", "No folder is open", "Open a folder to see its files.")
-    } else {
-        a.tree.draw(a.has_focus && a.focus == .Tree && !a.has_layer(), { path => a.is_file_modified(path) }, mut p)
+priv fn App.draw_sash(a: App, at: canvas.Rect, is_pressed: bool, mut p: design.Painter) {
+    p.frame.open(at)
+    p.pane = at
+    let line = if at.w < at.h { canvas.Rect { x: (at.w - design.BORDER_WIDTH) / 2.0, w: design.BORDER_WIDTH, ..p.bounds() } } else { canvas.Rect { y: (at.h - design.BORDER_WIDTH) / 2.0, h: design.BORDER_WIDTH, ..p.bounds() } }
+    if is_pressed || a.pressed is .None && p.is_over(p.bounds()) { p.fill(p.bounds(), p.palette.accent.focus) } else { p.fill(line, p.palette.border.base) }
+}
+
+priv fn App.draw_drop(a: App, areas: Areas, mut p: design.Painter) {
+    let is_tab = a.tab_drag is .Some(drag) && drag.has_started
+    let target: Option<Target> = if a.tab_drag is .Some(drag) { drag.target } else if a.tree.is_dragging() && a.pointer is .Some(q) { a.drop_target(q.x, q.y) } else { .None }
+    if target is .Some(shown) && a.mark_of(shown, areas) is .Some(at) {
+        p.frame.open(at)
+        p.pane = at
+        p.drop_mark(p.bounds())
+    }
+    if is_tab && a.tab_drag is .Some(drag) { p.ghost(if drag.is_copy { "Copy ${a.title_of(drag.path)}" } else { a.title_of(drag.path) }) }
+}
+
+priv fn App.mark_of(a: App, target: Target, areas: Areas) -> Option<canvas.Rect> {
+    let id = match target {
+        .Strip { group, .. } => group
+        .Group { group, .. } => group
+    }
+    let g = areas.groups[areas.groups.find_index({ g => g.id == id })?]
+    match target {
+        .Strip { at, .. } => {
+            let places = a.tab_places(g, a.metrics)
+            let x = if at < places.len() { places[at].x } else if places.is_empty() { 0.0 } else { places[places.len() - 1].right() }
+            .Some(canvas.Rect { x: g.tabs.x + std.num.clamp(x, 0.0, g.tabs.w - design.INDICATOR_WIDTH * 2.0), w: design.INDICATOR_WIDTH * 2.0, ..g.tabs })
+        }
+        .Group { side, .. } => {
+            let room = canvas.Rect { y: g.tabs.bottom(), h: g.room.h - g.tabs.h, ..g.room }
+            .Some(match side {
+                .None => room
+                .Some(.Left) => canvas.Rect { w: room.w / 2.0, ..room }
+                .Some(.Right) => canvas.Rect { x: room.x + room.w / 2.0, w: room.w / 2.0, ..room }
+                .Some(.Up) => canvas.Rect { h: room.h / 2.0, ..room }
+                .Some(.Down) => canvas.Rect { y: room.y + room.h / 2.0, h: room.h / 2.0, ..room }
+            })
+        }
     }
 }
 
-priv fn App.draw_sash(a: App, at: canvas.Rect, mut p: design.Painter) {
-    p.frame.open(at)
-    p.pane = at
-    let is_hot = a.pressed == .Some(.Sash) || p.is_over(p.bounds())
-    if is_hot { p.fill(p.bounds(), p.palette.accent.focus) } else { p.fill(canvas.Rect { x: (at.w - design.BORDER_WIDTH) / 2.0, w: design.BORDER_WIDTH, ..p.bounds() }, p.palette.border.base) }
-}
-
-priv fn App.is_file_modified(a: App, path: str) -> bool {
+fn App.is_file_modified(a: App, path: str) -> bool {
     if a.file_of(path) is .Some(i) { a.files[i].editor.document.is_modified() } else { false }
 }

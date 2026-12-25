@@ -1,0 +1,46 @@
+namespace app
+
+const DETECT_LINES: u64 = 200
+const DETECT_MIN_SPACES: u64 = 2
+const DETECT_MAX_SPACES: u64 = 8
+const TAB: str = "\t"
+
+fn App.resolve_rules(mut a: App, i: u64) needs { std.sys.Fs } {
+    a.files[i].rules = a.rules_of(a.files[i].path)
+    a.files[i].editor.indent = a.indent_of(i)
+}
+
+fn App.rules_of(mut a: App, path: str) -> editorconfig.Properties needs { std.sys.Fs } {
+    if !is_on_disk(path) { return editorconfig.Properties {} }
+    let resolved = editorconfig.resolve(path)
+    for problem in resolved.problems { a.log.push(problem.message()) }
+    resolved.properties.clone()
+}
+
+fn App.resolve_all_rules(mut a: App) needs { std.sys.Fs } { for i in 0..a.files.len() { a.resolve_rules(i) } }
+
+priv fn App.indent_of(a: App, i: u64) -> str {
+    let rules = a.files[i].rules
+    let size = rules.indent_size ?? rules.tab_width ?? std.num.max(a.settings.int(settings.TAB_SIZE), 1).to_u64()
+    if rules.indent_style is .Some(style) { return if style == .Tab { TAB.clone() } else { " ".repeat(size) } }
+    if a.settings.bool(settings.DETECT_INDENTATION) && detect_indent(a.files[i].editor.document.buffer) is .Some(found) { return found }
+    if a.settings.bool(settings.INSERT_SPACES) { " ".repeat(size) } else { TAB.clone() }
+}
+
+priv fn detect_indent(buffer: text.Buffer) -> Option<str> {
+    for line in 0..std.num.min(buffer.line_count(), DETECT_LINES) {
+        let start = buffer.line_start(line)
+        let count = buffer.indent_len(line)
+        if count == 0 || start + count == buffer.line_end(line) { continue }
+        if buffer.byte(start) == '\t' { return .Some(TAB.clone()) }
+        if count >= DETECT_MIN_SPACES && count <= DETECT_MAX_SPACES { return .Some(" ".repeat(count)) }
+    }
+    .None
+}
+
+fn App.shaped_by(a: App, i: u64, move rules: editorconfig.Properties) -> Option<str> {
+    if rules.trim_trailing_whitespace is .None { rules.trim_trailing_whitespace = .Some(a.settings.bool(settings.TRIM_TRAILING)) }
+    if rules.insert_final_newline is .None { rules.insert_final_newline = .Some(a.settings.bool(settings.FINAL_NEWLINE)) }
+    let is_needed = rules.trim_trailing_whitespace == .Some(true) || rules.insert_final_newline == .Some(true) || rules.end_of_line.is_some()
+    if is_needed { .Some(editorconfig.apply_on_save(a.text_of(i), rules)) } else { .None }
+}

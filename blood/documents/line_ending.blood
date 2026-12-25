@@ -1,0 +1,21 @@
+namespace documents
+
+@derive(Copy, Eq, Show)
+pub enum LineEnding { Lf, CrLf }
+
+pub fn LineEnding.detect(content: str) -> LineEnding {
+    let at = content.find("\n") catch { std.NotFound { .. } => return .Lf }
+    if at > 0 && content.byte(at - 1) == '\r' { .CrLf } else { .Lf }
+}
+
+pub fn LineEnding.label(e: LineEnding) -> str {
+    match e {
+        .Lf => "LF"
+        .CrLf => "CRLF"
+    }
+}
+
+pub fn with_line_ending(content: str, to: LineEnding) -> str {
+    let lines = content.replace("\r\n", "\n")
+    if to == .CrLf { lines.replace("\n", "\r\n") } else { lines }
+}

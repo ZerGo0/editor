@@ -1,0 +1,44 @@
+namespace editorconfig.save_tests
+
+priv fn all(end: editorconfig.EndOfLine) -> editorconfig.Properties {
+    editorconfig.Properties { trim_trailing_whitespace: .Some(true), insert_final_newline: .Some(true), end_of_line: .Some(end) }
+}
+
+priv fn expect_saved(content: str, properties: editorconfig.Properties, want: str) needs { std.test.Asserts } {
+    let got = editorconfig.apply_on_save(content, properties)
+    std.r#test.assert_eq_str(content, got, want)
+}
+
+test "unset properties and clean text change nothing" {
+    expect_saved("a  \r\nb\n  ", editorconfig.Properties {}, "a  \r\nb\n  ")
+    expect_saved("a\nb\n", all(.Lf), "a\nb\n")
+}
+
+test "empty and whitespace-only text gets no newline" {
+    expect_saved("", all(.Crlf), "")
+    expect_saved("  \t", all(.Lf), "")
+    expect_saved("a\n   \n \t \n", all(.Lf), "a\n\n\n")
+    expect_saved("a\n   ", all(.Lf), "a\n")
+}
+
+test "adds the final newline in the file's ending" {
+    let final_only = editorconfig.Properties { insert_final_newline: .Some(true) }
+    expect_saved("a", final_only, "a\n")
+    expect_saved("a\r\nb", final_only, "a\r\nb\r\n")
+    expect_saved("a\nb\nc\r\nd", final_only, "a\nb\nc\r\nd\r\n")
+    expect_saved("a\r", final_only, "a\r")
+    expect_saved("a", all(.Crlf), "a\r\n")
+}
+
+test "converts line endings when the dominant one differs" {
+    expect_saved("a \r\nb\t\r\n", all(.Lf), "a\nb\n")
+    expect_saved("a\nb\n", all(.Cr), "a\rb\r")
+    expect_saved("a\r\nb\n", all(.Lf), "a\nb\n")
+    expect_saved("a\nb\nc\r\n", all(.Lf), "a\nb\nc\r\n")
+}
+
+test "trimming does not merge a CR with the next empty line" {
+    let trim_only = editorconfig.Properties { trim_trailing_whitespace: .Some(true) }
+    expect_saved("a\r \nb", trim_only, "a\r\r\nb")
+    expect_saved("é \u{a0}\nx", trim_only, "é \u{a0}\nx")
+}

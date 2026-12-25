@@ -4,14 +4,14 @@ fn App.context(a: App) -> Map<str, keymap.Value> {
     let context = keymap.default_context()
     let is_picking = a.picker is .Some(_)
     let is_editing = !is_picking && a.focus == .Page && a.active() is .Some(_)
-    let is_in_settings = !is_picking && a.focus == .Page && a.page == .Settings
+    let is_in_settings = !is_picking && a.focus == .Page && a.page() == .Settings
     let is_in_tree = !is_picking && a.focus == .Tree
     let flags: Vec<(str, bool)> = [
         ("textInputFocus", is_editing || is_picking || is_in_settings)
         ("inputFocus", is_editing || is_picking || is_in_settings)
         ("editorTextFocus", is_editing)
         ("editorFocus", is_editing)
-        ("editorIsOpen", a.page != .Empty)
+        ("editorIsOpen", a.page() != .Empty)
         ("inQuickOpen", is_picking)
         ("inSettingsEditor", is_in_settings)
         ("sideBarFocus", is_in_tree)

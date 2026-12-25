@@ -1,0 +1,87 @@
+namespace layout
+
+const TOUCH: f32 = 0.5
+
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub group: u64
+    pub at: canvas.Rect
+}
+
+@derive(Copy, Eq, Show)
+pub struct Edge {
+    pub split: u64
+    pub is_vertical: bool
+    pub room: canvas.Rect
+    pub position: f32
+}
+
+pub struct Places {
+    pub groups: Vec<Place> = []
+    pub edges: Vec<Edge> = []
+}
+
+pub fn Node.places(n: Node, room: canvas.Rect) -> Places {
+    let out = Places {}
+    n.place_in(room, mut out)
+    out
+}
+
+priv fn Node.place_in(n: Node, room: canvas.Rect, mut out: Places) {
+    match n {
+        .Leaf(group) => out.groups.push(Place { group, at: room })
+        .Split { is_vertical, percent, first, second } => {
+            let size = std.f32.round((if is_vertical { room.h } else { room.w }) * percent / FULL)
+            let position = size + (if is_vertical { room.y } else { room.x })
+            out.edges.push(Edge { split: out.edges.len(), is_vertical, room, position })
+            if is_vertical {
+                first.view().place_in(canvas.Rect { h: size, ..room }, mut out)
+                second.view().place_in(canvas.Rect { y: position, h: room.h - size, ..room }, mut out)
+            } else {
+                first.view().place_in(canvas.Rect { w: size, ..room }, mut out)
+                second.view().place_in(canvas.Rect { x: position, w: room.w - size, ..room }, mut out)
+            }
+        }
+    }
+}
+
+pub fn Edge.percent_at(e: Edge, x: f32, y: f32, min_width: f32, min_height: f32) -> f32 {
+    let (size, at, least) = if e.is_vertical { (e.room.h, y - e.room.y, min_height) } else { (e.room.w, x - e.room.x, min_width) }
+    if size <= 0.0 || size < 2.0 * least { return HALF }
+    std.num.clamp(at, least, size - least) * FULL / size
+}
+
+pub fn Places.of(p: Places, group: u64) -> Option<canvas.Rect> {
+    for place in p.groups { if place.group == group { return .Some(place.at) } }
+    .None
+}
+
+pub fn Places.neighbor(p: Places, group: u64, toward: Direction) -> Option<u64> {
+    let from = p.of(group)?
+    let best: Option<u64> = .None
+    let widest = TOUCH
+    for place in p.groups {
+        if place.group == group || !touches(from, place.at, toward) { continue }
+        let shared = shared_edge(from, place.at, toward)
+        if shared > widest {
+            best = .Some(place.group)
+            widest = shared
+        }
+    }
+    best
+}
+
+priv fn touches(from: canvas.Rect, to: canvas.Rect, toward: Direction) -> bool {
+    let gap = match toward {
+        .Left => to.right() - from.x
+        .Right => to.x - from.right()
+        .Up => to.bottom() - from.y
+        .Down => to.y - from.bottom()
+    }
+    gap < TOUCH && gap > 0.0 - TOUCH
+}
+
+priv fn shared_edge(from: canvas.Rect, to: canvas.Rect, toward: Direction) -> f32 {
+    if toward.is_vertical() { return std.num.min(from.right(), to.right()) - std.num.max(from.x, to.x) }
+    std.num.min(from.bottom(), to.bottom()) - std.num.max(from.y, to.y)
+}

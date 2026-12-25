@@ -68,7 +68,7 @@ priv fn Input.draw_row(input: Input, row: u64, at: canvas.Rect, starts_group: bo
         right -= w + design.GAP_CONTROL
         p.text(item.group, canvas.Rect { x: right, w: w + design.GAP_TIGHT, ..at }, faint, design.CAPTION)
     }
-    p.matched_text(item.label, found.found.positions, canvas.Rect { x, w: std.num.max(right - x - design.GAP_CONTROL, 0.0), ..at }, color, if is_selected { c.pick_selection_text } else { c.pick_highlight })
+    p.matched_text(item.label, found.found.positions, canvas.Rect { x, w: std.num.max(right - x - design.GAP_CONTROL, 0.0), ..at }, color, if is_selected { c.pick_highlight } else { c.highlight })
     if item.detail.is_empty() { return }
     let detail_x = x + p.width_of(item.label) + DETAIL_GAP
     p.text(item.detail, canvas.Rect { x: detail_x, w: std.num.max(right - detail_x - design.GAP_CONTROL, 0.0), ..at }, faint, design.LABEL)

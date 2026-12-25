@@ -1,0 +1,110 @@
+namespace history
+
+@derive(Copy)
+priv struct Position {
+    index: u64
+    entry: u64
+    time: std.time.Timestamp
+}
+
+pub fn Store.prune(store: Store, now: std.time.Timestamp) needs { std.sys.Fs } fails { Error } {
+    let indexes = load_all(store.dir)?
+    let dropped: Set<str> = Set.new()
+    drop_expired(indexes, store.limits, now, mut dropped)
+    let kept = drop_over_size(store.dir, indexes, store.limits.max_total_bytes, mut dropped)?
+    commit(store.dir, indexes, dropped)?
+    remove_unreferenced(store.dir, kept)?
+}
+
+pub fn Store.delete(store: Store, root: str, path: str, version: Version) needs { std.sys.Fs } fails { Error } {
+    let indexes = load_all(store.dir)?
+    let key = index_key(root)
+    let dropped: Set<str> = Set.new()
+    let kept: Set<str> = Set.new()
+    for i in 0..indexes.len() {
+        for j in 0..indexes[i].entries.len() {
+            let found = indexes[i].entries[j]
+            let is_match = indexes[i].key == key && found.path == path && found.version.hash == version.hash && found.version.time == version.time
+            if is_match { dropped.insert(position_id(i, j)) } else { kept.insert(found.version.hash.clone()) }
+        }
+    }
+    commit(store.dir, indexes, dropped)?
+    remove_unreferenced(store.dir, kept)?
+}
+
+pub fn Store.total_size(store: Store) -> u64 needs { std.sys.Fs } fails { Error } {
+    let counted: Set<str> = Set.new()
+    let total = 0u64
+    for index in load_all(store.dir)? {
+        for entry in index.entries {
+            if !counted.insert(entry.version.hash.clone()) { continue }
+            total += blob_size(store.dir, entry.version.hash)? ?? 0
+        }
+    }
+    total
+}
+
+priv fn position_id(index: u64, entry: u64) -> str { "$index:$entry" }
+
+priv fn drop_expired(indexes: Vec<Index>, limits: Limits, now: std.time.Timestamp, mut dropped: Set<str>) {
+    for i in 0..indexes.len() {
+        let newer: Map<str, u64> = Map.new()
+        let j = indexes[i].entries.len()
+        while j > 0 {
+            j -= 1
+            let entry = indexes[i].entries[j]
+            if !entry.version.label.is_empty() { continue }
+            let count = (newer.lookup(entry.path) ?? 0) + 1
+            newer.insert(entry.path.clone(), count)
+            let age = std.time.between(entry.version.time, now)
+            if age.ns > limits.max_age_secs * 1_000_000_000 || count > limits.max_versions_per_file { dropped.insert(position_id(i, j)) }
+        }
+    }
+}
+
+priv fn drop_over_size(dir: str, indexes: Vec<Index>, max_total: u64, mut dropped: Set<str>) -> Set<str> needs { std.sys.Fs } fails { Error } {
+    let sizes: Map<str, u64> = Map.new()
+    let uses: Map<str, u64> = Map.new()
+    let live: Vec<Position> = []
+    let total = 0u64
+    for i in 0..indexes.len() {
+        for j in 0..indexes[i].entries.len() {
+            if dropped.contains(position_id(i, j)) { continue }
+            let version = indexes[i].entries[j].version
+            if !sizes.contains(version.hash) {
+                let .Some(size) = blob_size(dir, version.hash)? else {
+                    dropped.insert(position_id(i, j))
+                    continue
+                }
+                sizes.insert(version.hash.clone(), size)
+                total += size
+            }
+            uses.insert(version.hash.clone(), (uses.lookup(version.hash) ?? 0) + 1)
+            live.push(Position { index: i, entry: j, time: version.time })
+        }
+    }
+    live.sort_by { a, b => std.Ord.cmp(a.time, b.time) }
+    for position in live {
+        if total <= max_total { break }
+        dropped.insert(position_id(position.index, position.entry))
+        let hash = indexes[position.index].entries[position.entry].version.hash
+        let left = (uses.lookup(hash) ?? 1) - 1
+        uses.insert(hash.clone(), left)
+        if left == 0 { total -= sizes.lookup(hash) ?? 0 }
+    }
+    let kept: Set<str> = Set.new()
+    uses.for_each { hash, count =>
+        if count > 0 { let _ = kept.insert(hash.clone()) }
+    }
+    kept
+}
+
+priv fn commit(dir: str, indexes: Vec<Index>, dropped: Set<str>) needs { std.sys.Fs } fails { Error } {
+    for i in 0..indexes.len() {
+        let kept: Vec<Entry> = []
+        for j in 0..indexes[i].entries.len() {
+            if !dropped.contains(position_id(i, j)) { kept.push(indexes[i].entries[j].clone()) }
+        }
+        if kept.len() < indexes[i].entries.len() { rewrite_index(dir, indexes[i].key, kept)? }
+    }
+}

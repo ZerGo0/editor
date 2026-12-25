@@ -1,0 +1,32 @@
+namespace fileops.question_tests
+
+const SILENT: str = "You can restore these files from the Trash."
+
+fn asked(request: fileops.DeleteRequest) -> (str, str) {
+    let .Some(question) = request.question() else { return ("", "") }
+    (question.message.clone(), question.detail.clone())
+}
+
+test "the delete question names what goes" {
+    assert asked(fileops.DeleteRequest { paths: ["/r/a.txt"] }) == ("Are you sure you want to delete 'a.txt'?", "You can restore this file from the Trash.")
+    assert asked(fileops.DeleteRequest { paths: ["/r/src"], folders: 1, uses_trash: false }) == ("Are you sure you want to permanently delete 'src' and its contents?", "This action is irreversible!")
+    assert asked(fileops.DeleteRequest { paths: ["/r/a.txt", "/r/src"], folders: 1 }) == ("Are you sure you want to delete the following 2 files/directories and their contents?", "a.txt\nsrc\n\n$SILENT")
+    assert asked(fileops.DeleteRequest { paths: ["/r/x", "/r/y"], folders: 2 }) == ("Are you sure you want to delete the following 2 directories and their contents?", "x\ny\n\n$SILENT")
+    let many = fileops.DeleteRequest { paths: ["/r/f$i.txt" for i in 0..12], uses_trash: false }
+    assert asked(many) == ("Are you sure you want to permanently delete the following 12 files?", "f0.txt\nf1.txt\nf2.txt\nf3.txt\nf4.txt\nf5.txt\nf6.txt\nf7.txt\nf8.txt\nf9.txt\n...2 additional files not shown\n\nThis action is irreversible!")
+}
+
+test "unsaved changes ask also when the question is off" {
+    assert fileops.DeleteRequest { paths: ["/r/a.txt"], must_confirm: false }.question() is .None
+    assert asked(fileops.DeleteRequest { paths: ["/r/a.txt"], modified: 1, must_confirm: false }).0 == "You are deleting a.txt with unsaved changes. Do you want to continue?"
+    assert asked(fileops.DeleteRequest { paths: ["/r/src"], folders: 1, modified: 2 }).0 == "You are deleting a folder src with unsaved changes in 2 files. Do you want to continue?"
+    assert asked(fileops.DeleteRequest { paths: ["/r/src"], folders: 1, modified: 1 }).0 == "You are deleting a folder src with unsaved changes in 1 file. Do you want to continue?"
+    assert asked(fileops.DeleteRequest { paths: ["/r/a", "/r/b"], modified: 1 }).0 == "You are deleting files with unsaved changes. Do you want to continue?"
+}
+
+test "only a move to the trash can turn the question off" {
+    let to_trash = fileops.DeleteRequest { paths: ["/r/a.txt"] }.question()
+    let forever = fileops.DeleteRequest { paths: ["/r/a.txt"], uses_trash: false }.question()
+    assert to_trash is .Some(q) && q.can_silence && q.button == "Move to Trash"
+    assert forever is .Some(q) && !q.can_silence && q.button == "Delete"
+}

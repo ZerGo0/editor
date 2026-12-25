@@ -1,0 +1,50 @@
+namespace backup
+
+@derive(Eq, Show)
+pub struct Meta {
+    pub path: str
+    pub language: str = ""
+    pub disk_size: u64 = 0
+    pub disk_modified: Option<std.time.Timestamp> = .None
+    pub size: u64 = 0
+    pub encoding: Option<documents.Encoding> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Record {
+    path: str
+    @std.Json(omit_empty: true) language: str = ""
+    @std.Json(omit_empty: true) disk_size: Option<u64> = .None
+    @std.Json(omit_empty: true) disk_mod_time: Option<str> = .None
+    size: u64
+    @std.Json(omit_empty: true) encoding: Option<documents.Encoding> = .None
+}
+
+priv fn json_of(meta: Meta) -> str {
+    std.json.encode(Record {
+        path: meta.path.clone()
+        language: meta.language.clone()
+        disk_size: if meta.disk_size == 0 { .None } else { .Some(meta.disk_size) }
+        disk_mod_time: if meta.disk_modified is .Some(at) { .Some(std.time.format_rfc3339(at)) } else { .None }
+        size: meta.size
+        encoding: meta.encoding
+    })
+}
+
+priv fn meta_of(json: str) -> Option<Meta> {
+    let record = std.json.decode<Record>(json) catch { std.json.Bad { .. } => return .None }
+    if record.path.is_empty() { return .None }
+    let disk_modified: Option<std.time.Timestamp> = .None
+    if record.disk_mod_time is .Some(text) {
+        disk_modified = .Some(std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return .None })
+    }
+    .Some(Meta {
+        path: record.path.clone()
+        language: record.language.clone()
+        disk_size: record.disk_size ?? 0
+        disk_modified
+        size: record.size
+        encoding: record.encoding
+    })
+}

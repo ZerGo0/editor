@@ -1,0 +1,35 @@
+namespace history.format_tests
+
+priv fn at(text: str) -> std.time.Timestamp fails { std.Malformed } { std.time.parse_rfc3339(text)? }
+
+priv fn expect_ago(secs: i64, want: str) needs { std.test.Asserts } fails { std.Malformed, std.Overflow } {
+    let now = at("2026-05-20T12:00:00Z")?
+    let got = history.relative_time(now, std.time.add(now, std.time.seconds(0 - secs))?)
+    std.r#test.assert_eq_str("$secs", got, want)
+}
+
+test "relative times" {
+    expect_ago(10, "just now")?
+    expect_ago(-10, "just now")?
+    expect_ago(45, "1 minute ago")?
+    expect_ago(60, "1 minute ago")?
+    expect_ago(300, "5 minutes ago")?
+    expect_ago(3 * 3600, "3 hours ago")?
+    expect_ago(30 * 3600, "1 day ago")?
+    expect_ago(3 * 86400, "3 days ago")?
+    expect_ago(15 * 86400, "2 weeks ago")?
+}
+
+test "sizes" {
+    assert history.format_size(0) == "0 B"
+    assert history.format_size(1023) == "1023 B"
+    assert history.format_size(1536) == "1.5 KB"
+    assert history.format_size(1280) == "1.2 KB"
+    assert history.format_size(3 * 1024 * 1024) == "3.0 MB"
+}
+
+test "absolute time shows the year only when it differs" {
+    let now = std.time.utc(at("2026-05-20T12:00:00Z")?)
+    assert history.absolute_time(now, std.time.utc(at("2026-03-05T09:07:00Z")?)) == "Mar 5, 09:07"
+    assert history.absolute_time(now, std.time.utc(at("2024-05-20T12:00:00Z")?)) == "May 20 2024, 12:00"
+}

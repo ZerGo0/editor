@@ -1,0 +1,55 @@
+namespace app
+
+fn App.choose(mut a: App, list: str, index: u64, click: Click, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    match list {
+        _ if list == RECENT => a.switch_folder(a.session.state.recent[index].clone())
+        _ if list == ANSWERS => if a.dialog is .Some(dialog) { a.answer(dialog.buttons[index].act.clone(), mut requests) }
+        _ if list == quick.ROWS => a.accept(index, mut requests)
+        _ if list == quick.FIELD => if a.take_picker() is .Some(taken) {
+            let picker = taken
+            picker.input.click_field(click.x, a.metrics)
+            a.picker = .Some(move picker)
+        }
+        _ if list == menus.TITLES => a.menu = if a.menu is .Some(open) && open.menu == .Some(index) { .None } else { .Some(a.menu_at(index)) }
+        _ if list == menus.OUTSIDE => a.menu = .None
+        _ if list == menus.ENTRIES => a.choose_entry(index, mut requests)
+        _ if list == explorer.NAME_FIELD => a.tree.click_name(click.x, a.areas(a.metrics).tree, a.metrics)
+        _ if list == explorer.FIND_FIELD => {
+            a.focus = .Tree
+            a.tree.click_find(click.x, a.areas(a.metrics).tree, a.metrics)
+        }
+        _ if list == explorer.FIND_CLOSE => a.tree.close_find()
+        _ => a.choose_in_settings(list, index, click)
+    }
+}
+
+fn App.choose_entry(mut a: App, index: u64, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let .Some(open) = a.menu else { return }
+    let .Some(id) = open.id_at(index) else { return }
+    let is_context = open.menu is .None
+    a.menu = .None
+    if is_context { let _ = a.run(id, mut requests) } else { a.run_chosen(id, mut requests) }
+}
+
+fn App.run_chosen(mut a: App, id: str, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if editor.has_command(id) && tree_id_for(id).is_empty() && !a.tree.has_text_focus() && a.picker is .None { a.focus = .Page }
+    let _ = a.run(id, mut requests)
+}
+
+priv fn App.choose_in_settings(mut a: App, list: str, index: u64, click: Click) needs { std.sys.Fs, std.sys.Clock } {
+    let areas = a.areas(a.metrics)
+    let .Some(g) = areas.group_at(click.x, click.y) else { return }
+    a.focus_group(areas.groups[g].id)
+    let .Some(view) = a.take_preferences() else { return }
+    let change: Option<preferences.Change> = .None
+    match list {
+        _ if list == preferences.CONTROLS => change = view.choose(index, a.settings)
+        _ if list == preferences.RESETS => change = view.reset(index, a.settings)
+        _ if list == preferences.NAVIGATION => view.set_category(index)
+        _ if list == preferences.SCOPES => view.set_scope(index)
+        _ if list == preferences.SEARCH => view.click_search(click.x - areas.groups[g].editor.at.x, a.metrics)
+        _ => {}
+    }
+    a.preferences = .Some(move view)
+    a.apply_change(move change)
+}

@@ -1,0 +1,47 @@
+namespace documents
+
+@derive(Eq, Show)
+pub enum LoadError {
+    Binary
+    NotUtf8
+    NotAFile
+    Io(std.sys.IoError)
+}
+
+@derive(Eq, Show)
+pub enum SaveError {
+    ChangedOnDisk
+    Missing
+    Exists
+    ReadOnly
+    NotAFile
+    NotUtf8
+    Unconfirmed(Stamp)
+    Io(std.sys.IoError)
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Binary => "The file is binary"
+        .NotUtf8 => "The file is not UTF-8 text"
+        .NotAFile => "It is not a regular file"
+        .Io(cause) => io_message(cause)
+    }
+}
+
+pub fn SaveError.message(e: SaveError) -> str {
+    match e {
+        .ChangedOnDisk => "The file changed on disk"
+        .Missing => "The file was deleted from disk"
+        .Exists => "A file with this name already exists"
+        .ReadOnly => "The file is read-only"
+        .NotAFile => "It is not a regular file"
+        .NotUtf8 => "The text is not valid UTF-8"
+        .Unconfirmed(_) => "The file is written, but the disk did not confirm it. Save it again"
+        .Io(cause) => if cause.kind == .NotFound { "The folder does not exist" } else { io_message(cause) }
+    }
+}
+
+pub fn io_message(e: std.sys.IoError) -> str {
+    if e.kind == (.Other { code: std.os.ENOSPC }) { "The disk is full" } else { e.kind.message() }
+}

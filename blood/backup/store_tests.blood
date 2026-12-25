@@ -1,0 +1,117 @@
+namespace backup.store_tests
+
+test "a backup is the same after the store opens again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        let meta = backup.Meta {
+            path: "/p/a.go"
+            language: "Go"
+            disk_size: 3
+            disk_modified: .Some(std.time.parse_rfc3339("2026-01-02T03:04:05.123456789Z")?)
+            encoding: .Some(.Utf16Le)
+        }
+        store.write(meta, std.bytes.of_str("draft é"))?
+        backup.support_tests.write(mut store, "untitled:1", "notes")?
+        let again = backup.Store.open(dir.path())
+        assert again.problems.is_empty()
+        let read = again.read("/p/a.go")?
+        assert read.content == "draft é"
+        assert read.meta == backup.Meta { size: 8, ..meta }
+        assert [m.path.clone() for m in again.entries()] == ["/p/a.go", "untitled:1"]
+        assert again.read("untitled:1")?.meta == backup.Meta { path: "untitled:1", size: 5 }
+        assert backup.support_tests.read_error(again, "/other") == .Some(.NotFound)
+    }
+}
+
+test "a store that Go wrote opens, and the files have the names and format of Go" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let name = "8a5edab282632443219e051e4ade2d1d"
+        let json = r#"{"path":"/","language":"Go","diskSize":3,"diskModTime":"2026-01-02T04:04:05.5+01:00","size":5}"#
+        backup.support_tests.put(dir.join("$name.json")?, json)?
+        backup.support_tests.put(dir.join("$name.txt")?, "draft")?
+        let store = backup.Store.open(dir.path())
+        assert store.problems.is_empty()
+        let read = store.read("/")?
+        assert read.content == "draft"
+        assert read.meta.disk_modified == .Some(std.time.parse_rfc3339("2026-01-02T03:04:05.5Z")?)
+        store.write(read.meta, std.bytes.of_str("again"))?
+        assert std.sys.Fs.read_text(dir.join("$name.json")?)? == json.replace("04:04:05.5+01:00", "03:04:05.5Z")
+        backup.support_tests.write(mut store, "/", "x")?
+        assert std.sys.Fs.read_text(dir.join("$name.json")?)? == r#"{"path":"/","size":1}"#
+    }
+}
+
+test "a newer backup replaces the old one, and delete removes both files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/a", "old")?
+        backup.support_tests.write(mut store, "/a", "newer")?
+        assert store.read("/a")?.content == "newer"
+        assert backup.support_tests.names_in(dir.path())?.len() == 2
+        store.delete("/a")?
+        assert !store.has("/a")
+        assert backup.support_tests.names_in(dir.path())?.is_empty()
+        store.delete("/a")?
+        backup.support_tests.write(mut store, "/a", "again")?
+        assert store.has("/a")
+    }
+}
+
+test "the size limit counts all backups, and a replaced one only once" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        store.limit = 10
+        backup.support_tests.write(mut store, "/a", "123456")?
+        assert backup.support_tests.write_error(mut store, "/b", "12345") == .Some(.TooLarge)
+        assert !store.has("/b")
+        backup.support_tests.write(mut store, "/a", "1234567890")?
+        assert backup.support_tests.write_error(mut store, "/a", "12345678901") == .Some(.TooLarge)
+        assert store.read("/a")?.content == "1234567890"
+        assert backup.support_tests.write_error(mut store, "", "x") == .Some(.NoPath)
+    }
+}
+
+test "a missing store folder is created with private permissions" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.join("backups/project")?
+        let store = backup.Store.open(folder)
+        assert store.problems.is_empty() && store.entries().is_empty()
+        backup.support_tests.write(mut store, "/a", "draft")?
+        assert std.sys.Fs.stat(dir.join("backups")?)?.mode & 0o777 == 0o700
+        assert std.sys.Fs.stat(folder)?.mode & 0o777 == 0o700
+        for name in backup.support_tests.names_in(folder)? {
+            assert std.sys.Fs.stat(std.path.join(folder, name))?.mode & 0o777 == 0o600
+        }
+    }
+}
+
+test "a store folder that cannot be used is reported" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let locked = dir.join("locked")?
+        std.sys.Fs.create_dir_mode(locked, 0o500)?
+        let store = backup.Store.open(locked)
+        assert backup.support_tests.write_error(mut store, "/a", "draft") is .Some(.Io(e)) && e.kind == .Denied
+        assert !store.has("/a")
+        let hidden = dir.join("hidden")?
+        std.sys.Fs.create_dir_mode(hidden, 0o300)?
+        assert backup.Store.open(hidden).problems.len() == 1
+        let file = dir.join("file")?
+        backup.support_tests.put(file, "x")?
+        let blocked = backup.Store.open(file)
+        assert blocked.problems.len() == 1
+        assert backup.support_tests.write_error(mut blocked, "/a", "draft") is .Some(.Io(_))
+        assert std.sys.Fs.read_text(file)? == "x"
+    }
+}

@@ -1,0 +1,18 @@
+namespace explorer
+
+pub struct Clipboard {
+    pub paths: Vec<str>
+    pub is_cut: bool
+}
+
+pub fn Tree.set_clipboard(mut t: Tree, paths: [str], is_cut: bool) { t.clipboard = if paths.is_empty() { .None } else { .Some(Clipboard { paths: paths.to_vec(), is_cut }) } }
+
+pub fn Tree.has_clipboard(t: Tree) -> bool { t.clipboard is .Some(_) }
+
+pub fn Tree.take_clipboard(mut t: Tree) -> Option<Clipboard> {
+    let taken = t.clipboard.clone()?
+    if taken.is_cut { t.clipboard = .None }
+    .Some(taken)
+}
+
+fn Tree.is_cut(t: Tree, path: str) -> bool { t.clipboard is .Some(c) && c.is_cut && c.paths.contains(path) }

@@ -1,0 +1,182 @@
+namespace documents.save_tests
+
+test "a saved file is the same as the text, and can be saved again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "one\r\ntwo é\n")?
+        let loaded = documents.load(path)?
+        let first = documents.support_tests.save_text(path, "first\n", .Some(loaded.stamp), false)?
+        assert documents.disk_state(path, first) == .Same
+        let second = documents.support_tests.save_text(path, "second é\r\n", .Some(first), false)?
+        assert documents.load(path)?.stamp == second
+        assert std.sys.Fs.read_text(path)? == "second é\r\n"
+        assert documents.support_tests.names_in(dir.path())? == "a.go"
+    }
+}
+
+test "a file that changed on disk is replaced only on request" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "old")?
+        let stamp = documents.load(path)?.stamp
+        documents.support_tests.put(path, "from another program")?
+        assert documents.support_tests.save_error(path, "mine", .Some(stamp)) == .Some(.ChangedOnDisk)
+        assert std.sys.Fs.read_text(path)? == "from another program"
+        let _ = documents.support_tests.save_text(path, "mine", .Some(stamp), true)?
+        assert std.sys.Fs.read_text(path)? == "mine"
+    }
+}
+
+test "a file with the same size and another time counts as changed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "old")?
+        let stamp = documents.load(path)?.stamp
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: stamp.modified.ns + 1 } })?
+        assert documents.support_tests.save_error(path, "new", .Some(stamp)) == .Some(.ChangedOnDisk)
+    }
+}
+
+test "a change or a delete during the save is found before the file is replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "old")?
+        let stamp = documents.load(path)?.stamp
+        provide { documents.faults_tests.ChangeDuringSave(path, "from another program") } {
+            assert documents.support_tests.save_error(path, "mine", .Some(stamp)) == .Some(.ChangedOnDisk)
+        }
+        assert std.sys.Fs.read_text(path)? == "from another program"
+        let changed = documents.load(path)?.stamp
+        provide { documents.faults_tests.DeleteDuringSave(path) } {
+            assert documents.support_tests.save_error(path, "mine", .Some(changed)) == .Some(.Missing)
+        }
+        assert documents.support_tests.names_in(dir.path())? == ""
+        provide { documents.faults_tests.ChangeDuringSave(path, "a new file") } {
+            assert documents.support_tests.save_error(path, "mine", .None) == .Some(.Exists)
+        }
+        assert std.sys.Fs.read_text(path)? == "a new file"
+        assert documents.support_tests.names_in(dir.path())? == "a.go"
+    }
+}
+
+test "a new file is not written over one that exists" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("new.go")?
+        let stamp = documents.support_tests.save_text(path, "first", .None, false)?
+        assert documents.support_tests.mode_of(path)? == 0o644
+        assert documents.disk_state(path, stamp) == .Same
+        assert documents.support_tests.save_error(path, "second", .None) == .Some(.Exists)
+        assert std.sys.Fs.read_text(path)? == "first"
+        let _ = documents.support_tests.save_text(path, "second", .None, true)?
+        assert std.sys.Fs.read_text(path)? == "second"
+    }
+}
+
+test "a deleted file is reported, and created again only on request" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("gone.go")?
+        documents.support_tests.put(path, "old")?
+        let stamp = documents.load(path)?.stamp
+        std.sys.Fs.remove(path)?
+        assert documents.disk_state(path, stamp) == .Missing
+        assert documents.support_tests.save_error(path, "new", .Some(stamp)) == .Some(.Missing)
+        assert documents.support_tests.names_in(dir.path())? == ""
+        let _ = documents.support_tests.save_text(path, "new", .Some(stamp), true)?
+        assert std.sys.Fs.read_text(path)? == "new"
+        assert documents.support_tests.mode_of(path)? == 0o644
+    }
+}
+
+test "a missing folder is explained" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let error = documents.support_tests.save_error(dir.join("missing/a.go")?, "new", .None)
+        assert error is .Some(e) && e.message() == "The folder does not exist"
+    }
+}
+
+test "a link stays a link after a save" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        std.sys.Fs.create_dir(dir.join("real")?)?
+        let target = dir.join("real/target.go")?
+        let link = dir.join("link.go")?
+        documents.support_tests.put_with_mode(target, "old", 0o640)?
+        std.sys.Fs.symlink("real/target.go", link)?
+        let stamp = documents.load(link)?.stamp
+        let _ = documents.support_tests.save_text(link, "new", .Some(stamp), false)?
+        assert std.sys.Fs.read_text(target)? == "new"
+        assert std.sys.Fs.read_link(link)? == "real/target.go"
+        assert documents.support_tests.mode_of(target)? == 0o640
+    }
+}
+
+test "a link without a target counts as deleted, and a forced save creates the target" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let target = dir.join("target.go")?
+        let link = dir.join("link.go")?
+        documents.support_tests.put(target, "old")?
+        std.sys.Fs.symlink(target, link)?
+        let stamp = documents.load(link)?.stamp
+        std.sys.Fs.remove(target)?
+        assert documents.disk_state(link, stamp) == .Missing
+        assert documents.support_tests.save_error(link, "new", .Some(stamp)) == .Some(.Missing)
+        let _ = documents.support_tests.save_text(link, "new", .Some(stamp), true)?
+        assert std.sys.Fs.read_text(target)? == "new"
+        assert std.sys.Fs.read_link(link)? == target
+    }
+}
+
+test "a save keeps the permission bits, also those that umask removes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for mode in [0o755u32, 0o600u32, 0o666u32, 0o777u32] {
+            let path = dir.join("$mode.sh")?
+            documents.support_tests.put_with_mode(path, "old", mode)?
+            let stamp = documents.load(path)?.stamp
+            let _ = documents.support_tests.save_text(path, "new", .Some(stamp), false)?
+            assert documents.support_tests.mode_of(path)?.to_u32() == mode
+        }
+    }
+}
+
+test "a read-only file is locked and never replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put_with_mode(path, "old", 0o444)?
+        let loaded = documents.load(path)?
+        assert loaded.is_locked
+        assert documents.support_tests.save_error(path, "new", .Some(loaded.stamp)) == .Some(.ReadOnly)
+        assert documents.support_tests.save_error(path, "new", .Some(loaded.stamp), true) == .Some(.ReadOnly)
+        assert std.sys.Fs.read_text(path)? == "old"
+        assert documents.support_tests.mode_of(path)? == 0o444
+    }
+}
+
+test "only a regular file is replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        assert documents.support_tests.save_error(dir.path(), "new", .None, true) == .Some(.NotAFile)
+        assert documents.support_tests.save_error("/dev/null", "new", .None, true) == .Some(.NotAFile)
+    }
+}

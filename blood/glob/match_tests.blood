@@ -1,0 +1,58 @@
+namespace glob.match_tests
+
+fn wrong(cases: Vec<(str, str, bool)>) -> Vec<str> { ["$pattern $name" for (pattern, name, wanted) in cases if glob.matches(pattern, name) != wanted] }
+
+test "patterns follow the Go rules" {
+    let cases: Vec<(str, str, bool)> = [
+        ("**/.git", ".git", true)
+        ("**/.git", "sub/.git", true)
+        ("**/.git", "sub/.gitignore", false)
+        ("**/node_modules", "a/b/node_modules", true)
+        ("*.log", "logs/app.log", true)
+        ("*.log", "app.txt", false)
+        ("build", "build", true)
+        ("build", "src/build", true)
+        ("/build/", "build", true)
+        ("src/*.go", "src/main.go", true)
+        ("src/*.go", "src/sub/main.go", false)
+        ("src/**/*.go", "src/main.go", true)
+        ("src/**/*.go", "src/a/b/main.go", true)
+        ("src/**", "src/a/b", true)
+        ("src/**", "src", true)
+        ("src/**", "other/a", false)
+        ("**/a/**/b", "x/a/y/z/b", true)
+        ("**/a/**/b", "x/a/y/z/c", false)
+    ]
+    assert wrong(cases).is_empty()
+}
+
+test "names use stars, classes and escapes" {
+    let cases: Vec<(str, str, bool)> = [
+        ("*a*b", "xaybzb", true)
+        ("*a*b", "xaybz", false)
+        ("*", "", true)
+        ("", "", true)
+        ("", "a", false)
+        ("?.go", "é.go", true)
+        ("?.go", ".go", false)
+        ("[a-c]x", "bx", true)
+        ("[^a-c]x", "bx", false)
+        ("[^a-c]x", "dx", true)
+        ("[é-ü]", "ö", true)
+        ("[\\]]", "]", true)
+        ("\\*", "*", true)
+        ("\\*", "a", false)
+    ]
+    assert wrong(cases).is_empty()
+}
+
+test "a broken pattern matches nothing" {
+    for pattern in ["[", "[]a]", "[a", "[a-", "[-a]", "a\\"] {
+        for name in ["", "a", "[", "]", "-", "a\\"] { assert !glob.matches(pattern, name) }
+    }
+}
+
+test "one matching pattern is enough" {
+    assert glob.matches_any(["*.tmp", "**/.git"], "x/.git")
+    assert !glob.matches_any([], "x")
+}

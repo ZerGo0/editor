@@ -1,0 +1,33 @@
+namespace explorer
+
+const MAX_IGNORED: u64 = 200000
+
+pub struct Ignored {
+    priv files: Set<str> = Set.new()
+    priv folders: Set<str> = Set.new()
+}
+
+pub fn Ignored.parse(output: str) -> Ignored {
+    let ignored = Ignored {}
+    for entry in output.split("\0") {
+        if ignored.files.len() + ignored.folders.len() >= MAX_IGNORED { break }
+        if entry.is_empty() || entry.starts_with("../") || std.path.is_abs(entry) { continue }
+        let path = std.path.normalize(entry)
+        let _ = if entry.ends_with("/") { ignored.folders.insert(path) } else { ignored.files.insert(path) }
+    }
+    ignored
+}
+
+pub fn Ignored.has(ignored: Ignored, path: str) -> bool {
+    if ignored.files.contains(path) || ignored.folders.contains(path) { return true }
+    let folder: view str = path
+    while std.path.parent_view(folder) is .Some(above) {
+        if ignored.folders.contains(above) { return true }
+        folder = above
+    }
+    false
+}
+
+pub fn Tree.set_ignored(mut t: Tree, move ignored: Ignored) { t.ignored = move ignored }
+
+pub fn Tree.is_ignored(t: Tree, path: str) -> bool { path != t.root && t.ignored.has(relative_to(path, t.root)) }

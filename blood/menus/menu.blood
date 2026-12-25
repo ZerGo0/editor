@@ -7,13 +7,20 @@ pub const OUTSIDE: str = "menu-outside"
 pub struct Command {
     pub title: str
     pub keys: str
+    pub shortcut: Option<Shortcut> = .None
     pub is_disabled: bool = false
     pub is_checked: bool = false
 }
 
+pub struct Choice {
+    pub id: str
+    pub label: str = ""
+}
+
 pub struct Open {
-    pub menu: u64
+    pub menu: Option<u64> = .None
     pub chosen: Option<u64> = .None
+    at: canvas.Point = canvas.Point { x: 0.0, y: 0.0 }
     ids: Vec<str> = []
     entries: Vec<design.MenuEntry> = []
 }
@@ -21,19 +28,24 @@ pub struct Open {
 pub fn count() -> u64 { MENUS.len() }
 
 pub fn Open.new(menu: u64, find: |str| -> Option<Command>) -> Open {
-    let open = Open { menu }
+    Open { menu: .Some(menu), ..Open.of([Choice { id: line.id.clone(), label: line.label.clone() } for line in LINES if line.menu == menu], find) }
+}
+
+pub fn Open.context(choices: [Choice], at: canvas.Point, find: |str| -> Option<Command>) -> Open { Open { at, ..Open.of(choices, find) } }
+
+priv fn Open.of(choices: [Choice], find: |str| -> Option<Command>) -> Open {
+    let open = Open {}
     let is_separated = false
-    for line in LINES {
-        if line.menu != menu { continue }
-        if line.id.is_empty() {
+    for choice in choices {
+        if choice.id.is_empty() {
             is_separated = !open.entries.is_empty()
             continue
         }
-        let .Some(command) = find(line.id) else { continue }
+        let .Some(command) = find(choice.id) else { continue }
         if is_separated { open.push("", .Separator) }
         is_separated = false
-        let label = if line.label.is_empty() { command.title.clone() } else { line.label.clone() }
-        open.push(line.id, .Item { label, keys: command.keys.clone(), is_checked: command.is_checked, is_disabled: command.is_disabled })
+        let label = if choice.label.is_empty() { command.title.clone() } else { choice.label.clone() }
+        open.push(choice.id, .Item { label, keys: command.keys.clone(), is_checked: command.is_checked, is_disabled: command.is_disabled })
     }
     open
 }
@@ -42,6 +54,8 @@ priv fn Open.push(mut open: Open, id: str, move entry: design.MenuEntry) {
     open.ids.push(id.clone())
     open.entries.push(entry)
 }
+
+pub fn Open.is_empty(open: Open) -> bool { open.entries.is_empty() }
 
 pub fn Open.id_at(open: Open, i: u64) -> Option<str> {
     if i < open.entries.len() && open.entries[i].is_choosable() { .Some(open.ids[i].clone()) } else { .None }
@@ -71,9 +85,17 @@ pub fn draw_bar(open: Option<u64>, mut p: design.Painter) {
 pub fn Open.draw(open: Open, mut p: design.Painter) {
     p.open(canvas.Rect { x: 0.0, y: 0.0, w: p.metrics.width, h: p.metrics.height }, design.TRANSPARENT)
     p.item(p.bounds(), OUTSIDE, 0)
-    draw_bar(.Some(open.menu), mut p)
-    let title = title_at(open.menu, p)
-    p.menu(open.entries, open.chosen, title.x, title.bottom() + design.OFFSET_POPOVER)
+    let at = open.place(p)
+    if open.menu is .Some(menu) { draw_bar(.Some(menu), mut p) }
+    p.menu(open.entries, open.chosen, at.x, at.y)
     let rows = design.menu_rows(open.entries)
     for i in 0..rows.len() { p.item(rows[i], ENTRIES, i) }
+}
+
+priv fn Open.place(open: Open, p: design.Painter) -> canvas.Point {
+    if open.menu is .Some(menu) {
+        let title = title_at(menu, p)
+        return canvas.Point { x: title.x, y: title.bottom() + design.OFFSET_POPOVER }
+    }
+    canvas.Point { x: std.num.max(std.num.min(open.at.x, p.metrics.width - design.MENU_WIDTH), 0.0), y: std.num.max(std.num.min(open.at.y, p.metrics.height - design.menu_height(open.entries)), 0.0) }
 }

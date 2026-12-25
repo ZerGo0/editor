@@ -1,0 +1,84 @@
+namespace app
+
+pub fn App.run(mut a: App, id: str, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let .Some(plan) = a.registry.plan(id) else { return false }
+    for missing in plan.unknown { a.log.push("The command $missing does not exist.") }
+    for step in plan.ids { if a.is_enabled(step) { a.run_one(step, mut requests) } }
+    true
+}
+
+priv fn App.run_one(mut a: App, id: str, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    match id {
+        "workbench.action.showCommands" | "workbench.action.findAction" => a.pick(.Commands)
+        "workbench.action.selectTheme" => a.pick(.Themes)
+        "workbench.action.showAllEditors" => a.pick(.Editors)
+        "workbench.action.showRecentFiles" => a.pick(.RecentFiles)
+        "workbench.action.openRecent" => a.pick(.RecentFolders)
+        "workbench.action.gotoLine" => a.pick(.Line)
+        "workbench.action.openSettings" | "settings.action.search" => a.open_settings(.User)
+        "workbench.action.openFolderSettings" => a.open_settings(.Folder)
+        "workbench.action.importVSCodeKeybindings" => a.import_keybindings()
+        "workbench.action.quit" | "workbench.action.closeWindow" => a.ask_quit(mut requests)
+        "workbench.action.toggleSidebarVisibility" => a.show_sidebar(!a.has_sidebar)
+        "workbench.action.closeSidebar" => a.show_sidebar(false)
+        "workbench.explorer.openEditorsView.toggle" => a.has_open_editors = !a.has_open_editors
+        "workbench.view.explorer" | "workbench.action.focusSideBar" => {
+            a.has_sidebar = true
+            a.focus = .Tree
+        }
+        "workbench.action.zoomIn" => a.change_zoom(1)
+        "workbench.action.zoomOut" => a.change_zoom(-1)
+        "workbench.action.zoomReset" => a.change_zoom(0)
+        "notifications.hideToasts" => a.notice = .None
+        _ => if !a.run_on_files(id, mut requests) && !a.run_on_tabs(id) && !a.run_in_tree(id) { let _ = a.run_in_field(id, mut requests) }
+    }
+}
+
+fn App.run_in_field(mut a: App, id: str, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if a.take_picker() is .Some(taken) {
+        let picker = taken
+        let before = picker.input.query()
+        let is_done = picker.input.field.run(id, mut requests)
+        if picker.input.query() != before { a.query_changed(mut picker) }
+        a.picker = .Some(move picker)
+        return is_done
+    }
+    if a.focus == .Tree { return a.tree.run(id, mut requests) || a.run_in_tree(tree_id_for(id)) }
+    match a.page() {
+        .File(i) => {
+            let is_done = a.files[i].editor.run(id, a.editor_layout(a.metrics), mut requests)
+            a.edited(i)
+            is_done
+        }
+        .Settings => {
+            let .Some(view) = a.take_preferences() else { return false }
+            let is_done = view.run(id, mut requests)
+            a.preferences = .Some(move view)
+            is_done
+        }
+        .Empty => false
+    }
+}
+
+fn App.edited(mut a: App, i: u64) {
+    let at = a.layout.current()
+    let active = a.layout.groups[at].active
+    if a.layout.groups[at].tabs[active].is_preview && a.files[i].editor.document.is_modified() { a.layout.groups[at].keep_open(active) }
+}
+
+fn App.show_sidebar(mut a: App, is_shown: bool) {
+    a.has_sidebar = is_shown
+    if !is_shown && a.focus == .Tree { a.focus = .Page }
+}
+
+fn App.ask_quit(mut a: App, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    let unsaved = a.unsaved()
+    if unsaved.is_empty() || a.sync_backups(true) { requests.quit = true } else { a.dialog = .Some(a.save_question(unsaved, .Quit { is_saving: true }, .Quit { is_saving: false })) }
+}
+
+fn App.open_settings(mut a: App, scope: settings.Scope) needs { std.sys.Fs } {
+    let view = preferences.View.new()
+    view.set_scope(if scope == .User { 0 } else { 1 })
+    a.preferences = .Some(view)
+    a.show_tab_of(SETTINGS_TAB, false)
+}

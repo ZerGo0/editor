@@ -8,6 +8,7 @@ const DISABLED_ALPHA: f32 = 0.4
 pub enum Hit {
     Command(str)
     Item { list: str, index: u64 }
+    Owned { list: str, owner: u64, index: u64 }
 }
 
 pub struct Target {
@@ -82,7 +83,9 @@ pub fn Painter.icon(mut p: Painter, name: str, at: canvas.Rect, color: canvas.Co
 
 pub fn Painter.file_icon(mut p: Painter, name: str, at: canvas.Rect) { p.frame.icon("fileicons/$name", at.centered(ICON_SIZE, ICON_SIZE), .None) }
 
-pub fn disabled(c: canvas.Color) -> canvas.Color { canvas.Color { alpha: (c.alpha.to_f32() * DISABLED_ALPHA).to_u8(), ..c } }
+pub fn disabled(c: canvas.Color) -> canvas.Color { faded(c, DISABLED_ALPHA) }
+
+fn faded(c: canvas.Color, share: f32) -> canvas.Color { canvas.Color { alpha: (c.alpha.to_f32() * share).to_u8(), ..c } }
 
 pub fn Painter.target(mut p: Painter, at: canvas.Rect, move hit: Hit, tooltip: str = "", keys: str = "") {
     let x = std.num.max(p.pane.x + at.x, p.pane.x)

@@ -1,0 +1,50 @@
+namespace editorconfig.lookup_tests
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) catch { std.NotFound {} => "." })?
+    std.sys.write_text(path, text)?
+}
+
+test "resolves from the file's folder up to the root file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("top")?
+        write("$top/.editorconfig", "[*]\nindent_size = 8\n")?
+        write("$top/work/.editorconfig", "root = true\n[*]\nindent_style = space\nindent_size = 4\nend_of_line = lf\n[*.go]\nindent_style = tab\nindent_size = unset\n")?
+        write("$top/work/web/.editorconfig", "[*.{js,ts}]\nindent_size = 2\ninsert_final_newline = true\n[lib/**]\ncharset = latin1\n")?
+        write("$top/work/web/lib/x/.editorconfig", "")?
+
+        let script = editorconfig.resolve("$top/work/web/lib/x/app.ts")
+        assert script.problems.is_empty()
+        assert script.consulted.len() == 4
+        assert script.properties == editorconfig.Properties { indent_style: .Some(.Space), indent_size: .Some(2), tab_width: .Some(2), end_of_line: .Some(.Lf), charset: .Some("latin1"), insert_final_newline: .Some(true) }
+
+        let go_file = editorconfig.load("$top/work/main.go")?
+        assert go_file.indent_style == .Some(.Tab)
+        assert go_file.indent_size.is_none()
+        assert go_file.end_of_line == .Some(.Lf)
+    }
+}
+
+test "load reports a bad file and resolve keeps its good properties" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("top")?
+        write("$top/.editorconfig", "root = true\n[*]\noops\nindent_size = 3\n")?
+        std.sys.Fs.make_dir_all("$top/sub/.editorconfig")?
+
+        let resolved = editorconfig.resolve("$top/sub/a.txt")
+        assert resolved.properties.indent_size == .Some(3)
+        assert resolved.problems.len() == 2
+        assert resolved.problems[1].message() == "$top/.editorconfig line 3 is not a section, a property or a comment"
+        let failure = ""
+        try {
+            let _ = editorconfig.load("$top/sub/a.txt")?
+        } catch {
+            e => failure = e.message()
+        }
+        assert failure.starts_with("Cannot read ")
+    }
+}

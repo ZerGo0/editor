@@ -1,0 +1,47 @@
+namespace backup.keep_tests
+
+test "a kept backup moves out of the store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.join("store")?
+        let store = backup.Store.open(folder)
+        backup.support_tests.write(mut store, "/p/a.go", "draft")?
+        let now = std.time.utc(std.time.parse_rfc3339("2026-01-02T03:04:05Z")?)
+        let kept = store.keep("/p/a.go", dir.join("Recovered")?, "a.go", now)?
+        assert kept == dir.join("Recovered/a.go 2026-01-02 03.04.05.txt")?
+        assert !store.has("/p/a.go") && store.problems.is_empty()
+        assert backup.support_tests.names_in(folder)?.is_empty()
+        assert std.sys.Fs.read_text(kept)? == "draft"
+        assert (try store.keep("/p/a.go", folder, "a.go", now)) == .Err(.NotFound)
+    }
+}
+
+test "two backups with the same name and time are both kept" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.join("store")?)
+        let now = std.time.utc(std.time.parse_rfc3339("2026-01-02T03:04:05Z")?)
+        for path in ["/a/x.go", "/b/x.go", "/c/x.go"] {
+            backup.support_tests.write(mut store, path, path)?
+            let kept = store.keep(path, dir.join("Recovered")?, "x.go", now)?
+            assert std.sys.Fs.read_text(kept)? == path
+        }
+        assert backup.support_tests.names_in(dir.join("Recovered")?)?.len() == 3
+    }
+}
+
+test "a backup that cannot be moved stays in the store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.join("store")?)
+        backup.support_tests.write(mut store, "/a", "draft")?
+        let file = dir.join("file")?
+        backup.support_tests.put(file, "x")?
+        let now = std.time.utc(std.time.parse_rfc3339("2026-01-02T03:04:05Z")?)
+        assert (try store.keep("/a", file, "a", now)) is .Err(.Io(_))
+        assert store.read("/a")?.content == "draft"
+    }
+}

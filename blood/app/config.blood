@@ -2,21 +2,32 @@ namespace app
 
 const ZOOM_STEP: f64 = 1.2
 
-priv const USED_SETTINGS: [str; 7] = [
+priv const USED_SETTINGS: [str; 17] = [
     settings.COLOR_THEME, settings.FONT_SIZE, settings.LINE_HEIGHT, settings.LINE_NUMBERS
-    settings.RESTORE_WINDOWS, settings.ZOOM_LEVEL, settings.KEYMAP
+    settings.RESTORE_WINDOWS, settings.ZOOM_LEVEL, settings.KEYMAP, settings.AUTO_DETECT_CONTRAST
+    settings.TAB_SIZE, settings.INSERT_SPACES, settings.DETECT_INDENTATION, settings.TRIM_TRAILING, settings.FINAL_NEWLINE
+    settings.HOT_EXIT, settings.EXCLUDE, settings.CONFIRM_DELETE, settings.ENABLE_PREVIEW
 ]
 
 fn is_used(key: str) -> bool { USED_SETTINGS.any({ k => k == key }) }
 
-// TECHDEBT: The System theme is dark, because Blood's ui package does not report the system appearance; follow the system when it does.
-fn palette_of(theme: str) -> design.Palette {
+fn App.palette_of(a: App, theme: str) -> design.Palette {
+    let accent: Option<canvas.Color> = if a.look is .Some(look) && look.accent is .Some(rgb) { .Some(canvas.Color { rgb, alpha: std.u8.MAX }) } else { .None }
     match theme {
-        "Light" => design.Palette.of(.Light, false)
-        "High Contrast Dark" => design.Palette.of(.Dark, true)
-        "High Contrast Light" => design.Palette.of(.Light, true)
-        _ => design.Palette.of(.Dark, false)
+        "Dark" => design.Palette.of(.Dark, false, accent)
+        "Light" => design.Palette.of(.Light, false, accent)
+        "High Contrast Dark" => design.Palette.of(.Dark, true, accent)
+        "High Contrast Light" => design.Palette.of(.Light, true, accent)
+        _ => {
+            let .Some(look) = a.look else { return design.Palette.of(.Dark, false, accent) }
+            design.Palette.of(if look.is_dark { .Dark } else { .Light }, look.has_contrast && a.settings.bool(settings.AUTO_DETECT_CONTRAST), accent)
+        }
     }
+}
+
+fn App.look_changed(mut a: App, look: canvas.Look) {
+    a.look = .Some(look)
+    a.palette = a.palette_of(a.settings.str(settings.COLOR_THEME))
 }
 
 pub fn App.reload_config(mut a: App) needs { std.sys.Fs } {
@@ -25,10 +36,11 @@ pub fn App.reload_config(mut a: App) needs { std.sys.Fs } {
 }
 
 fn App.apply_settings(mut a: App) needs { std.sys.Fs } {
-    a.palette = palette_of(a.settings.str(settings.COLOR_THEME))
+    a.palette = a.palette_of(a.settings.str(settings.COLOR_THEME))
     let path = a.paths.keybindings()
     a.keymap = keymap.Keymap.load(a.settings.str(settings.KEYMAP), a.read_config(path) ?? "", documents.name_of(path))
     a.report_config_problems()
+    if !a.root.is_empty() { a.tree.set_excluded(a.excluded()) }
 }
 
 priv fn App.report_config_problems(mut a: App) {

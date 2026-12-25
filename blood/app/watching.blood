@@ -1,0 +1,48 @@
+namespace app
+
+linear struct Watching {
+    root: str
+    open: Option<watch.Watch>
+}
+
+fn Watching.new() -> Watching { Watching { root: "", open: .None } }
+
+fn Watching.close(move w: Watching) needs { std.sys.Fs } {
+    let Watching { root: _, open } = move w
+    if move open is .Some(old) { watch.Watch.close(move old) }
+}
+
+fn Watching.follow(mut w: Watching, mut a: App) needs { std.sys.Host, std.os.Libc } {
+    if w.root != a.root { w.attach(mut a) }
+    let .Some(taken) = std.mem.replace(mut w.open, .None) else { return }
+    let open = move taken
+    let events: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    let _ = open.next_batch(mut events, 0) catch {
+        e => {
+            a.log.push("Could not watch ${w.root}: ${e.kind.message()}")
+            0u64
+        }
+    }
+    let is_lost = open.take_overflow(mut lost) > 0
+    if std.mem.replace(mut w.open, .Some(move open)) is .Some(old) { watch.Watch.close(move old) }
+    if is_lost { a.folder_lost_track() } else if !events.is_empty() { a.paths_changed([e.path.clone() for e in events], events.any({ e => e.kind != .Update })) }
+}
+
+priv fn Watching.attach(mut w: Watching, mut a: App) needs { std.sys.Host, std.os.Libc } {
+    w.root = a.root.clone()
+    let next = open_watch(mut a)
+    if std.mem.replace(mut w.open, move next) is .Some(old) { watch.Watch.close(move old) }
+}
+
+priv fn open_watch(mut a: App) -> Option<watch.Watch> needs { std.sys.Fs } {
+    if a.root.is_empty() { return .None }
+    let open = watch.Watch.open(watch.Config.opencode()) catch {
+        e => {
+            a.log.push("Could not watch ${a.root}: ${e.kind.message()}")
+            return .None
+        }
+    }
+    if open.attach(a.root) is .None { a.log.push("Could not watch ${a.root}") }
+    .Some(move open)
+}

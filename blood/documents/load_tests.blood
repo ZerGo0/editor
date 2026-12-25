@@ -1,0 +1,71 @@
+namespace documents.load_tests
+
+const PROBE_BYTES: u64 = 8000
+
+test "a file loads with its text, stamp and encoding" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "package a\n")?
+        let loaded = documents.load(path)?
+        assert loaded.content == "package a\n"
+        assert loaded.encoding == .Utf8
+        assert !loaded.is_locked
+        assert loaded.stamp.len == 10
+        documents.support_tests.put(path, "")?
+        assert documents.load(path)?.content == ""
+    }
+}
+
+test "a file that is not text is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.bin")?
+        std.sys.Fs.write(path, [1, 0, 2])?
+        assert documents.support_tests.load_error(path) == .Some(.Binary)
+        std.sys.Fs.write(path, [0x61, 0xFF, 0x62])?
+        assert documents.support_tests.load_error(path) == .Some(.NotUtf8)
+        assert documents.support_tests.load_error(dir.join("missing")?) is .Some(.Io(_))
+        assert documents.support_tests.load_error(dir.path()) == .Some(.NotAFile)
+        assert documents.support_tests.load_error("/dev/zero") == .Some(.NotAFile)
+    }
+}
+
+test "only the start of a file decides if it is binary" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.txt")?
+        let bytes = Vec.filled<u8>(PROBE_BYTES + 10, 'a')
+        bytes[PROBE_BYTES] = 0
+        std.sys.Fs.write(path, bytes)?
+        assert documents.support_tests.load_error(path) is .None
+        bytes[PROBE_BYTES - 1] = 0
+        std.sys.Fs.write(path, bytes)?
+        assert documents.support_tests.load_error(path) == .Some(.Binary)
+    }
+}
+
+test "the disk state follows size, time and delete" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("a.go")?
+        documents.support_tests.put(path, "hello")?
+        let stamp = documents.load(path)?.stamp
+        assert documents.disk_state(path, stamp) == .Same
+        documents.support_tests.put(path, "hello world")?
+        assert documents.disk_state(path, stamp) == .Changed
+        documents.support_tests.put(path, "hello")?
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1 } })?
+        assert documents.disk_state(path, stamp) == .Changed
+        std.sys.Fs.set_times(path, .Omit, .At { value: stamp.modified })?
+        assert documents.disk_state(path, stamp) == .Same
+        std.sys.Fs.remove(path)?
+        assert documents.disk_state(path, stamp) == .Missing
+        documents.support_tests.put(path, "")?
+        assert documents.disk_state(dir.join("a.go/b.go")?, stamp) == .Missing
+    }
+}

@@ -1,0 +1,71 @@
+namespace history.prune_tests
+
+test "prunes old unlabeled versions and their blobs" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let limits = history.Limits { max_age_secs: 3600 }
+        let store = history.support_tests.open_at(top, limits, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "old", "", 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "named", "Keep", 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "new", "", 7200)?
+        store.prune(history.support_tests.at(7200)?)?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 2
+        assert found[0].size == 3
+        assert found[1].label == "Keep"
+        assert !std.sys.Fs.exists(history.support_tests.blob_of(top, "old"))?
+    }
+}
+
+test "keeps the newest versions of each file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits { max_versions_per_file: 2 }, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "1", "", 1)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "2", "", 2)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "3", "", 3)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "4", "", 4)?
+        history.support_tests.put(mut store, "/proj/b.txt", "b", "", 4)?
+        store.prune(history.support_tests.at(5)?)?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 2
+        assert history.support_tests.text_of(store, found[1].hash)? == "3"
+        assert history.support_tests.count(store, "/proj/b.txt")? == 1
+    }
+}
+
+test "drops the oldest versions over the total size" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "a".repeat(2000), "", 1)?
+        let one = store.total_size()?
+        history.support_tests.put(mut store, history.support_tests.FILE, "b".repeat(2000), "", 2)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "c".repeat(2000), "", 3)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "d".repeat(2000), "", 4)?
+        store.limits.max_total_bytes = one * 2
+        store.prune(history.support_tests.at(5)?)?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 2
+        assert history.support_tests.text_of(store, found[0].hash)? == "d".repeat(2000)
+    }
+}
+
+test "prunes by itself every few records" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits { max_versions_per_file: 1 }, 0)?
+        for i in 0..history.PRUNE_EVERY {
+            history.support_tests.put(mut store, history.support_tests.FILE, "x".repeat(i + 1), "", i.to_i64())?
+        }
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 1
+    }
+}

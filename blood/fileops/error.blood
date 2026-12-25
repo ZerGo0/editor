@@ -1,0 +1,44 @@
+namespace fileops
+
+@derive(Eq, Show)
+pub enum Error {
+    EmptyName
+    SlashName
+    OutsideName
+    Taken(str)
+    Missing(str)
+    IntoItself
+    NoCopyName
+    NotInTrash
+    NotRemoved(str)
+    OddName(str)
+    Special(str)
+    Trash(str)
+    Io(std.sys.IoError)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .EmptyName => "Enter a name."
+        .SlashName => "A file or folder name cannot end with a slash."
+        .OutsideName => "The name must stay inside the project."
+        .Taken(name) => "$name already exists."
+        .Missing(name) => "$name does not exist."
+        .IntoItself => "A folder cannot move into itself."
+        .NoCopyName => "Cannot find a free name for the copy."
+        .NotInTrash => "The item is no longer in the Trash."
+        .NotRemoved(name) => "$name was copied to the new place, but the original could not be removed."
+        .OddName(name) => "The folder $name has a file whose name is not UTF-8 text."
+        .Special(name) => "$name is not a file or a folder."
+        .Trash(reason) => reason.clone()
+        .Io(cause) => "${cause.kind.message()}."
+    }
+}
+
+fn error_at(e: std.sys.IoError, path: str) -> Error {
+    match e.kind {
+        .Exists => .Taken(name_of(path))
+        .NotFound => .Missing(name_of(path))
+        _ => .Io(e.clone())
+    }
+}

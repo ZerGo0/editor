@@ -1,16 +1,32 @@
 namespace app
 
+const SETTINGS_TAB: str = "settings:"
+const UNTITLED: str = "untitled:"
+const VERSION_TAB: str = "version:"
+const DISK_TAB: str = "disk:"
+const FULL_PERCENT: f32 = 100.0
+
 pub struct OpenFile {
     pub path: str
     pub editor: editor.Editor
-    pub stamp: documents.Stamp
+    pub stamp: Option<documents.Stamp> = .None
+    pub encoding: documents.Encoding = .Utf8
+    pub disk: documents.DiskState = .Same
+    pub is_locked: bool = false
+    rules: editorconfig.Properties = editorconfig.Properties {}
+    seen_version: u64 = 0
+    stored_version: u64 = 0
+    polls: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
-pub enum Area { Tree, Page, Sash, Other }
+pub enum Area { Tree, Page }
 
 @derive(Copy, Eq, Show)
 pub enum Page { Empty, File(u64), Settings }
+
+@derive(Copy, Eq, Show)
+pub enum Press { Sidebar, Text, Edge(u64), Tree, Tab }
 
 pub struct Notice {
     pub message: str
@@ -20,12 +36,14 @@ pub struct Notice {
 pub struct App {
     pub root: str = ""
     pub paths: Paths
-    pub tree: explorer.Tree = explorer.Tree { nodes: [] }
+    pub tree: explorer.Tree = explorer.Tree.empty()
     pub files: Vec<OpenFile> = []
-    pub page: Page = .Empty
+    pub layout: layout.Layout = layout.Layout.new()
     pub focus: Area = .Tree
     pub has_focus: bool = true
     pub has_sidebar: bool = true
+    pub has_open_editors: bool = false
+    pub is_native: bool = false
     pub sidebar_width: f32 = design.SIDEBAR_WIDTH
     pub preferences: Option<preferences.View> = .None
     pub picker: Option<Picker> = .None
@@ -37,31 +55,46 @@ pub struct App {
     pub registry: command.Registry
     pub session: session.Store
     pub palette: design.Palette
+    pub metrics: canvas.Metrics = canvas.Metrics {}
     pub log: Vec<str> = []
-    priv closed: Vec<str> = []
-    priv pointer: Option<design.Pointer> = .None
-    priv pressed: Option<Area> = .None
-    priv armed: Option<design.Hit> = .None
-    priv hovered: Option<design.Hit> = .None
-    priv has_tooltip: bool = false
-    priv pending: Option<keymap.Stroke> = .None
-    priv config_problem: str = ""
+    pub backups: backup.Store
+    unrestored: Vec<str> = []
+    history: Option<history.Store> = .None
+    file_changes: fileops.History = fileops.History.new()
+    is_maximized_group: bool = false
+    look: Option<canvas.Look> = .None
+    closed: Vec<str> = []
+    pointer: Option<design.Pointer> = .None
+    pressed: Option<Press> = .None
+    tab_drag: Option<TabDrag> = .None
+    armed: Option<design.Hit> = .None
+    hovered: Option<design.Hit> = .None
+    has_tooltip: bool = false
+    pending: Option<keymap.Stroke> = .None
+    config_problem: str = ""
+    sent_menus: str = ""
+    normal_window: Option<session.Rect> = .None
+    saved_window: Option<session.WindowState> = .None
+    has_session_error: bool = false
 }
 
-pub fn App.new(paths: Paths) -> App needs { std.sys.Fs } {
+pub fn App.new(paths: Paths, look: Option<canvas.Look> = .None) -> App needs { std.sys.Fs, std.sys.Clock } {
     let store = settings.Store.open(paths.settings())
     let session.Opened { store: saved, error } = session.open(paths.session())
     let a = App {
-        paths: Paths { data: paths.data.clone(), logs: paths.logs.clone(), resources: paths.resources.clone(), home: paths.home.clone() }
+        paths: paths.clone()
         settings: store
         keymap: keymap.Keymap.new([], [])
         registry: all_commands()
         session: saved
         palette: design.Palette.of(.Dark, false)
+        backups: backup.Store.open(paths.backups(""))
+        look
     }
     if error is .Some(_) { a.fail_with("Could not read session.json. A copy stays in session.json.broken when the app saves.") }
     a.registry.set_recent(a.session.state.commands)
     a.apply_settings()
+    a.open_history()
     a
 }
 
@@ -74,20 +107,33 @@ pub fn App.fail_with(mut a: App, message: str) {
     a.notice = .Some(Notice { message: message.clone(), is_error: true })
 }
 
-pub fn App.is_modified(a: App) -> bool { a.files.any({ f => f.editor.document.is_modified() }) }
+pub fn App.file_of(a: App, path: str) -> Option<u64> { a.files.find_index({ f => f.path == path }) }
 
-pub fn App.file_of(a: App, path: str) -> Option<u64> {
-    for i in 0..a.files.len() { if a.files[i].path == path { return .Some(i) } }
-    .None
+fn App.page_of(a: App, group: u64) -> Page {
+    let .Some(path) = a.layout.groups[a.layout.at(group)].active_path() else { return .Empty }
+    if path == SETTINGS_TAB { return .Settings }
+    if a.file_of(path) is .Some(i) { .File(i) } else { .Empty }
 }
 
-pub fn App.active(a: App) -> Option<u64> { if a.page is .File(i) { .Some(i) } else { .None } }
+pub fn App.page(a: App) -> Page { a.page_of(a.layout.active) }
+
+pub fn App.active(a: App) -> Option<u64> { if a.page() is .File(i) { .Some(i) } else { .None } }
+
+pub fn is_on_disk(path: str) -> bool { std.path.is_abs(path) }
+
+pub fn App.title_of(a: App, path: str) -> str {
+    let name = documents.name_of(path)
+    if path == SETTINGS_TAB { "Settings" } else if path.starts_with(UNTITLED) { path[UNTITLED.len()..].clone() } else if path.starts_with(VERSION_TAB) { "$name (version)" } else if path.starts_with(DISK_TAB) { "$name (on disk)" } else { name }
+}
 
 pub fn App.title(a: App) -> str {
     let folder = if a.root.is_empty() { "Editor" } else { documents.name_of(a.root) }
-    match a.page {
-        .File(i) => "${documents.name_of(a.files[i].path)} - $folder"
-        .Settings => "Settings - $folder"
-        .Empty => folder
-    }
+    if a.layout.active_path() is .Some(path) { "${a.title_of(path)} - $folder" } else { folder }
 }
+
+fn App.relative(a: App, path: str) -> str {
+    let prefix = "${a.root}/"
+    if path.starts_with(prefix) { path[prefix.len()..].clone() } else { path.clone() }
+}
+
+fn App.is_in_folder(a: App, path: str) -> bool { !a.root.is_empty() && path.starts_with("${a.root}/") }

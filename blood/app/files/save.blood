@@ -1,0 +1,152 @@
+namespace app
+
+pub fn App.save_file(mut a: App, i: u64, overwrite: bool, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let path = a.files[i].path.clone()
+    if !is_on_disk(path) {
+        if path.starts_with(UNTITLED) { a.ask_save_as(i, mut requests) }
+        return false
+    }
+    a.write_file(i, path, a.files[i].stamp, overwrite)
+}
+
+priv fn App.write_file(mut a: App, i: u64, path: str, known: Option<documents.Stamp>, overwrite: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let old = a.files[i].path.clone()
+    let shaped: Option<str> = if a.files[i].is_locked && path == old { .None } else { a.shaped_by(i, a.rules_of(path)) }
+    let bytes = if shaped is .Some(content) { bytes_from(content) } else { a.bytes_of(i) }
+    let is_confirmed = true
+    let stamp = documents.save(path, bytes, a.files[i].encoding, known, overwrite) catch {
+        documents.SaveError.Unconfirmed(written) => {
+            is_confirmed = false
+            written
+        }
+        e => {
+            a.save_failed(old, path, e)
+            return false
+        }
+    }
+    if shaped is .Some(content) { a.files[i].editor.reshape(content, a.editor_layout(a.metrics)) }
+    a.files[i].stamp = .Some(stamp)
+    a.files[i].disk = .Same
+    a.files[i].is_locked = false
+    a.files[i].editor.is_read_only = false
+    if is_confirmed {
+        a.files[i].editor.document.mark_saved()
+        a.drop_backup(old)
+    }
+    if path != old { a.rename_file(old, path) }
+    if !is_confirmed {
+        a.fail_with("Could not confirm that ${documents.name_of(path)} is on the disk. Save it again.")
+        return false
+    }
+    a.record(path, "")
+    a.config_saved(path)
+    true
+}
+
+priv fn App.save_failed(mut a: App, old: str, path: str, error: documents.SaveError) needs { std.sys.Fs } {
+    a.show_tab_of(old, false)
+    match error {
+        .ChangedOnDisk => a.dialog = .Some(overwrite_question(path))
+        .Missing => a.dialog = .Some(recreate_question(path))
+        .Exists => a.dialog = .Some(replace_question(old, path))
+        _ => a.fail_with("Could not save ${documents.name_of(path)}: ${error.message()}. Your changes are still open.")
+    }
+}
+
+fn bytes_from(content: str) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(content.len())
+    bytes.push_str(content)
+    (move bytes).into_vec()
+}
+
+fn App.bytes_of(a: App, i: u64) -> Vec<u8> {
+    let buffer = a.files[i].editor.document.buffer
+    let content = std.bytes.Bytes.with_capacity(buffer.len())
+    buffer.read_into(0, buffer.len(), mut content)
+    (move content).into_vec()
+}
+
+fn App.text_of(a: App, i: u64) -> str {
+    let buffer = a.files[i].editor.document.buffer
+    buffer.slice(0, buffer.len())
+}
+
+priv fn App.config_saved(mut a: App, path: str) needs { std.sys.Fs } {
+    if path == a.paths.settings() || path == a.paths.keybindings() || path == settings.folder_file(a.root) { a.reload_config() }
+    if documents.name_of(path) == editorconfig.FILE_NAME { a.resolve_all_rules() }
+}
+
+fn App.save_paths(mut a: App, paths: [str], mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for path in paths {
+        let .Some(i) = a.file_of(path) else { continue }
+        if a.files[i].editor.document.is_modified() && !a.save_file(i, false, mut requests) { return false }
+    }
+    true
+}
+
+fn App.unsaved(a: App) -> Vec<str> { [f.path.clone() for f in a.files if f.editor.document.is_modified()] }
+
+pub fn App.save_all(mut a: App, mut requests: canvas.Requests) -> bool needs { std.sys.Fs, std.sys.Clock } { a.save_paths(a.unsaved(), mut requests) }
+
+fn App.ask_save_as(mut a: App, i: u64, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+    let path = a.files[i].path.clone()
+    a.show_tab_of(path, false)
+    let folder = if is_on_disk(path) { fileops.folder_of(path) } else if a.root.is_empty() { a.paths.home.clone() } else { a.root.clone() }
+    let name = a.title_of(path)
+    if a.is_native { requests.ask = .Some(.SaveFile { folder, name }) } else { a.pick(.SaveAs { path, folder }) }
+}
+
+fn App.save_as(mut a: App, from: str, to: str, overwrite: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.file_of(from) else { return }
+    if from != to && a.file_of(to) is .Some(_) {
+        a.fail_with("${documents.name_of(to)} is open in another tab. Close it first, then save again.")
+        return
+    }
+    let _ = a.write_file(i, to, if from == to { a.files[i].stamp } else { .None }, overwrite)
+}
+
+fn App.revert_file(mut a: App, i: u64) needs { std.sys.Fs } {
+    let path = a.files[i].path.clone()
+    if !is_on_disk(path) { return }
+    let loaded = documents.load(path) catch {
+        e => {
+            a.fail_with("Could not read ${documents.name_of(path)}: ${e.message()}")
+            return
+        }
+    }
+    a.take_loaded(i, loaded)
+}
+
+fn App.take_loaded(mut a: App, i: u64, loaded: documents.Loaded) needs { std.sys.Fs } {
+    a.files[i].editor.replace(loaded.content, a.editor_layout(a.metrics))
+    a.files[i].editor.is_read_only = loaded.is_locked
+    a.files[i].stamp = .Some(loaded.stamp)
+    a.files[i].encoding = loaded.encoding
+    a.files[i].is_locked = loaded.is_locked
+    a.files[i].disk = .Same
+    a.drop_backup(a.files[i].path)
+}
+
+fn App.rename_file(mut a: App, from: str, to: str) needs { std.sys.Fs, std.sys.Clock } {
+    if from == to || a.file_of(from) is .None { return }
+    a.free_path(to)
+    let .Some(i) = a.file_of(from) else { return }
+    a.files[i].path = to.clone()
+    a.files[i].editor.set_language(syntax.Language.for_file(documents.name_of(to)))
+    a.layout.rename(from, to)
+    a.resolve_rules(i)
+    a.move_backup(from, i)
+}
+
+priv fn App.free_path(mut a: App, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.file_of(path) else { return }
+    if !a.files[i].editor.document.is_modified() {
+        a.drop_tabs([TabRef { group: g.id, path: path.clone() } for g in a.layout.groups if g.find(path) is .Some(_)])
+        return
+    }
+    let untitled = a.free_untitled()
+    a.files[i].stamp = .None
+    a.files[i].disk = .Same
+    a.rename_file(path, untitled)
+    a.say("The unsaved text of ${documents.name_of(path)} is now in ${a.title_of(untitled)}.")
+}

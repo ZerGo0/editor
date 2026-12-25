@@ -19,6 +19,27 @@ test "a menu shows only commands that exist, with separators between groups" {
     assert open.chosen == .Some(3)
 }
 
+test "a context menu stays inside the window" {
+    let choices: Vec<menus.Choice> = [menus.Choice { id: "" }, menus.Choice { id: "a" }, menus.Choice { id: "" }, menus.Choice { id: "b", label: "Second" }, menus.Choice { id: "" }]
+    let open = menus.Open.context(choices, canvas.Point { x: 890.0, y: 690.0 }, { id => .Some(command(id)) })
+    assert open.id_at(0) == .Some("a") && open.id_at(2) == .Some("b") && open.id_at(3) is .None
+    let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: canvas.Metrics { width: 900.0, height: 700.0 } }
+    open.draw(mut p)
+    for t in p.targets { assert t.at.right() <= 900.0 && t.at.bottom() <= 700.0 }
+}
+
+test "the system menu gets each command with its key" {
+    let shortcut = menus.Shortcut { key: .Char('s'), mods: canvas.Mods { cmd: true, shift: true } }
+    let content = menus.describe({ id => match id {
+        "workbench.action.openSettings" => .Some(command("Open Settings"))
+        "workbench.action.files.save" => .Some(menus.Command { shortcut: .Some(shortcut), is_disabled: true, ..command("Save") })
+        "undo" => .Some(menus.Command { shortcut: .Some(menus.Shortcut { key: .F(2), mods: canvas.Mods {} }), ..command("Undo") })
+        _ => .None
+    } })
+    assert content.starts_with("item\tworkbench.action.openSettings\tSettings\t0\t0\t0\nmenu\tFile\nitem\tworkbench.action.files.save\tSave\t115\t3\t1\nmenu\tEdit\nitem\tundo\tUndo\t0\t0\t0\n")
+    assert content.contains("menu\tView\nline\nfullscreen\n")
+}
+
 test "the open menu has a target for each entry, above the rest of the window" {
     let open = menus.Open.new(1, { _ => .Some(command("Any")) })
     let p = design.Painter { palette: design.Palette.of(.Dark, false), metrics: canvas.Metrics { width: 900.0, height: 700.0 } }

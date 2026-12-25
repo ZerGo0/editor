@@ -1,0 +1,66 @@
+namespace documents
+
+const UTF8_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF]
+const UTF16_LE_MARK: [u8; 2] = [0xFF, 0xFE]
+const UTF16_BE_MARK: [u8; 2] = [0xFE, 0xFF]
+const UNIT_BYTES: u64 = 2
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Encoding { Utf8, Utf8Bom, Utf16Le, Utf16Be }
+
+pub fn Encoding.label(e: Encoding) -> str {
+    match e {
+        .Utf8 => "UTF-8"
+        .Utf8Bom => "UTF-8 with BOM"
+        .Utf16Le => "UTF-16 LE"
+        .Utf16Be => "UTF-16 BE"
+    }
+}
+
+priv fn detect_encoding(bytes: [u8]) -> Encoding {
+    if bytes.starts_with(UTF8_MARK) { return .Utf8Bom }
+    if bytes.starts_with(UTF16_LE_MARK) { return .Utf16Le }
+    if bytes.starts_with(UTF16_BE_MARK) { return .Utf16Be }
+    .Utf8
+}
+
+priv fn decode(move bytes: Vec<u8>, encoding: Encoding) -> str fails { std.Malformed } {
+    match encoding {
+        .Utf8 => (move bytes).into_str()?
+        .Utf8Bom => std.bytes.to_str(bytes.view_of()[UTF8_MARK.len()..])?
+        .Utf16Le | .Utf16Be => std.utf16.utf16_to_utf8_strict(units_of(bytes, encoding)?)?
+    }
+}
+
+priv fn units_of(bytes: [u8], encoding: Encoding) -> Vec<u16> fails { std.Malformed } {
+    if bytes.len() % UNIT_BYTES != 0 { fail std.Malformed { at: bytes.len() } }
+    let units: Vec<u16> = Vec.with_capacity(bytes.len() / UNIT_BYTES)
+    for i in 1..bytes.len() / UNIT_BYTES {
+        let first = bytes[i * UNIT_BYTES].to_u16()
+        let second = bytes[i * UNIT_BYTES + 1].to_u16()
+        units.push(if encoding == .Utf16Le { second << 8 | first } else { first << 8 | second })
+    }
+    units
+}
+
+priv fn encode(content: Vec<u8>, encoding: Encoding) -> Vec<u8> fails { std.Malformed } {
+    match encoding {
+        .Utf8 => content.clone()
+        .Utf8Bom => {
+            let out = Vec.with_capacity<u8>(UTF8_MARK.len() + content.len())
+            out.push_bytes(UTF8_MARK)
+            out.push_bytes(content)
+            out
+        }
+        .Utf16Le | .Utf16Be => {
+            let units = std.utf16.utf8_to_utf16(std.bytes.to_str(content)?)
+            let out = Vec.with_capacity<u8>((units.len() + 1) * UNIT_BYTES)
+            out.push_bytes(if encoding == .Utf16Le { UTF16_LE_MARK } else { UTF16_BE_MARK })
+            for unit in units {
+                if encoding == .Utf16Le { out.push_u16_le(unit) } else { out.push_u16_be(unit) }
+            }
+            out
+        }
+    }
+}

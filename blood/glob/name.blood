@@ -1,0 +1,71 @@
+namespace glob
+
+priv fn matches_name(pattern: str, name: str) -> bool {
+    let at: u64 = 0
+    let from: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    while at < pattern.len() || from < name.len() {
+        if at < pattern.len() && pattern.byte(at) == '*' {
+            at += 1
+            star = .Some((at, from))
+            continue
+        }
+        if at < pattern.len() && from < name.len() {
+            let letter = std.text.decode_char(name, from)
+            if after_letter(pattern, at, letter.c) is .Some(next) {
+                at = next
+                from += letter.len
+                continue
+            }
+        }
+        let .Some((after_star, skipped)) = star else { return false }
+        if skipped >= name.len() { return false }
+        from = skipped + std.text.scalar_len(name.byte(skipped))
+        at = after_star
+        star = .Some((after_star, from))
+    }
+    true
+}
+
+priv fn after_letter(pattern: str, at: u64, letter: std.text.Char) -> Option<u64> {
+    match pattern.byte(at) {
+        '?' => .Some(at + 1)
+        '[' => after_class(pattern, at + 1, letter)
+        _ => {
+            let (wanted, next) = literal_at(pattern, at)?
+            if wanted == letter { .Some(next) } else { .None }
+        }
+    }
+}
+
+priv fn literal_at(pattern: str, at: u64) -> Option<(std.text.Char, u64)> {
+    let start = if at < pattern.len() && pattern.byte(at) == '\\' { at + 1 } else { at }
+    if start >= pattern.len() { return .None }
+    let found = std.text.decode_char(pattern, start)
+    .Some((found.c, start + found.len))
+}
+
+priv fn after_class(pattern: str, start: u64, letter: std.text.Char) -> Option<u64> {
+    let is_negated = start < pattern.len() && pattern.byte(start) == '^'
+    let first = if is_negated { start + 1 } else { start }
+    let at = first
+    let is_match = false
+    while at < pattern.len() && (at == first || pattern.byte(at) != ']') {
+        let (low, next) = class_letter(pattern, at)?
+        let high = low
+        at = next
+        if at < pattern.len() && pattern.byte(at) == '-' {
+            let (last, after) = class_letter(pattern, at + 1)?
+            high = last
+            at = after
+        }
+        if low <= letter && letter <= high { is_match = true }
+    }
+    if at >= pattern.len() || is_match == is_negated { return .None }
+    .Some(at + 1)
+}
+
+priv fn class_letter(pattern: str, at: u64) -> Option<(std.text.Char, u64)> {
+    if at >= pattern.len() || pattern.byte(at) == '-' || pattern.byte(at) == ']' { return .None }
+    literal_at(pattern, at)
+}

@@ -1,7 +1,5 @@
 namespace app
 
-const TABS: str = "tab"
-const TAB_CLOSES: str = "tab-close"
 const RECENT: str = "recent"
 const RECENT_SHOWN: u64 = 8
 const HINTS_WIDTH: f32 = 320.0
@@ -12,12 +10,13 @@ priv const HINTS: [str; 4] = [
     "workbench.action.showCommands", "workbench.action.files.openFile", "workbench.action.openRecent", "workbench.action.openSettings"
 ]
 
-fn App.draw_page(a: App, areas: Areas, mut p: design.Painter) {
-    let at = areas.editor.at
-    if a.page != .Empty { a.draw_tabs(areas.tabs, mut p) }
-    let is_focused = a.has_focus && a.focus == .Page && !a.has_layer()
-    match a.page {
-        .File(i) => a.files[i].editor.draw(areas.editor, a.palette, is_focused, mut p.frame)
+fn App.draw_group(a: App, g: GroupArea, mut p: design.Painter) {
+    let at = g.editor.at
+    let is_focused = a.has_focus && a.focus == .Page && a.layout.active == g.id && !a.has_layer()
+    if g.tabs.h > 0.0 { a.draw_tabs(g, mut p) }
+    if g.crumbs.h > 0.0 { a.draw_crumbs(g, mut p) }
+    match a.page_of(g.id) {
+        .File(i) => a.files[i].editor.draw(g.id, g.editor, a.palette, is_focused, mut p.frame)
         .Settings => if a.preferences is .Some(view) {
             p.open(at, p.palette.layer.editor)
             view.draw(a.settings, is_focused, is_used, mut p)
@@ -27,32 +26,6 @@ fn App.draw_page(a: App, areas: Areas, mut p: design.Painter) {
             if a.root.is_empty() { a.draw_welcome(mut p) } else { a.draw_hints(mut p) }
         }
     }
-}
-
-priv fn App.draw_tabs(a: App, at: canvas.Rect, mut p: design.Painter) {
-    p.open(at, p.palette.layer.tab_bar)
-    p.fill(canvas.Rect { y: at.h - design.BORDER_WIDTH, h: design.BORDER_WIDTH, ..p.bounds() }, p.palette.tab.border)
-    let tabs = [design.Tab { title: documents.name_of(a.files[i].path), icon: a.file_icon(documents.name_of(a.files[i].path)), is_modified: a.files[i].editor.document.is_modified(), is_active: a.page == .File(i) } for i in 0..a.files.len()]
-    if a.preferences is .Some(_) { tabs.push(design.Tab { title: "Settings", icon: fileicons.svg_name(fileicons.for_file("settings.json"), !a.palette.is_dark), is_active: a.page == .Settings }) }
-    let widths = [p.tab_width(t.title) for t in tabs]
-    let x = 0.0 - scroll_of(tabs, widths, at.w)
-    for i in 0..tabs.len() {
-        let place = canvas.Rect { x, w: widths[i], ..p.bounds() }
-        x += widths[i]
-        if place.right() <= 0.0 || place.x >= at.w { continue }
-        p.tab(tabs[i], place)
-        p.target(place, .Item { list: TABS, index: i }, if i < a.files.len() { a.paths.display(a.files[i].path) } else { "Settings" })
-        p.target(design.tab_close(place), .Item { list: TAB_CLOSES, index: i }, "Close", a.keymap.label("workbench.action.closeActiveEditor"))
-    }
-}
-
-priv fn scroll_of(tabs: [design.Tab], widths: [f32], room: f32) -> f32 {
-    let right: f32 = 0.0
-    for i in 0..tabs.len() {
-        right += widths[i]
-        if tabs[i].is_active { return std.num.max(std.num.min(right - room, right - widths[i]), 0.0) }
-    }
-    0.0
 }
 
 priv fn App.draw_hints(a: App, mut p: design.Painter) {

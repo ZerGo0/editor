@@ -1,0 +1,111 @@
+namespace app.support_tests
+
+pub const CMD: canvas.Mods = canvas.Mods { cmd: true }
+pub const CMD_SHIFT: canvas.Mods = canvas.Mods { cmd: true, shift: true }
+const NO_HOT_EXIT: str = "{\n  \"files.hotExit\": \"off\"\n}\n"
+
+pub fn metrics() -> canvas.Metrics { canvas.Metrics { width: 1000.0, height: 600.0 } }
+
+pub fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+pub fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn send(mut a: app.App, event: canvas.Event) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let requests = canvas.Requests {}
+    a.update(event, metrics(), mut requests)
+    requests
+}
+
+pub fn run(mut a: app.App, id: str) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let requests = canvas.Requests {}
+    a.update(.Menu(id.clone()), metrics(), mut requests)
+    requests
+}
+
+pub fn press(mut a: app.App, key: canvas.Key, mods: canvas.Mods = canvas.Mods {}) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock, fileops.Trash } { send(mut a, .Key { key, mods }) }
+
+pub fn click(mut a: app.App, x: f32, y: f32, button: canvas.Button = .Left, clicks: u32 = 1, mods: canvas.Mods = canvas.Mods {}) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let down = send(mut a, .Down { x, y, button, clicks, mods })
+    let up = send(mut a, .Up)
+    if down.quit || down.copy is .Some(_) { down } else { up }
+}
+
+pub fn drag(mut a: app.App, from: canvas.Point, to: canvas.Point, mods: canvas.Mods = canvas.Mods {}) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let _ = send(mut a, .Down { x: from.x, y: from.y, button: .Left, clicks: 1, mods: canvas.Mods {} })
+    let _ = send(mut a, .Move { x: to.x, y: to.y, mods })
+    let _ = send(mut a, .Up)
+}
+
+pub fn names(a: app.App) -> str { std.text.join([n.name.clone() for n in a.tree.nodes], " ") }
+
+pub fn place_of(a: app.App, content: str) -> Option<canvas.Point> {
+    let frame = app.view(a, metrics())
+    let i = frame.panes.len()
+    while i > 0 {
+        i -= 1
+        for l in frame.labels_of(i) {
+            if frame.text_of(l) == content { return .Some(canvas.Point { x: frame.panes[i].at.x + l.at.x + 2.0, y: frame.panes[i].at.y + l.at.y + l.at.h / 2.0 }) }
+        }
+    }
+    .None
+}
+
+pub fn shows(a: app.App, content: str) -> bool { place_of(a, content) is .Some(_) }
+
+pub fn click_on(mut a: app.App, content: str, button: canvas.Button = .Left, clicks: u32 = 1) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let at = place_of(a, content) ?? canvas.Point { x: 0.0, y: 0.0 }
+    click(mut a, at.x, at.y, button, clicks)
+}
+
+pub fn choose(mut a: app.App, menu_of: str, entry: str) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let _ = click_on(mut a, menu_of, .Right)
+    let _ = click_on(mut a, entry)
+}
+
+pub fn notice_of(a: app.App) -> str { if a.notice is .Some(n) { n.message.clone() } else { "" } }
+
+pub fn content_of(a: app.App, path: str) -> str {
+    let .Some(i) = a.file_of(path) else { return "" }
+    let buffer = a.files[i].editor.document.buffer
+    buffer.slice(0, buffer.len())
+}
+
+pub fn tabs_of(a: app.App) -> str {
+    let groups: Vec<str> = []
+    for id in a.layout.root.ids() {
+        let g = a.layout.groups[a.layout.at(id)]
+        let tabs = ["${a.title_of(tab.path)}${if tab.is_preview { "?" } else { "" }}${if tab.is_pinned { "!" } else { "" }}" for tab in g.tabs]
+        groups.push("${std.text.join(tabs, " ")}${if id == a.layout.active { "*" } else { "" }}")
+    }
+    std.text.join(groups, " | ")
+}
+
+pub fn paths_in(dir: std.r#test.TempDir) -> app.Paths fails { std.sys.IoError } { app.Paths.in(dir.join("data")?) }
+
+pub fn make_files(dir: std.r#test.TempDir) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["data", "work/.git", "work/pkg/deep", "work/Zoo"] { std.sys.Fs.make_dir_all(dir.join(name)?)? }
+    put(dir.join("work/b.go")?, "package b\n")?
+    put(dir.join("work/A.txt")?, "text")?
+    put(dir.join("work/pkg/c.go")?, "package c\n")?
+}
+
+pub fn folder(dir: std.r#test.TempDir) -> app.App needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    make_files(dir)?
+    put(paths_in(dir)?.settings(), NO_HOT_EXIT)?
+    reopened(dir)?
+}
+
+pub fn reopened(dir: std.r#test.TempDir) -> app.App needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let a = app.App.new(paths_in(dir)?)
+    let _ = a.open_folder(dir.join("work")?)
+    a
+}
+
+pub fn title_of(a: app.App) -> str { if a.dialog is .Some(d) { d.title.clone() } else { "" } }
+
+pub fn is_modified(a: app.App) -> bool { !a.unsaved().is_empty() }

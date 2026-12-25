@@ -1,0 +1,20 @@
+namespace explorer
+
+pub fn Tree.refresh(mut t: Tree, height: f32) needs { std.sys.Fs } {
+    t.folders.clear()
+    t.rebuild()
+    t.scroll_by(0.0, height)
+}
+
+pub fn Tree.follow(mut t: Tree, change: fileops.Change) needs { std.sys.Fs } {
+    for m in change.moves {
+        let moved: Set<str> = Set.new()
+        for path in t.open_folders.items_view() { let _ = moved.insert(m.new_place(path) ?? path.clone()) }
+        t.open_folders = moved
+    }
+    for item in change.removed { t.open_folders.retain({ path => path != item.path && !fileops.is_inside(path, item.path) }) }
+    t.folders.clear()
+    let shown = [m.to.clone() for m in change.moves]
+    shown.append_cloned(change.created)
+    if shown.is_empty() { t.rebuild() } else { let _ = t.show_path(shown[shown.len() - 1]) }
+}

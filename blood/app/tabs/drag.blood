@@ -1,0 +1,79 @@
+namespace app
+
+const EDGE_SHARE: f32 = 0.1
+const SIDE_SHARE: f32 = 1.0 / 3.0
+
+@derive(Copy, Eq, Show)
+pub enum Target {
+    Strip { group: u64, at: u64 }
+    Group { group: u64, side: Option<layout.Direction> }
+}
+
+pub struct TabDrag {
+    pub group: u64
+    pub path: str
+    pub is_copy: bool = false
+    pub has_started: bool = false
+    pub target: Option<Target> = .None
+    from: canvas.Point
+}
+
+fn drop_side(at: canvas.Rect, x: f32, y: f32) -> Option<layout.Direction> {
+    let left = (x - at.x) / std.num.max(at.w, 1.0)
+    let top = (y - at.y) / std.num.max(at.h, 1.0)
+    let is_center = left >= EDGE_SHARE && left <= 1.0 - EDGE_SHARE && top >= EDGE_SHARE && top <= 1.0 - EDGE_SHARE
+    if is_center { return .None }
+    .Some(if left < SIDE_SHARE { .Left } else if left > 1.0 - SIDE_SHARE { .Right } else if top < 0.5 { .Up } else { .Down })
+}
+
+fn App.drop_target(a: App, x: f32, y: f32) -> Option<Target> {
+    for g in a.areas(a.metrics).groups {
+        if g.tabs.contains(x, y) {
+            let places = a.tab_places(g, a.metrics)
+            let at: u64 = 0
+            while at < places.len() && x > g.tabs.x + places[at].x + places[at].w / 2.0 { at += 1 }
+            return .Some(.Strip { group: g.id, at })
+        }
+        if g.room.contains(x, y) { return .Some(.Group { group: g.id, side: drop_side(g.room, x, y) }) }
+    }
+    .None
+}
+
+fn App.drag_tab(mut a: App, x: f32, y: f32, is_copy: bool) {
+    let .Some(old) = std.mem.replace(mut a.tab_drag, .None) else { return }
+    let drag = move old
+    drag.has_started = drag.has_started || explorer.has_moved(drag.from, canvas.Point { x, y })
+    drag.is_copy = is_copy
+    drag.target = if drag.has_started { a.drop_target(x, y) } else { .None }
+    a.tab_drag = .Some(drag)
+}
+
+fn App.drop_tab(mut a: App) needs { std.sys.Fs } {
+    let .Some(drag) = std.mem.replace(mut a.tab_drag, .None) else { return }
+    let .Some(target) = drag.target else { return }
+    let .Some(i) = a.layout.groups[a.layout.at(drag.group)].find(drag.path) else { return }
+    match target {
+        .Strip { group, at } => a.move_tab(drag.group, i, group, .At(at), drag.is_copy)
+        .Group { group, side: .None } => if group != drag.group { a.move_tab(drag.group, i, group, .AfterActive, drag.is_copy) }
+        .Group { group, side: .Some(side) } => {
+            let is_alone = group == drag.group && a.layout.groups[a.layout.at(group)].tabs.len() == 1
+            if is_alone && !drag.is_copy { return }
+            let id = a.layout.split(group, side)
+            a.move_tab(drag.group, i, id, .AfterActive, drag.is_copy)
+        }
+    }
+}
+
+fn App.open_at(mut a: App, paths: [str], target: Target) needs { std.sys.Fs } {
+    match target {
+        .Strip { group, .. } => a.focus_group(group)
+        .Group { group, side: .None } => a.focus_group(group)
+        .Group { group, side: .Some(side) } => a.layout.active = if a.layout.groups[a.layout.at(group)].tabs.is_empty() { group } else { a.layout.split(group, side) }
+    }
+    for path in paths { a.open_file(path) }
+    let at = a.layout.current()
+    if a.layout.groups[at].tabs.is_empty() {
+        a.layout.remove(a.layout.groups[at].id)
+        a.settle()
+    }
+}

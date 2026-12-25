@@ -1,0 +1,127 @@
+namespace app
+
+const CLOSED_MAX: u64 = 20
+
+pub fn App.open_folder(mut a: App, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let root = std.sys.Fs.resolve(path) catch {
+        e => {
+            a.fail_with("Could not open the folder $path: ${e.kind.message()}")
+            return false
+        }
+    }
+    let tree = explorer.Tree.open(root, a.excluded()) catch {
+        e => {
+            a.session.remove_recent(root)
+            a.fail_with("Could not open the folder $root: ${e.kind.message()}")
+            return false
+        }
+    }
+    a.root = root.clone()
+    a.tree = move tree
+    a.files = []
+    a.layout = layout.Layout.new()
+    a.focus = .Tree
+    a.preferences = .None
+    a.closed = []
+    a.saved_window = .None
+    a.file_changes = fileops.History.new()
+    a.settings.open_folder(settings.folder_file(root))
+    a.apply_settings()
+    a.open_backups()
+    a.restore()
+    a.show_recovered()
+    a.session.add_recent(root)
+    true
+}
+
+fn App.start_empty(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    a.open_backups()
+    a.show_recovered()
+}
+
+pub fn App.open_file(mut a: App, path: str) needs { std.sys.Fs } { a.show_path(path, false) }
+
+pub fn App.preview_file(mut a: App, path: str) needs { std.sys.Fs } { a.show_path(path, a.settings.bool(settings.ENABLE_PREVIEW)) }
+
+priv fn App.show_path(mut a: App, path: str, is_preview: bool) needs { std.sys.Fs } {
+    if a.file_of(path) is .None && !a.load_file(path) { return }
+    a.show_tab_of(path, is_preview)
+    if is_on_disk(path) { a.session.add_recent_file(path) }
+}
+
+fn App.load_file(mut a: App, path: str) -> bool needs { std.sys.Fs } {
+    let name = documents.name_of(path)
+    let loaded = documents.load(path) catch {
+        e => {
+            a.fail_with("Could not open $name: ${e.message()}")
+            return false
+        }
+    }
+    let file = OpenFile { path: path.clone(), editor: editor.Editor.new(loaded.content, syntax.Language.for_file(name)), stamp: .Some(loaded.stamp), encoding: loaded.encoding, is_locked: loaded.is_locked }
+    file.editor.is_read_only = loaded.is_locked
+    a.add_file(move file)
+    true
+}
+
+fn App.add_file(mut a: App, move file: OpenFile) needs { std.sys.Fs } {
+    a.files.push(file)
+    a.resolve_rules(a.files.len() - 1)
+}
+
+fn App.free_untitled(a: App) -> str {
+    let n: u64 = 1
+    let path = "${UNTITLED}Untitled-1"
+    while a.file_of(path) is .Some(_) || a.backups.has(path) {
+        n += 1
+        path = "${UNTITLED}Untitled-$n"
+    }
+    path
+}
+
+pub fn App.new_file(mut a: App) needs { std.sys.Fs } {
+    let path = a.free_untitled()
+    a.add_file(OpenFile { path: path.clone(), editor: editor.Editor.new("", syntax.Language.for_file("")) })
+    a.show_tab_of(path, false)
+}
+
+fn App.show_version(mut a: App, path: str, name: str, content: str) needs { std.sys.Fs } {
+    if a.file_of(path) is .None {
+        let file = OpenFile { path: path.clone(), editor: editor.Editor.new(content, syntax.Language.for_file(name)) }
+        file.editor.is_read_only = true
+        a.add_file(move file)
+    }
+    a.show_tab_of(path, false)
+}
+
+fn App.remember_closed(mut a: App, path: str) {
+    if !is_on_disk(path) { return }
+    a.closed.retain({ p => p != path })
+    a.closed.push(path.clone())
+    if a.closed.len() > CLOSED_MAX { a.closed.drop_front(1) }
+}
+
+fn App.reopen_closed(mut a: App) needs { std.sys.Fs } {
+    while a.closed.try_pop() is .Some(path) {
+        if std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } {
+            a.open_file(path)
+            return
+        }
+    }
+}
+
+fn App.open_config(mut a: App, path: str, start: str) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }) {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+            std.sys.Fs.write(path, std.bytes.of_str(start))?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                a.fail_with("Could not create $path: ${kind.message()}")
+                return
+            }
+        }
+    }
+    a.open_file(path)
+}
+
+fn App.excluded(a: App) -> Vec<str> { a.settings.list(settings.EXCLUDE) }

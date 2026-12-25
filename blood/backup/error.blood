@@ -1,0 +1,22 @@
+namespace backup
+
+@derive(Eq, Show)
+pub enum Error {
+    NoPath
+    TooLarge
+    NotFound
+    SizeMismatch
+    NotUtf8
+    Io(std.sys.IoError)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NoPath => "The backup has no path"
+        .TooLarge => "The backups are over their size limit"
+        .NotFound => "There is no backup of this file"
+        .SizeMismatch => "The backup does not match its description"
+        .NotUtf8 => "The backup is not UTF-8 text"
+        .Io(cause) => documents.io_message(cause)
+    }
+}

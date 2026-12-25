@@ -12,4 +12,16 @@ pub struct LineChange {
     pub line: u64
     pub removed: u64
     pub added: u64
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub len: u64 = 0
+}
+
+pub fn moved_offset(at: u64, changes: [LineChange]) -> u64 {
+    let place = at
+    for c in changes {
+        if c.from >= at { break }
+        place = if at >= c.to { place - (c.to - c.from) + c.len } else { place - (at - c.from) + std.num.min(c.len, at - c.from) }
+    }
+    place
 }

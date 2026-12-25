@@ -1,0 +1,59 @@
+namespace app.system_tests
+
+test "the system look changes the colors only for the System theme" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = app.support_tests.send(mut a, .Look(canvas.Look { is_dark: false, has_contrast: false, accent: .Some(0xFF0000) }))
+            assert !a.palette.is_dark
+            app.support_tests.put(a.paths.settings(), "{ \"workbench.colorTheme\": \"Dark\" }")?
+            let _ = app.support_tests.send(mut a, .Focus)
+            assert a.palette.is_dark
+        }
+    }
+}
+
+test "the system menu bar gets the commands and runs them" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.is_native = true
+            let shown = app.support_tests.send(mut a, .Shown)
+            let .Some(menus) = shown.menus else { return }
+            assert menus.contains("item\tworkbench.action.files.save\tSave\t115\t1\t1\n")
+            assert app.support_tests.send(mut a, .Poll).menus is .None
+            assert !app.support_tests.shows(a, "File")
+            a.open_file(dir.join("work/b.go")?)
+            let .Some(next) = app.support_tests.send(mut a, .Poll).menus else { return }
+            assert next.contains("item\tworkbench.action.files.save\tSave\t115\t1\t0\n")
+            let _ = app.support_tests.send(mut a, .Menu("workbench.action.toggleSidebarVisibility"))
+            assert !a.has_sidebar
+            assert app.support_tests.send(mut a, .Menu("workbench.action.files.openFile")).ask == .Some(.OpenFile)
+            let _ = app.support_tests.send(mut a, .Answered { ask: .OpenFile, path: dir.join("work/A.txt")? })
+            assert app.support_tests.tabs_of(a) == "b.go A.txt*"
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            let .Some(ask) = app.support_tests.send(mut a, .Menu("workbench.action.files.saveAs")).ask else { return }
+            let _ = app.support_tests.send(mut a, .Answered { ask, path: dir.join("work/copy.txt")? })
+            assert app.support_tests.read(dir.join("work/copy.txt")?) == "xtext" && app.support_tests.read(dir.join("work/A.txt")?) == "text"
+        }
+    }
+}
+
+test "a right click on text opens a menu that keeps the selection" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.press(mut a, .Char('a'), app.support_tests.CMD)
+            let at = a.areas(app.support_tests.metrics()).groups[0].editor.at
+            let _ = app.support_tests.click(mut a, at.x + 80.0, at.y + 5.0, .Right)
+            assert app.support_tests.click_on(mut a, "Copy").copy == .Some("package b\n")
+        }
+    }
+}

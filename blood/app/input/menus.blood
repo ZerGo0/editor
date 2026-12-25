@@ -1,0 +1,92 @@
+namespace app
+
+priv fn choice(id: str, label: str = "") -> menus.Choice { menus.Choice { id: id.clone(), label: label.clone() } }
+
+fn App.menu_command(a: App, id: str) -> Option<menus.Command> {
+    let c = a.registry.get(id)?
+    let is_checked = id == "workbench.action.toggleSidebarVisibility" && a.has_sidebar
+    let chords = a.keymap.chords_for(id)
+    let shortcut: Option<menus.Shortcut> = if !chords.is_empty() && chords[0].second is .None { .Some(menus.Shortcut { key: chords[0].first.key(), mods: chords[0].first.modifiers() }) } else { .None }
+    let keys = if chords.is_empty() { tree_keys(id).clone() } else { a.keymap.label(id) }
+    .Some(menus.Command { title: c.title.clone(), keys, shortcut, is_disabled: !a.is_enabled(id), is_checked })
+}
+
+priv fn tree_keys(id: str) -> str {
+    match id {
+        "renameFile" => "↩"
+        "moveFileToTrash" => "⌘⌫"
+        "filesExplorer.cut" => "⌘X"
+        "filesExplorer.copy" => "⌘C"
+        "filesExplorer.paste" => "⌘V"
+        _ => ""
+    }
+}
+
+fn App.menu_at(a: App, menu: u64) -> menus.Open { menus.Open.new(menu, { id => a.menu_command(id) }) }
+
+priv fn App.show_menu(mut a: App, choices: [menus.Choice], x: f32, y: f32) {
+    a.forget_hover()
+    a.picker = .None
+    let open = menus.Open.context(choices, canvas.Point { x, y }, { id => a.menu_command(id) })
+    if !open.is_empty() { a.menu = .Some(open) }
+}
+
+fn App.show_tab_menu(mut a: App, x: f32, y: f32) {
+    let is_pinned = a.active_tab() is .Some(tab) && tab.is_pinned
+    a.show_menu([
+        choice("workbench.action.closeActiveEditor", "Close"), choice("workbench.action.closeOtherEditors", "Close Others")
+        choice("workbench.action.closeEditorsToTheRight", "Close to the Right"), choice("workbench.action.closeUnmodifiedEditors", "Close Saved")
+        choice("workbench.action.closeEditorsInGroup", "Close All"), choice("")
+        choice("workbench.action.files.copyPathOfActiveFile", "Copy Path"), choice("workbench.action.files.copyRelativePathOfActiveFile", "Copy Relative Path"), choice("")
+        choice("workbench.action.files.revealActiveFileInFinder", a.reveal_label()), choice("workbench.files.action.showActiveFileInExplorer", "Reveal in Explorer View")
+        choice("history.show"), choice("history.restore"), choice("")
+        choice("workbench.action.keepEditor"), choice(if is_pinned { "workbench.action.unpinEditor" } else { "workbench.action.pinEditor" }), choice("")
+        choice("workbench.action.splitEditorRight", "Split Right"), choice("workbench.action.splitEditorDown", "Split Down")
+    ], x, y)
+}
+
+fn App.show_group_menu(mut a: App, x: f32, y: f32) {
+    a.show_menu([
+        choice("workbench.action.files.newUntitledFile"), choice("workbench.action.reopenClosedEditor"), choice("")
+        choice("workbench.action.closeUnmodifiedEditors", "Close Saved"), choice("workbench.action.closeEditorsInGroup", "Close All"), choice("")
+        choice("workbench.action.splitEditorRight", "Split Right"), choice("workbench.action.splitEditorDown", "Split Down")
+    ], x, y)
+}
+
+fn App.show_text_menu(mut a: App, x: f32, y: f32) {
+    a.show_menu([
+        choice("editor.action.clipboardCutAction", "Cut"), choice("editor.action.clipboardCopyAction", "Copy"), choice("editor.action.clipboardPasteAction", "Paste"), choice("")
+        choice("editor.action.selectAll", "Select All"), choice("")
+        choice("history.show"), choice("history.restore"), choice("workbench.files.action.compareWithSaved", "Compare with Saved"), choice("")
+        choice("workbench.action.showCommands", "Command Palette...")
+    ], x, y)
+}
+
+fn App.show_tree_menu(mut a: App, is_on_row: bool, x: f32, y: f32) {
+    let is_file = is_on_row && a.tree_file() is .Some(_)
+    let choices: Vec<menus.Choice> = []
+    if is_file { choices.push(choice("explorer.openToSide")) } else { choices.append_move([choice("explorer.newFile"), choice("explorer.newFolder")]) }
+    if is_on_row { choices.append_move([choice("workbench.action.files.revealActiveFileInFinder", a.reveal_label()), choice("")]) } else { choices.push(choice("")) }
+    if is_file { choices.append_move([choice("explorer.showHistory"), choice("")]) }
+    if is_on_row { choices.append_move([choice("filesExplorer.cut"), choice("filesExplorer.copy")]) }
+    if !is_file { choices.push(choice("filesExplorer.paste")) }
+    if is_on_row {
+        choices.append_move([
+            choice("explorer.duplicate"), choice("")
+            choice("workbench.action.files.copyPathOfActiveFile", "Copy Path"), choice("workbench.action.files.copyRelativePathOfActiveFile", "Copy Relative Path"), choice("")
+            choice("renameFile"), choice("moveFileToTrash")
+        ])
+    }
+    choices.append_move([choice(""), choice("explorer.undo", a.file_changes.undo_label() ?? "Undo"), choice("explorer.redo", a.file_changes.redo_label() ?? "Redo")])
+    a.show_menu(choices, x, y)
+}
+
+priv fn App.reveal_label(a: App) -> str { if a.is_native { "Reveal in Finder" } else { "Open Containing Folder" } }
+
+fn App.sync_menus(mut a: App, mut requests: canvas.Requests) {
+    if !a.is_native { return }
+    let description = menus.describe({ id => a.menu_command(id) })
+    if description == a.sent_menus { return }
+    a.sent_menus = description.clone()
+    requests.menus = .Some(description)
+}

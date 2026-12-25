@@ -1,0 +1,113 @@
+namespace backup.damage_tests
+
+test "a damaged entry is reported, and its files stay" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/good", "x")?
+        for (name, content) in [("bad.json", "{"), ("empty.json", ""), ("pathless.json", "{\"path\":\"\",\"size\":1}"), ("time.json", "{\"path\":\"/t\",\"size\":1,\"diskModTime\":\"soon\"}"), ("lost.txt", "a draft")] {
+            backup.support_tests.put(dir.join(name)?, content)?
+        }
+        let before = backup.support_tests.names_in(dir.path())?
+        let again = backup.Store.open(dir.path())
+        assert again.problems.len() == 5
+        assert again.entries().len() == 1 && again.has("/good")
+        assert backup.support_tests.names_in(dir.path())? == before
+    }
+}
+
+test "a new backup does not replace the files of a damaged one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/a", "the only copy")?
+        let names = backup.support_tests.names_in(dir.path())?
+        backup.support_tests.put(dir.join(names[0])?, "{")?
+        let again = backup.Store.open(dir.path())
+        assert !again.has("/a")
+        backup.support_tests.write(mut again, "/a", "new")?
+        assert again.read("/a")?.content == "new"
+        assert std.sys.Fs.read_text(dir.join("${names[1]}.broken")?)? == "the only copy"
+        assert std.sys.Fs.read_text(dir.join("${names[0]}.broken")?)? == "{"
+        assert backup.Store.open(dir.path()).problems.is_empty()
+    }
+}
+
+test "a text that is missing or has another size is not read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/a", "draft")?
+        let file = dir.join(backup.support_tests.names_in(dir.path())?[1])?
+        backup.support_tests.put(file, "dra")?
+        let shorter = backup.Store.open(dir.path())
+        assert shorter.problems.len() == 1
+        assert backup.support_tests.read_error(shorter, "/a") == .Some(.SizeMismatch)
+        std.sys.Fs.write(file, [0x61, 0xFF, 0x62, 0x63, 0x64])?
+        assert backup.support_tests.read_error(backup.Store.open(dir.path()), "/a") == .Some(.NotUtf8)
+        std.sys.Fs.remove(file)?
+        let missing = backup.Store.open(dir.path())
+        assert missing.problems.len() == 1
+        assert backup.support_tests.read_error(missing, "/a") is .Some(.Io(_))
+    }
+}
+
+test "a full disk keeps the old backup, wherever the write stops" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/a", "the old draft")?
+        let names = backup.support_tests.names_in(dir.path())?
+        let content = "the new draft ".repeat(4)
+        for room in 0..content.len() {
+            provide { backup.faults_tests.FullDisk(room) } {
+                assert backup.support_tests.write_error(mut store, "/a", content) is .Some(e) && e.message() == "The disk is full"
+            }
+            assert backup.support_tests.names_in(dir.path())? == names
+            assert store.read("/a")?.content == "the old draft"
+            let again = backup.Store.open(dir.path())
+            assert again.problems.is_empty() && again.read("/a")?.content == "the old draft"
+        }
+    }
+}
+
+test "a stop between the two writes of a first backup keeps the text on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        provide { backup.faults_tests.StoppedBeforeMeta } {
+            assert backup.support_tests.write_error(mut store, "/a", "first") is .Some(.Io(_))
+        }
+        let again = backup.Store.open(dir.path())
+        assert again.problems.len() == 1 && again.problems[0].ends_with("has no description")
+        assert again.entries().is_empty()
+        backup.support_tests.write(mut again, "/a", "second")?
+        let broken = [n.clone() for n in backup.support_tests.names_in(dir.path())? if n.ends_with(".txt.broken")]
+        assert broken.len() == 1
+        assert std.sys.Fs.read_text(dir.join(broken[0])?)? == "first"
+        assert backup.Store.open(dir.path()).read("/a")?.content == "second"
+    }
+}
+
+test "a stop between the two writes never pairs a new text with a description of another size" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let store = backup.Store.open(dir.path())
+        backup.support_tests.write(mut store, "/a", "old")?
+        provide { backup.faults_tests.StoppedBeforeMeta } {
+            assert backup.support_tests.write_error(mut store, "/a", "newer") is .Some(.Io(_))
+        }
+        let again = backup.Store.open(dir.path())
+        assert again.problems.len() == 1
+        assert backup.support_tests.read_error(again, "/a") == .Some(.SizeMismatch)
+        let now = std.time.utc(std.time.parse_rfc3339("2026-01-02T03:04:05Z")?)
+        let kept = again.keep("/a", dir.join("Recovered")?, "a", now)?
+        assert std.sys.Fs.read_text(kept)? == "newer"
+    }
+}

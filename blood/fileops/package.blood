@@ -1,0 +1,5 @@
+Package {
+    name: "fileops"
+    caps: [.Fs]
+    test_caps: [.Env, .Clock]
+}

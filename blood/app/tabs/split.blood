@@ -1,0 +1,79 @@
+namespace app
+
+fn App.split(mut a: App, side: layout.Direction) needs { std.sys.Fs } {
+    let .Some(tab) = a.active_tab() else { return }
+    let id = a.layout.split(a.layout.active, side)
+    a.is_maximized_group = false
+    let at = a.layout.at(id)
+    let _ = a.layout.groups[at].open(tab.path, false)
+    a.focus_group(id)
+}
+
+fn App.move_active_to(mut a: App, group: u64) needs { std.sys.Fs } {
+    let from = a.layout.active
+    let i = a.layout.groups[a.layout.current()].active
+    if group == from || i >= a.tab_count() { return }
+    a.move_tab(from, i, group, .AfterActive, false)
+}
+
+fn App.move_tab(mut a: App, from: u64, i: u64, to: u64, slot: layout.Slot, is_copy: bool) needs { std.sys.Fs } {
+    let source = a.layout.at(from)
+    if i >= a.layout.groups[source].tabs.len() { return }
+    if from != to { a.layout.groups[source].keep_open(i) }
+    if is_copy && from != to {
+        let target = a.layout.at(to)
+        let path = a.layout.groups[source].tabs[i].path.clone()
+        if a.layout.groups[target].find(path) is .None { a.layout.groups[target].put(layout.Tab { path: path.clone() }, slot) }
+        let shown = a.layout.groups[target].find(path) ?? 0
+        a.layout.groups[target].show(shown)
+    } else {
+        a.layout.move_tab(from, i, to, slot)
+    }
+    a.focus_group(to)
+}
+
+fn App.move_to_side(mut a: App, side: layout.Direction) needs { std.sys.Fs } {
+    if a.active_tab() is .None { return }
+    let next = a.group_places(a.metrics).neighbor(a.layout.active, side)
+    a.move_active_to(next ?? a.layout.split(a.layout.active, side))
+}
+
+fn App.move_to_adjacent(mut a: App, is_next: bool) needs { std.sys.Fs } {
+    if a.active_tab() is .None { return }
+    let ids = a.layout.root.ids()
+    let at = ids.find_index({ id => id == a.layout.active }) ?? 0
+    let is_edge = if is_next { at + 1 == ids.len() } else { at == 0 }
+    let side: layout.Direction = if is_next { .Right } else { .Left }
+    a.move_active_to(if is_edge { a.layout.split(a.layout.active, side) } else if is_next { ids[at + 1] } else { ids[at - 1] })
+}
+
+fn App.move_to_edge(mut a: App, is_last: bool) needs { std.sys.Fs } {
+    let ids = a.layout.root.ids()
+    a.move_active_to(ids[if is_last { ids.len() - 1 } else { 0 }])
+}
+
+fn App.move_in_group(mut a: App, is_right: bool) {
+    let at = a.layout.current()
+    let i = a.layout.groups[at].active
+    if is_right && i + 1 < a.tab_count() { a.layout.groups[at].move_tab(i, i + 2) }
+    if !is_right && i > 0 { a.layout.groups[at].move_tab(i, i - 1) }
+}
+
+fn App.toggle_maximized(mut a: App) { a.is_maximized_group = !a.is_maximized_group && a.layout.groups.len() > 1 }
+
+fn App.toggle_only_editor(mut a: App) {
+    let is_only = !a.has_sidebar && (a.is_maximized_group || a.layout.groups.len() < 2)
+    a.show_sidebar(is_only)
+    a.is_maximized_group = !is_only && a.layout.groups.len() > 1
+}
+
+fn App.open_beside(mut a: App, path: str) needs { std.sys.Fs } {
+    let next = a.group_places(a.metrics).neighbor(a.layout.active, .Right)
+    if next is .Some(group) { a.focus_group(group) } else if a.active_tab() is .Some(_) { a.layout.active = a.layout.split(a.layout.active, .Right) }
+    a.open_file(path)
+    let group = a.layout.active
+    if a.layout.groups[a.layout.at(group)].tabs.is_empty() {
+        a.layout.remove(group)
+        a.settle()
+    }
+}

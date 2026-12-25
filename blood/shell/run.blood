@@ -2,6 +2,9 @@ namespace shell
 
 const EXIT_NO_WINDOW: u8 = 2
 const SCALE_UNIT: f32 = 1000.0
+const NO_FD: i32 = -1
+const POLL_TIMER: str = "poll"
+const POLL_MS: i64 = 500
 
 pub struct Start {
     pub title: str
@@ -10,6 +13,7 @@ pub struct Start {
     pub min_width: f32
     pub min_height: f32
     pub origin: Option<canvas.Point> = .None
+    pub is_maximized: bool = false
     pub is_dark: bool = true
     pub code_font: Option<str> = .None
 }
@@ -34,7 +38,7 @@ pub fn run<S: std.Storable>(
     view: |S, canvas.Metrics| -> canvas.Frame,
     on_event: |mut S, move canvas.Event, canvas.Metrics, mut canvas.Requests| -> (),
     load: |str, bool| -> Option<str>,
-) -> u8 from {} needs { ui.WindowHost } {
+) -> u8 from {} needs { ui.WindowHost, native.Host, ui.desktop.Host } {
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     let code_face = ui.FACE_MONO
@@ -48,6 +52,7 @@ pub fn run<S: std.Storable>(
     let title = start.title.clone()
     let is_dark = start.is_dark
     let is_shown = false
+    let native_fd: i32 = NO_FD
     let zoom: f32 = 1.0
     let caret_shown: Option<canvas.Rect> = .None
     while true {
@@ -64,6 +69,8 @@ pub fn run<S: std.Storable>(
             { _h, sh =>
                 sh.window_with(ui.app.MAIN, title, spec_of(start, is_dark))
                 sh.on_close(.Close)
+                sh.every(POLL_TIMER, std.time.millis(POLL_MS), .Poll)
+                if native_fd >= 0 { sh.fd(native_fd, .Native) }
             },
             { _id, h, v =>
                 if !is_measured { measured = .Some(measure_letters(mut v, code_face)) }
@@ -85,11 +92,16 @@ pub fn run<S: std.Storable>(
                 v.on_input() { move e => reply_of(e) }
             },
             { h, move msg, cmds =>
-                let next = h.receive(move msg)
-                while move next is .Some(event) {
-                    let requests = canvas.Requests {}
-                    on_event(mut h.state, move event, h.metrics, mut requests)
-                    next = h.fulfil(move requests, mut cmds, window)
+                let events = if msg is .Native { native_events(window) } else { [] }
+                if h.receive(move msg) is .Some(event) { events.push(event) }
+                while !events.is_empty() {
+                    let following: Vec<canvas.Event> = []
+                    for event in events {
+                        let requests = canvas.Requests {}
+                        on_event(mut h.state, event.clone(), h.metrics, mut requests)
+                        following.append_move(h.fulfil(move requests, mut cmds, window))
+                    }
+                    events = following
                 }
             })
         if !is_running { return 0 }
@@ -109,7 +121,13 @@ pub fn run<S: std.Storable>(
         }
         host.screenshot = .None
         zoom = next_zoom
+        let window_state = native.window_state(runner.window_handle(ui.app.MAIN))
+        host.metrics.is_maximized = window_state.is_maximized
+        host.metrics.is_full_screen = window_state.is_full_screen
         if !is_shown {
+            native_fd = native.Host.start()
+            if start.is_maximized { native.Host.maximize(runner.window_handle(ui.app.MAIN)) }
+            native.Host.keep_visible(runner.window_handle(ui.app.MAIN))
             is_shown = runner.send(mut host, ui.app.MAIN, .Tick, { _h, move _msg, cmds =>
                 cmds.focus(ui.key(ROOT))
                 cmds.after(std.time.millis(1), .Shown)

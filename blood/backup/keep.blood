@@ -1,0 +1,25 @@
+namespace backup
+
+const KEPT_TIME: str = "%Y-%m-%d %H.%M.%S"
+
+pub fn Store.keep(mut s: Store, path: str, dir: str, name: str, now: std.time.DateTime) -> str needs { std.sys.Fs } fails { Error } {
+    if !s.has(path) { fail Error.NotFound }
+    let key = key_of(path)
+    let kept = move_text(text_file(s.dir, key), dir, "$name ${std.time.format_civil(now, KEPT_TIME)}") catch { e => fail Error.Io(e) }
+    let _ = s.metas.remove(path)
+    let meta_path = meta_file(s.dir, key)
+    remove_file(meta_path) catch { e => s.problems.push("Could not remove $meta_path: ${documents.io_message(e)}") }
+    kept
+}
+
+priv fn move_text(from: str, dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    make_private_folder(dir)?
+    let kept = std.path.join(dir, "$name.$TEXT_EXTENSION")
+    let copy: u64 = 2
+    while std.sys.Fs.exists(kept)? {
+        kept = std.path.join(dir, "$name $copy.$TEXT_EXTENSION")
+        copy += 1
+    }
+    std.sys.Fs.rename(from, kept)?
+    kept
+}

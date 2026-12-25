@@ -1,0 +1,42 @@
+namespace glob
+
+const ANY_FOLDERS: str = "**"
+
+pub fn matches(pattern: str, path: str) -> bool {
+    let trimmed = pattern.trim_bytes({ b => b == '/' })
+    if trimmed.contains("/") { matches_parts(trimmed, 0, path, 0) } else { matches_name(trimmed, path[last_part(path)..]) }
+}
+
+pub fn matches_any(patterns: [str], path: str) -> bool {
+    for pattern in patterns { if matches(pattern, path) { return true } }
+    false
+}
+
+priv fn last_part(path: str) -> u64 { std.text.rskip_bytes(path, path.len(), { b => b != '/' }) }
+
+priv fn part_end(path: str, from: u64) -> u64 { std.text.find_byte_from(path, from, { b => b == '/' }) ?? path.len() }
+
+priv fn matches_parts(pattern: str, pattern_from: u64, path: str, path_from: u64) -> bool {
+    let at = pattern_from
+    let from = path_from
+    while at <= pattern.len() {
+        let end = part_end(pattern, at)
+        let part: view str = pattern[at..end]
+        at = end + 1
+        if part == ANY_FOLDERS { return matches_after_any(pattern, at, path, from) }
+        if from > path.len() { return false }
+        let stop = part_end(path, from)
+        if !matches_name(part, path[from..stop]) { return false }
+        from = stop + 1
+    }
+    from > path.len()
+}
+
+priv fn matches_after_any(pattern: str, at: u64, path: str, path_from: u64) -> bool {
+    let from = path_from
+    while from <= path.len() {
+        if matches_parts(pattern, at, path, from) { return true }
+        from = part_end(path, from) + 1
+    }
+    matches_parts(pattern, at, path, from)
+}

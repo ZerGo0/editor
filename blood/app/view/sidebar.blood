@@ -1,0 +1,82 @@
+namespace app
+
+const OPEN_HEADER: str = "open-editors"
+const OPEN_ROWS: str = "open-editor"
+const OPEN_CLOSES: str = "open-editor-close"
+
+struct OpenRow {
+    group: u64
+    index: Option<u64>
+    title: str
+}
+
+fn App.open_rows(a: App) -> Vec<OpenRow> {
+    let rows: Vec<OpenRow> = []
+    let ids = a.layout.root.ids()
+    for n in 0..ids.len() {
+        let g = a.layout.groups[a.layout.at(ids[n])]
+        if ids.len() > 1 { rows.push(OpenRow { group: g.id, index: .None, title: "Group ${n + 1}" }) }
+        for i in 0..g.tabs.len() { rows.push(OpenRow { group: g.id, index: .Some(i), title: a.title_of(g.tabs[i].path) }) }
+    }
+    rows
+}
+
+fn App.draw_sidebar(a: App, areas: Areas, mut p: design.Painter) {
+    let is_focused = a.has_focus && a.focus == .Tree && !a.has_layer()
+    p.open(areas.view_title, p.palette.layer.side_bar)
+    p.view_title("Explorer")
+    p.open(areas.open_header, p.palette.layer.section_header)
+    let title = p.bounds()
+    p.section_header("Open Editors", canvas.Rect { x: design.TWISTIE_WIDTH, w: title.w - design.TWISTIE_WIDTH, ..title })
+    p.twistie(a.has_open_editors, title, p.palette.text.primary)
+    a.command_target("workbench.explorer.openEditorsView.toggle", title, mut p)
+    if a.has_open_editors { a.draw_open_editors(areas.open_rows, mut p) }
+    p.open(areas.section, p.palette.layer.section_header)
+    p.section_header(if a.root.is_empty() { "No Folder Open" } else { documents.name_of(a.root) }, p.bounds())
+    if !a.root.is_empty() { a.draw_tree_buttons(mut p) }
+    p.open(areas.tree, p.palette.layer.side_bar)
+    if a.root.is_empty() {
+        p.empty_action("folder-open", "No folder is open", "Open a folder to see its files.", design.EmptyAction { label: "Open Folder...", command: "workbench.action.files.openFolder" })
+    } else {
+        a.tree.draw(is_focused, { path => a.is_file_modified(path) }, mut p)
+    }
+}
+
+priv fn App.draw_tree_buttons(a: App, mut p: design.Painter) {
+    let buttons: [(str, str); 4] = [
+        ("explorer.newFile", "file-add"), ("explorer.newFolder", "folder-add")
+        ("workbench.files.action.refreshFilesExplorer", "refresh"), ("workbench.files.action.collapseExplorerFolders", "collapse-all")
+    ]
+    let x = p.pane.w - design.GAP_INLINE - buttons.len().to_f32() * design.ICON_BUTTON_SIZE
+    for (id, icon) in buttons {
+        a.command_icon(id, icon, canvas.Rect { x, w: design.ICON_BUTTON_SIZE, ..p.bounds() }, false, mut p)
+        x += design.ICON_BUTTON_SIZE
+    }
+}
+
+// TECHDEBT: Shows the first 9 open editors and does not scroll; give the list its own scroll when more tabs are common.
+priv fn App.draw_open_editors(a: App, at: canvas.Rect, mut p: design.Painter) {
+    p.open(at, p.palette.layer.side_bar)
+    let rows = a.open_rows()
+    for n in 0..std.num.min(rows.len(), OPEN_ROWS_MAX) {
+        let row = canvas.Rect { y: n.to_f32() * design.ROW_HEIGHT, h: design.ROW_HEIGHT, ..p.bounds() }
+        let .Some(i) = rows[n].index else {
+            p.text(rows[n].title, canvas.Rect { x: design.PAD_ROW, w: row.w - design.PAD_ROW, ..row }, p.palette.text.secondary, design.TITLE)
+            continue
+        }
+        let g = a.layout.groups[a.layout.at(rows[n].group)]
+        let path = g.tabs[i].path
+        let is_modified = a.is_file_modified(path)
+        p.row(row, design.RowState { is_selected: g.id == a.layout.active && g.active == i })
+        let x = design.PAD_ROW + design.TWISTIE_WIDTH
+        p.file_icon(a.tab_icon(path), canvas.Rect { x, w: design.ICON_SIZE, ..row })
+        let label = x + design.ICON_SIZE + design.GAP_ROW_ICON
+        let close = design.tab_close(row)
+        p.text(rows[n].title, canvas.Rect { x: label, w: close.x - label, ..row }, if is_modified { p.palette.git.modified } else { p.palette.text.primary })
+        p.target(row, .Owned { list: OPEN_ROWS, owner: g.id, index: i }, a.paths.display(path))
+        if p.is_over(row) {
+            p.icon_button("close", close)
+            p.target(close, .Owned { list: OPEN_CLOSES, owner: g.id, index: i }, "Close")
+        }
+    }
+}

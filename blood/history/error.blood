@@ -1,0 +1,20 @@
+namespace history
+
+@derive(Eq, Show)
+pub enum Error {
+    TooLarge
+    BadHash
+    MissingVersion
+    DamagedVersion
+    Io(std.sys.IoError)
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .TooLarge => "The file is too large for Local History"
+        .BadHash => "The version identifier is not valid"
+        .MissingVersion => "The saved content of this version is missing"
+        .DamagedVersion => "The saved content of this version is damaged"
+        .Io(cause) => "Local History cannot use ${cause.path}: ${cause.kind.message()}"
+    }
+}

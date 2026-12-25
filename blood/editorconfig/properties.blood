@@ -1,0 +1,84 @@
+namespace editorconfig
+
+const UNSET_VALUE: str = "unset"
+const TAB_VALUE: str = "tab"
+const SPACE_VALUE: str = "space"
+
+@derive(Copy, Eq, Show)
+pub enum IndentStyle {
+    Tab
+    Space
+}
+
+@derive(Copy, Eq, Show)
+pub enum EndOfLine {
+    Lf
+    Crlf
+    Cr
+}
+
+pub fn EndOfLine.text(end: EndOfLine) -> str {
+    match end {
+        .Lf => "\n"
+        .Crlf => "\r\n"
+        .Cr => "\r"
+    }
+}
+
+@derive(Eq, Show)
+pub struct Properties {
+    pub indent_style: Option<IndentStyle> = .None
+    pub indent_size: Option<u64> = .None
+    pub tab_width: Option<u64> = .None
+    pub end_of_line: Option<EndOfLine> = .None
+    pub charset: Option<str> = .None
+    pub trim_trailing_whitespace: Option<bool> = .None
+    pub insert_final_newline: Option<bool> = .None
+    pub max_line_length: Option<u64> = .None
+}
+
+pub fn Properties.from_values(values: Map<str, str>) -> Properties {
+    let size = value_of(values, "indent_size")
+    let properties = Properties {
+        indent_style: match value_of(values, "indent_style") {
+            .Some(style) => if style == TAB_VALUE { .Some(.Tab) } else if style == SPACE_VALUE { .Some(.Space) } else { .None }
+            .None => .None
+        }
+        indent_size: positive(size)
+        tab_width: positive(value_of(values, "tab_width"))
+        end_of_line: match value_of(values, "end_of_line") {
+            .Some(end) => if end == "lf" { .Some(.Lf) } else if end == "crlf" { .Some(.Crlf) } else if end == "cr" { .Some(.Cr) } else { .None }
+            .None => .None
+        }
+        charset: value_of(values, "charset")
+        trim_trailing_whitespace: toggle(value_of(values, "trim_trailing_whitespace"))
+        insert_final_newline: toggle(value_of(values, "insert_final_newline"))
+        max_line_length: positive(value_of(values, "max_line_length"))
+    }
+    let is_tab_size = size is .Some(text) && text == TAB_VALUE
+    if is_tab_size || (properties.indent_size.is_none() && properties.indent_style == .Some(.Tab)) {
+        properties.indent_size = properties.tab_width
+    }
+    if properties.tab_width.is_none() { properties.tab_width = properties.indent_size }
+    properties
+}
+
+priv fn value_of(values: Map<str, str>, key: str) -> Option<str> {
+    let .Some(value) = values.get_view(key) else { return .None }
+    if value == UNSET_VALUE { return .None }
+    .Some(value.to_owned())
+}
+
+priv fn toggle(value: Option<str>) -> Option<bool> {
+    let .Some(text) = value else { return .None }
+    if text == "true" { return .Some(true) }
+    if text == "false" { return .Some(false) }
+    .None
+}
+
+priv fn positive(value: Option<str>) -> Option<u64> {
+    let .Some(text) = value else { return .None }
+    let .Some(n) = (try std.num.parse_u64(text)).ok() else { return .None }
+    if n == 0 { return .None }
+    .Some(n)
+}

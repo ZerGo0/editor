@@ -1,0 +1,33 @@
+namespace app
+
+fn App.ask_delete(mut a: App, paths: [str], uses_trash: bool) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if paths.is_empty() { return }
+    let folders: u64 = 0
+    for node in a.tree.nodes { if node.is_dir && paths.any({ p => p == node.path }) { folders += 1 } }
+    let modified = a.unsaved().filter({ f => paths.any({ p => f == p || fileops.is_inside(f, p) }) }).len()
+    let request = fileops.DeleteRequest { paths: paths.to_vec(), folders, modified, uses_trash, must_confirm: !uses_trash || a.settings.bool(settings.CONFIRM_DELETE) }
+    if request.question() is .Some(question) {
+        a.dialog = .Some(question_dialog(question, .Delete { paths: paths.to_vec(), uses_trash }))
+    } else {
+        a.delete(paths, uses_trash)
+    }
+}
+
+fn App.delete(mut a: App, paths: [str], uses_trash: bool) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if uses_trash { a.move_to_trash(paths) } else { a.delete_forever(paths) }
+}
+
+priv fn App.move_to_trash(mut a: App, paths: [str]) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    let batch = fileops.trash(paths)
+    a.file_changes.record(batch.change)
+    a.follow(batch.change)
+    let .Some(failure) = batch.failure else { return }
+    a.log.push("Could not move ${failure.path} to the Trash: ${failure.error.message()}")
+    a.dialog = .Some(question_dialog(fileops.trash_failed_question(), .Delete { paths: paths[batch.change.removed.len()..].to_vec(), uses_trash: false }))
+}
+
+priv fn App.delete_forever(mut a: App, paths: [str]) needs { std.sys.Fs, std.sys.Clock } {
+    let removed = fileops.remove_forever(paths)
+    a.follow(fileops.Change { label: "", removed: [fileops.Trashed { path: p.clone(), place: "" } for p in removed.paths] })
+    if removed.failure is .Some(failure) { a.fail_with("Could not delete ${fileops.name_of(failure.path)}: ${failure.error.message()}") }
+}

@@ -2,5 +2,13 @@ Package {
     name: "explorer"
     caps: [.Fs]
     test_caps: [.Env]
-    deps: [Dep { name: "canvas" }, Dep { name: "design" }, Dep { name: "fileicons" }]
+    deps: [
+        Dep { name: "canvas" }
+        Dep { name: "design" }
+        Dep { name: "editor" }
+        Dep { name: "fileicons" }
+        Dep { name: "fileops", caps: [.Fs] }
+        Dep { name: "fuzzy" }
+        Dep { name: "glob" }
+    ]
 }

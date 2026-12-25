@@ -1,0 +1,72 @@
+namespace history
+
+const INDEX_DIR: str = "index"
+const INDEX_EXT: str = ".jsonl"
+const FILE_MODE: u32 = 0o644
+
+priv struct Index {
+    key: str
+    entries: Vec<Entry>
+    is_torn: bool
+}
+
+priv fn index_key(root: str) -> str { hash_of(std.bytes.of_str(root).view_of()) }
+
+priv fn index_path(dir: str, key: str) -> str { "$dir/$INDEX_DIR/$key$INDEX_EXT" }
+
+priv fn load_index(dir: str, key: str) -> Index needs { std.sys.Fs } fails { Error } {
+    let index = Index { key: key.clone(), entries: [], is_torn: false }
+    let bytes: Vec<u8> = []
+    try {
+        bytes = std.sys.Fs.read(index_path(dir, key))?
+    } catch {
+        cause => {
+            if cause.kind != .NotFound { fail Error.Io(cause.clone()) }
+        }
+    }
+    index.is_torn = bytes.len() > 0 && bytes[bytes.len() - 1] != '\n'
+    for line in std.text.from_utf8_lossy(bytes.view_of()).split("\n") {
+        apply_line(mut index.entries, line)
+    }
+    index
+}
+
+priv fn load_all(dir: str) -> Vec<Index> needs { std.sys.Fs } fails { Error } {
+    let listed = std.sys.Fs.list("$dir/$INDEX_DIR") catch { e => fail Error.Io(e) }
+    let indexes: Vec<Index> = []
+    for file in listed {
+        if !file.name.ends_with(INDEX_EXT) { continue }
+        indexes.push(load_index(dir, file.name[0..file.name.len() - INDEX_EXT.len()].clone())?)
+    }
+    indexes
+}
+
+priv fn append_line(dir: str, index: Index, line: str) needs { std.sys.Fs } fails { Error } {
+    let start = if index.is_torn { "\n" } else { "" }
+    try {
+        let file = std.sys.Fs.open(index_path(dir, index.key), .Append)?
+        defer { std.sys.Fs.close_quiet(move file) }
+        std.sys.Fs.write_all(file, std.bytes.of_str("$start$line\n").view_of())?
+        std.sys.Fs.sync(file, .Stable)?
+    } catch {
+        cause => fail Error.Io(cause.clone())
+    }
+}
+
+priv fn rewrite_index(dir: str, key: str, entries: Vec<Entry>) needs { std.sys.Fs } fails { Error } {
+    let path = index_path(dir, key)
+    if entries.is_empty() {
+        std.sys.Fs.remove(path) catch {
+            e => {
+                if e.kind != .NotFound { fail Error.Io(e) }
+            }
+        }
+        return
+    }
+    let text = std.bytes.Bytes.new()
+    for entry in entries {
+        text.push_str(entry_line(entry))
+        text.push_byte('\n')
+    }
+    std.sys.Fs.write_durable(path, text.view_of(), .Stable) catch { e => fail Error.Io(e) }
+}

@@ -1,0 +1,57 @@
+namespace explorer
+
+fn Tree.rebuild(mut t: Tree) needs { std.sys.Fs } {
+    let top = (t.scroll / design.ROW_HEIGHT).to_u64()
+    let top_path = t.path_at(top)
+    let cursor_path = t.path_at(t.cursor)
+    let nodes = Vec.with_capacity<Node>(t.nodes.len())
+    t.problem = .None
+    t.add_rows(t.root.clone(), 0, t.query(), mut nodes)
+    t.nodes = move nodes
+    t.cursor = t.index_of(cursor_path) ?? std.num.min(t.cursor, std.num.max(t.nodes.len(), 1) - 1)
+    if top > 0 && t.index_of(top_path) is .Some(i) { t.scroll += (i.to_f32() - top.to_f32()) * design.ROW_HEIGHT }
+    t.keep_shown_selection()
+    t.keep_shown_edit()
+}
+
+priv fn Tree.path_at(t: Tree, i: u64) -> str { if i < t.nodes.len() { t.nodes[i].path.clone() } else { "" } }
+
+priv fn Tree.add_rows(mut t: Tree, folder: str, depth: u64, query: str, mut nodes: Vec<Node>) needs { std.sys.Fs } {
+    if t.is_creating_in(folder) { nodes.push(Node { path: "$folder/", name: "", depth, is_dir: false, is_new: true }) }
+    let at = t.load(folder)
+    for i in 0..t.folders.values_view()[at].len() {
+        let Entry { path, name, is_dir } = t.folders.values_view()[at][i].clone()
+        if is_dir {
+            path = t.deepest(path)
+            name = relative_to(path, folder).to_owned()
+        }
+        let is_open = is_dir && t.open_folders.contains(path)
+        let is_match = query.is_empty() || fuzzy.find(query, name) is .Some(_)
+        nodes.push(Node { path: path.clone(), name, depth, is_dir, is_open })
+        let count = nodes.len()
+        if is_open { t.add_rows(path, depth + 1, query, mut nodes) }
+        if !is_match && nodes.len() == count { nodes.truncate(count - 1) }
+    }
+}
+
+priv fn Tree.load(mut t: Tree, folder: str) -> u64 needs { std.sys.Fs } {
+    if t.folders.index_of_str_opt(folder) is .Some(at) { return at }
+    let entries = list_folder(folder, t.root, t.excluded) catch {
+        e => {
+            if folder == t.root { t.problem = .Some(e.clone()) }
+            []
+        }
+    }
+    t.folders.put(folder.clone(), entries)
+}
+
+priv fn Tree.deepest(mut t: Tree, path: str) -> str needs { std.sys.Fs } {
+    let folder = path.clone()
+    while !t.is_creating_in(folder) {
+        let at = t.load(folder)
+        let inside = t.folders.values_view()[at]
+        if inside.len() != 1 || !inside[0].is_dir { break }
+        folder = inside[0].path.clone()
+    }
+    folder
+}

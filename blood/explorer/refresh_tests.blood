@@ -1,0 +1,80 @@
+namespace explorer.refresh_tests
+
+const HEIGHT: f32 = 10.0 * design.ROW_HEIGHT
+const MANY: u64 = 10000
+
+fn names(t: explorer.Tree) -> str { std.text.join([n.name.clone() for n in t.nodes], " ") }
+
+fn put(paths: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in paths {
+        std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+        std.sys.Fs.write(path, [])?
+    }
+}
+
+test "a refresh keeps the cursor, the selection, open folders and the scroll position" {
+    provide { std.sys.MemFs } {
+        put(["/r/src/m.go", "/r/src/n.go"])?
+        put(["/r/f${i + 100}.go" for i in 0..50])?
+        let t = explorer.Tree.open("/r")?
+        t.expand(["/r/src"])
+        t.choose(20)
+        t.choose_to(22)
+        t.scroll_by(15.0 * design.ROW_HEIGHT + 5.0, HEIGHT)
+        let (cursor, selected, top) = (t.nodes[22].path.clone(), t.selected_paths(), t.nodes[15].path.clone())
+        put(["/r/src/a.go", "/r/a.go", "/r/z.go"])?
+        t.refresh(HEIGHT)
+        assert t.nodes[t.cursor].path == cursor && t.cursor == 24
+        assert t.selected_paths() == selected
+        assert t.scroll == 17.0 * design.ROW_HEIGHT + 5.0 && t.nodes[17].path == top
+        assert t.nodes[0].is_open
+    }
+}
+
+test "a refresh after a delete keeps a valid cursor and scroll position" {
+    provide { std.sys.MemFs } {
+        put(["/r/${i + 100}.go" for i in 0..50])?
+        let t = explorer.Tree.open("/r")?
+        t.choose(49)
+        t.reveal(HEIGHT)
+        for i in 5..50 { std.sys.Fs.remove("/r/${i + 100}.go")? }
+        t.refresh(HEIGHT)
+        assert t.nodes.len() == 5 && t.cursor == 4 && t.scroll == 0.0
+        assert t.selected_paths() == ["/r/104.go"]
+    }
+}
+
+test "the tree follows moves, new files and deleted folders" {
+    provide { std.sys.MemFs } {
+        put(["/r/src/deep/a.go", "/r/src/b.go", "/r/to/c.go"])?
+        let t = explorer.Tree.open("/r")?
+        t.expand(["/r/src", "/r/src/deep"])
+        t.follow(fileops.move_into(["/r/src"], "/r/to").change)
+        assert names(t) == "to src deep a.go b.go c.go"
+        assert t.selected_paths() == ["/r/to/src"]
+        t.follow(fileops.copy_into(["/r/to/c.go"], "/r").change)
+        assert t.nodes[t.cursor].path == "/r/c.go"
+        std.sys.Fs.remove_tree("/r/to/src")?
+        t.follow(fileops.Change { label: "", removed: [fileops.Trashed { path: "/r/to/src", place: "" }] })
+        assert names(t) == "to c.go c.go"
+        assert t.expanded() == ["/r/to"]
+    }
+}
+
+test "a folder with ten thousand files refreshes and keeps its place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for i in 0..MANY { std.sys.Fs.close(std.sys.Fs.open(dir.join("file${i + MANY}.go")?, .CreateNew)?)? }
+        let t = explorer.Tree.open(dir.path())?
+        assert t.nodes.len() == MANY
+        t.choose_all()
+        t.choose(MANY / 2)
+        t.reveal(HEIGHT)
+        let path = t.nodes[t.cursor].path.clone()
+        std.sys.Fs.make_dir_all(dir.join("folder")?)?
+        t.refresh(HEIGHT)
+        t.toggle(0)?
+        assert t.cursor == MANY / 2 + 1 && t.nodes[t.cursor].path == path
+    }
+}

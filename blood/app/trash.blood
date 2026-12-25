@@ -1,0 +1,7 @@
+namespace app
+
+const DATA_HOME_VARIABLE: str = "XDG_DATA_HOME"
+
+fn trash_folder(home: str) -> str needs { std.sys.Env } {
+    std.path.join(variable(DATA_HOME_VARIABLE) ?? std.path.join(home, ".local/share"), "Trash")
+}

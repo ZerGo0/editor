@@ -1,0 +1,90 @@
+namespace app
+
+fn App.finish(mut a: App, batch: fileops.Batch) needs { std.sys.Fs, std.sys.Clock } {
+    a.file_changes.record(batch.change)
+    a.follow(batch.change)
+    if batch.failure is .Some(failure) { a.fail_with("Could not change ${fileops.name_of(failure.path)}: ${failure.error.message()}") }
+}
+
+fn App.follow(mut a: App, change: fileops.Change) needs { std.sys.Fs, std.sys.Clock } {
+    a.follow_files(change)
+    a.tree.follow(change)
+    a.tree.reveal(a.areas(a.metrics).tree.h)
+}
+
+fn App.follow_files(mut a: App, change: fileops.Change) needs { std.sys.Fs, std.sys.Clock } {
+    for m in change.moves {
+        for path in [f.path.clone() for f in a.files] { if m.new_place(path) is .Some(to) { a.rename_file(path, to) } }
+        a.history_renamed(m.from, m.to)
+    }
+    a.files_removed([t.path.clone() for t in change.removed])
+    a.check_all()
+    let paths = [m.to.clone() for m in change.moves]
+    paths.append_cloned(change.created)
+    if paths.any({ p => documents.name_of(p) == editorconfig.FILE_NAME }) { a.resolve_all_rules() }
+}
+
+fn App.files_removed(mut a: App, paths: [str]) needs { std.sys.Fs } {
+    let closing: Vec<TabRef> = []
+    for g in a.layout.groups {
+        for tab in g.tabs {
+            let is_gone = paths.any({ p => tab.path == p || fileops.is_inside(tab.path, p) })
+            if is_gone && !a.is_file_modified(tab.path) { closing.push(TabRef { group: g.id, path: tab.path.clone() }) }
+        }
+    }
+    if !closing.is_empty() { a.drop_tabs(closing) }
+}
+
+fn App.paste_files(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let folder = a.tree.folder_at(a.tree.cursor)
+    if a.tree.take_clipboard() is .Some(taken) { a.finish(if taken.is_cut { fileops.move_into(taken.paths, folder) } else { fileops.copy_into(taken.paths, folder) }) }
+}
+
+fn App.commit_name(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if a.tree.commit() is .Some(change) { a.name_done(change, true) }
+}
+
+priv fn App.name_done(mut a: App, change: fileops.Change, opens_file: bool) needs { std.sys.Fs, std.sys.Clock } {
+    a.file_changes.record(change)
+    a.follow_files(change)
+    a.tree.reveal(a.areas(a.metrics).tree.h)
+    if !opens_file || change.created.len() != 1 || a.tree.is_editing() { return }
+    let path = change.created[0].clone()
+    if a.tree.nodes.any({ n => n.path == path && !n.is_dir }) { a.open_file(path) }
+}
+
+fn App.leave_name(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    if !a.tree.is_editing() { return }
+    let change = a.tree.leave_edit() catch {
+        e => {
+            a.fail_with("${e.title}: ${e.message}")
+            return
+        }
+    }
+    if change is .Some(done) { a.name_done(done, false) }
+}
+
+fn App.start_create(mut a: App, is_folder: bool) needs { std.sys.Fs } {
+    if a.root.is_empty() { return }
+    a.has_sidebar = true
+    a.focus = .Tree
+    a.tree.start_create(if a.tree.nodes.is_empty() { a.root.clone() } else { a.tree.folder_at(a.tree.cursor) }, is_folder)
+    a.tree.reveal(a.areas(a.metrics).tree.h)
+}
+
+fn App.undo_files(mut a: App) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    if a.file_changes.undo_question() is .Some(question) {
+        a.dialog = .Some(question_dialog(question, .UndoFiles))
+    } else {
+        a.undo_files_now()
+    }
+}
+
+fn App.undo_files_now(mut a: App) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } { if a.file_changes.undo() is .Some(batch) { a.replayed(batch) } }
+
+fn App.redo_files(mut a: App) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } { if a.file_changes.redo() is .Some(batch) { a.replayed(batch) } }
+
+priv fn App.replayed(mut a: App, batch: fileops.Batch) needs { std.sys.Fs, std.sys.Clock } {
+    a.follow(batch.change)
+    if batch.failure is .Some(failure) { a.fail_with("Could not change ${fileops.name_of(failure.path)}: ${failure.error.message()}") }
+}

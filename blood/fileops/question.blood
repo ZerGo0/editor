@@ -1,0 +1,79 @@
+namespace fileops
+
+const MAX_NAMES: u64 = 10
+const TRASH_BUTTON: str = "Move to Trash"
+const DELETE_FOREVER_BUTTON: str = "Delete Permanently"
+const FOREVER: str = "This action is irreversible!"
+
+@derive(Eq, Show)
+pub struct Question {
+    pub message: str
+    pub detail: str
+    pub button: str
+    pub can_silence: bool = false
+}
+
+pub struct DeleteRequest {
+    pub paths: Vec<str>
+    pub folders: u64 = 0
+    pub modified: u64 = 0
+    pub uses_trash: bool = true
+    pub must_confirm: bool = true
+}
+
+pub fn trash_failed_question() -> Question {
+    Question { message: "Failed to delete using the Trash. Do you want to permanently delete instead?", detail: FOREVER, button: DELETE_FOREVER_BUTTON }
+}
+
+fn undo_question(change: Change) -> Option<Question> {
+    let count = change.created.len()
+    if count == 0 { return .None }
+    let what = if count == 1 { "\"${name_of(change.created[0])}\"" } else { "$count items" }
+    .Some(Question { message: "Undo ${change.label}?", detail: "This moves $what to the Trash.", button: "Undo" })
+}
+
+pub fn DeleteRequest.question(r: DeleteRequest) -> Option<Question> {
+    if r.paths.is_empty() { return .None }
+    let button: str = if r.uses_trash { TRASH_BUTTON } else { "Delete" }
+    if r.modified > 0 {
+        return .Some(Question { message: r.unsaved_message(), detail: "Your changes will be lost if you don't save them.", button })
+    }
+    if !r.must_confirm { return .None }
+    let names = if r.paths.len() == 1 { "" } else { "${names_of(r.paths)}\n\n" }
+    let end: str = if !r.uses_trash { FOREVER } else if r.paths.len() == 1 { "You can restore this file from the Trash." } else { "You can restore these files from the Trash." }
+    .Some(Question { message: r.delete_message(), detail: "$names$end", button, can_silence: r.uses_trash })
+}
+
+priv fn DeleteRequest.unsaved_message(r: DeleteRequest) -> str {
+    let name = name_of(r.paths[0])
+    let what = if r.paths.len() > 1 {
+        "files with unsaved changes"
+    } else if r.folders == 0 {
+        "$name with unsaved changes"
+    } else {
+        "a folder $name with unsaved changes in ${r.modified} ${if r.modified == 1 { "file" } else { "files" }}"
+    }
+    "You are deleting $what. Do you want to continue?"
+}
+
+priv fn DeleteRequest.delete_message(r: DeleteRequest) -> str {
+    let count = r.paths.len()
+    let what = if count == 1 {
+        "'${name_of(r.paths[0])}'${if r.folders == 1 { " and its contents" } else { "" }}"
+    } else if r.folders == 0 {
+        "the following $count files"
+    } else if r.folders == count {
+        "the following $count directories and their contents"
+    } else {
+        "the following $count files/directories and their contents"
+    }
+    "Are you sure you want to ${if r.uses_trash { "delete" } else { "permanently delete" }} $what?"
+}
+
+priv fn names_of(paths: Vec<str>) -> str {
+    let shown = std.num.min(paths.len(), MAX_NAMES)
+    let lines = [name_of(paths[i]) for i in 0..shown]
+    let hidden = paths.len() - shown
+    if hidden > 0 { lines.push(if hidden == 1 { "...1 additional file not shown" } else { "...$hidden additional files not shown" }) }
+    std.text.join(lines, "\n")
+}

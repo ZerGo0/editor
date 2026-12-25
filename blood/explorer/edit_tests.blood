@@ -1,0 +1,142 @@
+namespace explorer.edit_tests
+
+fn put(paths: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in paths {
+        std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+        std.sys.Fs.write(path, [])?
+    }
+}
+
+fn names(t: explorer.Tree) -> str { std.text.join([n.name.clone() for n in t.nodes], " ") }
+
+fn error_of(t: explorer.Tree) -> str { if t.edit is .Some(e) { e.error.clone() } else { "" } }
+
+fn run(mut t: explorer.Tree, id: str) needs { std.sys.Fs } {
+    let requests = canvas.Requests {}
+    let _ = t.run(id, mut requests)
+}
+
+test "a rename selects the name without the extension" {
+    provide { std.sys.MemFs } {
+        put(["/r/a.b.txt", "/r/.env", "/r/z"])?
+        let t = explorer.Tree.open("/r")?
+        t.start_rename(1)
+        t.type_in(.Text("new"))
+        let .Some(change) = t.commit() else { return }
+        assert change.moves == [fileops.Move { from: "/r/a.b.txt", to: "/r/new.txt" }]
+        assert !t.is_editing() && names(t) == ".env new.txt z" && t.cursor == 1
+        t.start_rename(0)
+        t.type_in(.Text("env"))
+        assert t.commit() is .Some(_)
+        assert names(t) == "env new.txt z"
+        t.start_rename(2)
+        assert t.commit() is .None && !t.is_editing()
+    }
+}
+
+test "a new file and a new folder start in a row at the top of their folder" {
+    provide { std.sys.MemFs } {
+        put(["/r/src/deep/a.go", "/r/z.go"])?
+        let t = explorer.Tree.open("/r")?
+        t.start_create("/r/src", false)
+        assert names(t) == "src  deep z.go" && t.cursor == 1 && t.nodes[1].is_new && t.nodes[1].depth == 1
+        assert t.selected_paths().is_empty()
+        t.type_in(.Text(" lib/b.go "))
+        let .Some(change) = t.commit() else { return }
+        assert change.created == ["/r/src/lib/b.go"]
+        assert t.nodes[t.cursor].path == "/r/src/lib/b.go"
+        t.start_create("/r", true)
+        t.type_in(.Text("pkg"))
+        assert t.commit() is .Some(_)
+        assert t.nodes[t.cursor].path == "/r/pkg" && t.nodes[t.cursor].is_dir
+    }
+}
+
+test "a cancelled or empty edit removes the row and restores the cursor" {
+    provide { std.sys.MemFs } {
+        put(["/r/a", "/r/b"])?
+        let t = explorer.Tree.open("/r")?
+        t.choose(1)
+        t.start_create("/r", false)
+        assert t.cursor == 0
+        t.type_in(.Text("x"))
+        t.cancel_edit()
+        assert names(t) == "a b" && t.cursor == 1 && !t.is_editing()
+        t.start_create("/r", false)
+        t.type_in(.Text("  "))
+        assert t.commit() is .None && names(t) == "a b" && t.cursor == 1
+    }
+}
+
+test "the error shows while you type, and stays after Enter" {
+    provide { std.sys.MemFs } {
+        put(["/r/a", "/r/b"])?
+        let t = explorer.Tree.open("/r")?
+        t.start_create("/r", false)
+        t.type_in(.Text("a"))
+        assert error_of(t) == "a already exists."
+        assert t.commit() is .None && t.is_editing()
+        t.type_in(.Text("c"))
+        assert error_of(t) == ""
+        run(mut t, "deleteLeft")
+        assert error_of(t) == "a already exists."
+        let failure = (try t.leave_edit()).err()
+        assert failure is .Some(f) && f.title == "Cannot create a" && f.message == "a already exists."
+        assert !t.is_editing()
+        t.start_rename(0)
+        t.type_in(.Text("b"))
+        let renamed = (try t.leave_edit()).err()
+        assert renamed is .Some(f) && f.title == "Cannot rename a"
+    }
+}
+
+test "a renamed folder stays open" {
+    provide { std.sys.MemFs } {
+        put(["/r/src/deep/a.go", "/r/src/b.go"])?
+        let t = explorer.Tree.open("/r")?
+        t.expand(["/r/src", "/r/src/deep"])
+        t.start_rename(0)
+        t.type_in(.Text("lib"))
+        let _ = t.commit()
+        assert names(t) == "lib deep a.go b.go"
+    }
+}
+
+test "an edit survives a refresh and ends when its file is gone" {
+    provide { std.sys.MemFs } {
+        put(["/r/a", "/r/b"])?
+        let t = explorer.Tree.open("/r")?
+        t.start_create("/r", false)
+        t.type_in(.Text("x"))
+        put(["/r/0"])?
+        t.refresh(400.0)
+        assert t.is_editing() && t.nodes[t.cursor].is_new
+        t.cancel_edit()
+        t.start_rename(1)
+        std.sys.Fs.remove("/r/a")?
+        t.refresh(400.0)
+        assert !t.is_editing()
+    }
+}
+
+test "the filter shows matching rows and open folders with matches" {
+    provide { std.sys.MemFs } {
+        put(["/r/alpha.txt", "/r/beta.txt", "/r/src/betting.go", "/r/src/x.go", "/r/lib/beta.go", "/r/lib/y"])?
+        let t = explorer.Tree.open("/r")?
+        t.expand(["/r/src"])
+        t.start_find()
+        assert t.has_text_focus()
+        t.type_in(.Text("bet"))
+        assert names(t) == "src betting.go beta.txt"
+        assert t.press(.Down, canvas.Mods {}, 400.0)?
+        assert t.nodes[t.cursor].name == "betting.go" && !t.has_text_focus() && t.is_finding()
+        t.start_find()
+        t.type_in(.Text("zzz"))
+        assert t.nodes.is_empty()
+        assert t.press(.Escape, canvas.Mods {}, 400.0)?
+        assert !t.is_finding() && t.nodes.len() == 6
+        t.start_find()
+        t.leave_find()
+        assert t.press(.Escape, canvas.Mods {}, 400.0)? && !t.is_finding()
+    }
+}

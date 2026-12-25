@@ -1,0 +1,9 @@
+namespace native.native_tests
+
+test "the appearance bits name the look of the system" {
+    assert native.look_of(0) == .None
+    assert native.look_of(1) == .Some(native.Look { is_dark: false, has_contrast: false, accent: .None })
+    let accent: u64 = 0x007AFF
+    let full: u64 = 15
+    assert native.look_of(accent << 32 | full) == .Some(native.Look { is_dark: true, has_contrast: true, accent: .Some(0x007AFF) })
+}

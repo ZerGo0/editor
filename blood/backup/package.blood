@@ -1,0 +1,6 @@
+Package {
+    name: "backup"
+    deps: [Dep { name: "documents", caps: [.Fs] }]
+    caps: [.Fs]
+    test_caps: [.Env]
+}

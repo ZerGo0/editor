@@ -87,3 +87,16 @@ pub fn Stroke.label(s: Stroke) -> str {
     out.push(key)
     out
 }
+
+priv const NAMED: [canvas.Key; 15] = [
+    .Enter, .Tab, .Space, .Escape, .Backspace, .Delete, .Insert, .Left, .Right, .Up, .Down, .Home, .End, .PageUp, .PageDown
+]
+
+pub fn Stroke.key(s: Stroke) -> canvas.Key {
+    for key in NAMED { if Stroke.new(key, canvas.Mods {}).code == s.code { return key } }
+    if s.code >= F_BASE { .F((s.code - F_BASE).to_u8()) } else { .Char(s.code) }
+}
+
+pub fn Stroke.modifiers(s: Stroke) -> canvas.Mods {
+    canvas.Mods { cmd: s.mods & CMD != 0, shift: s.mods & SHIFT != 0, opt: s.mods & ALT != 0, ctrl: s.mods & CTRL != 0 }
+}

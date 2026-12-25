@@ -1,0 +1,43 @@
+namespace fileops
+
+@derive(Eq, Show)
+pub struct Move {
+    pub from: str
+    pub to: str
+}
+
+@derive(Eq, Show)
+pub struct Trashed {
+    pub path: str
+    pub place: str
+}
+
+@derive(Eq, Show)
+pub struct Change {
+    pub label: str
+    pub moves: Vec<Move> = []
+    pub created: Vec<str> = []
+    pub removed: Vec<Trashed> = []
+}
+
+@derive(Eq, Show)
+pub struct Failure {
+    pub path: str
+    pub error: Error
+}
+
+pub struct Batch {
+    pub change: Change
+    pub failure: Option<Failure> = .None
+}
+
+pub fn Change.is_empty(c: Change) -> bool { c.moves.is_empty() && c.created.is_empty() && c.removed.is_empty() }
+
+pub fn Move.new_place(m: Move, path: str) -> Option<str> {
+    if path == m.from { return .Some(m.to.clone()) }
+    if is_inside(path, m.from) { .Some("${m.to}${path[m.from.len()..]}") } else { .None }
+}
+
+fn label_of(action: str, paths: [str]) -> str { if paths.len() == 1 { "$action ${name_of(paths[0])}" } else { "$action ${paths.len()} items" } }
+
+fn failure_at(path: str, error: Error) -> Option<Failure> { .Some(Failure { path: path.clone(), error: error.clone() }) }

@@ -57,11 +57,17 @@ fn edit_with(mut d: text.Document, id: str, page: u64, mut requests: canvas.Requ
     true
 }
 
+priv fn is_edit(id: str) -> bool {
+    deletion_of(id) is .Some(_) || id == "undo" || id == "redo" || id == "editor.newline" || id == "tab"
+    || id == "editor.action.clipboardCutAction" || id == "editor.action.clipboardPasteAction"
+}
+
 pub fn Editor.run(mut e: Editor, id: str, layout: Layout, mut requests: canvas.Requests) -> bool {
     let is_quiet = id == "editor.action.selectAll" || id == "editor.action.clipboardCopyAction"
+    if e.is_read_only && is_edit(id) { return true }
     match id {
         "editor.newline" => e.document.insert_line()
-        "tab" => e.document.insert("\t")
+        "tab" => e.document.insert(e.indent)
         "cancelSelection" => e.document.collapse()
         "editor.action.insertCursorAbove" => e.document.add_carets(.Up(1))
         "editor.action.insertCursorBelow" => e.document.add_carets(.Down(1))

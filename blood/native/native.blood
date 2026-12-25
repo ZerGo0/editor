@@ -1,0 +1,101 @@
+namespace native
+
+const EVENT_BYTES: u64 = 1024
+const PATH_BYTES: u64 = 8192
+const LOOK_KNOWN: u64 = 1
+const LOOK_DARK: u64 = 2
+const LOOK_CONTRAST: u64 = 4
+const LOOK_ACCENT: u64 = 8
+const LOOK_RGB_SHIFT: u64 = 32
+const RGB_MASK: u64 = 0xFFFFFF
+const WINDOW_MAXIMIZED: u64 = 1
+const WINDOW_FULL_SCREEN: u64 = 2
+const MENU_PREFIX: str = "menu\t"
+const LOOK_EVENT: str = "look"
+const SCREENS_EVENT: str = "screens"
+
+pub extern service Host {
+    fn start() -> i32 = "blood_native_start"
+    fn next(mut out: [u8]) -> u64 = "blood_native_next"
+    fn look() -> u64 = "blood_native_look"
+    fn set_menus(description: [u8]) -> u64 = "blood_native_set_menus"
+    fn menu_titles(mut out: [u8]) -> u64 = "blood_native_menu_titles"
+    fn choose(id: [u8]) -> u64 = "blood_native_choose"
+    fn window_state(window: u64) -> u64 = "blood_native_window_state"
+    fn maximize(window: u64) = "blood_native_maximize"
+    fn keep_visible(window: u64) = "blood_native_keep_visible"
+    fn trash(path: [u8], mut out: [u8]) -> i64 = "blood_native_trash"
+    fn click(window: u64, button: u32, x: f32, y: f32) = "blood_native_click"
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Menu(str)
+    Look
+    Screens
+}
+
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub is_dark: bool
+    pub has_contrast: bool
+    pub accent: Option<u32>
+}
+
+@derive(Copy, Eq, Show)
+pub struct WindowState {
+    pub is_maximized: bool
+    pub is_full_screen: bool
+}
+
+@derive(Eq, Show)
+pub struct TrashError {
+    pub message: str
+}
+
+pub fn next_event() -> Option<Event> needs { Host } {
+    let raw = std.bytes.Bytes.zeroed(EVENT_BYTES)
+    while true {
+        let count = Host.next(mut raw.slice_mut(0, EVENT_BYTES))
+        if count == 0 { return .None }
+        if event_of(text_of(raw, count)) is .Some(event) { return .Some(event) }
+    }
+    .None
+}
+
+priv fn event_of(line: str) -> Option<Event> {
+    if line.starts_with(MENU_PREFIX) { return .Some(.Menu(line[MENU_PREFIX.len()..].clone())) }
+    match line {
+        _ if line == LOOK_EVENT => .Some(.Look)
+        _ if line == SCREENS_EVENT => .Some(.Screens)
+        _ => .None
+    }
+}
+
+pub fn look_of(bits: u64) -> Option<Look> {
+    if bits & LOOK_KNOWN == 0 { return .None }
+    let accent: Option<u32> = if bits & LOOK_ACCENT == 0 { .None } else { .Some((bits >> LOOK_RGB_SHIFT & RGB_MASK).to_u32()) }
+    .Some(Look { is_dark: bits & LOOK_DARK != 0, has_contrast: bits & LOOK_CONTRAST != 0, accent })
+}
+
+pub fn window_state(window: u64) -> WindowState needs { Host } {
+    let bits = Host.window_state(window)
+    WindowState { is_maximized: bits & WINDOW_MAXIMIZED != 0, is_full_screen: bits & WINDOW_FULL_SCREEN != 0 }
+}
+
+pub fn menu_titles() -> str needs { Host } {
+    let raw = std.bytes.Bytes.zeroed(EVENT_BYTES)
+    let count = Host.menu_titles(mut raw.slice_mut(0, EVENT_BYTES))
+    text_of(raw, count)
+}
+
+pub fn trash(path: str) -> str needs { Host } fails { TrashError } {
+    let raw = std.bytes.Bytes.zeroed(PATH_BYTES)
+    let count = Host.trash(std.bytes.of_str(path), mut raw.slice_mut(0, PATH_BYTES))
+    if count > 0 { return text_of(raw, count.to_u64()) }
+    fail TrashError { message: text_of(raw, (0 - count).to_u64()) }
+}
+
+priv fn text_of(raw: std.bytes.Bytes, count: u64) -> str {
+    std.text.from_utf8_lossy(raw.view_of()[0..count])
+}

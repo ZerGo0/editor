@@ -1,0 +1,22 @@
+namespace backup.faults_tests
+
+pub layer FullDisk(room: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if bytes.len() <= room {
+            std.sys.Fs.write_all(fd, bytes)?
+            return
+        }
+        std.sys.Fs.write_all(fd, bytes[..room])?
+        fail std.sys.io_of(std.os.ENOSPC, "")
+    }
+    ..
+}
+
+pub layer StoppedBeforeMeta: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if to.display_safe().ends_with(".json") { fail std.sys.io_of(std.os.EIO, to.display_safe()) }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path.display_safe()) }
+    ..
+}

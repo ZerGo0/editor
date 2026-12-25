@@ -1,0 +1,53 @@
+namespace documents
+
+const PERMISSION_BITS: u16 = 0o777
+const NEW_FILE_MODE: u32 = 0o644
+
+pub fn save(path: str, content: Vec<u8>, encoding: Encoding, known: Option<Stamp>, overwrite: bool) -> Stamp needs { std.sys.Fs } fails { SaveError } {
+    let target = std.sys.Fs.resolve(path) catch { e => fail SaveError.Io(e) }
+    let mode = match check_disk(target, known, overwrite)? {
+        .Some(stat) => {
+            check_writable(target, stat)?
+            (stat.mode & PERMISSION_BITS).to_u32()
+        }
+        .None => NEW_FILE_MODE
+    }
+    let bytes = encode(content, encoding) catch { _ => fail SaveError.NotUtf8 }
+    let staged = Staged.create(target, bytes, mode) catch { e => fail SaveError.Io(e) }
+    let _ = check_disk(target, known, overwrite) catch {
+        e => {
+            Staged.discard(move staged)
+            fail e
+        }
+    }
+    let stamp = staged.stamp
+    Staged.publish(move staged) catch { e => fail SaveError.Io(e) }
+    sync_folder_of(target) catch { _ => fail SaveError.Unconfirmed(stamp) }
+    stamp
+}
+
+priv fn check_disk(target: str, known: Option<Stamp>, overwrite: bool) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { SaveError } {
+    let stat = std.sys.Fs.stat(target) catch {
+        e => {
+            if e.kind != .NotFound { fail SaveError.Io(e) }
+            if known.is_some() && !overwrite { fail SaveError.Missing }
+            return .None
+        }
+    }
+    if stat.kind != .File { fail SaveError.NotAFile }
+    if overwrite { return .Some(stat) }
+    let .Some(stamp) = known else { fail SaveError.Exists }
+    if stamp_of(stat) != stamp { fail SaveError.ChangedOnDisk }
+    .Some(stat)
+}
+
+priv fn check_writable(target: str, stat: std.sys.Stat) needs { std.sys.Fs } fails { SaveError } {
+    if !has_write_bit(stat) { fail SaveError.ReadOnly }
+    let fd = std.sys.Fs.open(target, .WriteOnlyNoFollow) catch {
+        e => {
+            if e.kind == .Denied { fail SaveError.ReadOnly }
+            return
+        }
+    }
+    std.sys.Fs.close_quiet(move fd)
+}

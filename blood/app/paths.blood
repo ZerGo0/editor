@@ -4,7 +4,9 @@ const APP_FOLDER: str = "Editor Blood"
 const DATA_VARIABLE: str = "EDITOR_BLOOD_DATA"
 const RESOURCES_VARIABLE: str = "EDITOR_BLOOD_RESOURCES"
 const RESOURCES_FOLDER: str = "resources"
+const PROJECT_KEY_BYTES: u64 = 8
 
+@derive(Eq, Show)
 pub struct Paths {
     pub data: str
     pub logs: str
@@ -39,6 +41,15 @@ pub fn Paths.keybindings(p: Paths) -> str { std.path.join(p.data, "keybindings.j
 pub fn Paths.session(p: Paths) -> str { std.path.join(p.data, "session.json") }
 
 pub fn Paths.windows(p: Paths) -> str { std.path.join(p.data, "window-state.json") }
+
+pub fn Paths.history(p: Paths) -> str { std.path.join(p.data, "History") }
+
+pub fn Paths.recovered(p: Paths) -> str { std.path.join(p.data, "Recovered") }
+
+pub fn Paths.backups(p: Paths, root: str) -> str {
+    let key = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(root).view_of()))[..2 * PROJECT_KEY_BYTES].clone()
+    std.path.join(p.data, "Backups/$key")
+}
 
 pub fn Paths.resource(p: Paths, path: str) -> str { std.path.join(p.resources, path) }
 

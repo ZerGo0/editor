@@ -32,7 +32,7 @@ priv fn Editor.unit_at(e: Editor, at: u64, unit: Unit) -> text.Selection {
 fn Editor.pointer_down(mut e: Editor, x: f32, y: f32, clicks: u32, mods: canvas.Mods, layout: Layout) {
     e.pointer_x = x
     e.pointer_y = y
-    if e.thumb(layout) is .Some(thumb) {
+    if e.thumb(e.scroll, layout) is .Some(thumb) {
         if x >= thumb.x {
             let is_on_thumb = y >= thumb.y && y < thumb.y + thumb.h
             e.drag = .Scrollbar { grab: if is_on_thumb { y - thumb.y } else { thumb.h / 2.0 } }
@@ -49,6 +49,12 @@ fn Editor.pointer_down(mut e: Editor, x: f32, y: f32, clicks: u32, mods: canvas.
         e.drag = .Text { origin: picked, unit, others: if mods.opt { e.document.selections.items.clone() } else { [] } }
     }
     e.drag_text(layout)
+}
+
+fn Editor.menu_down(mut e: Editor, x: f32, y: f32, layout: Layout) {
+    let at = e.offset_at(x, y, layout)
+    if e.document.selections.items.any({ s => at >= s.start() && at <= s.end() }) { return }
+    e.document.select([text.Selection.caret(at)], 0)
 }
 
 fn Editor.pointer_move(mut e: Editor, x: f32, y: f32, layout: Layout) {
@@ -76,7 +82,7 @@ priv fn Editor.drag_text(mut e: Editor, layout: Layout) {
 
 priv fn Editor.drag_scrollbar(mut e: Editor, layout: Layout) {
     let .Scrollbar { grab } = e.drag else { return }
-    let .Some(thumb) = e.thumb(layout) else { return }
+    let .Some(thumb) = e.thumb(e.scroll, layout) else { return }
     let track = layout.at.h - thumb.h
     if track <= 0.0 { return }
     e.scroll.y = ((e.pointer_y - grab) / track).to_f64() * e.max_scroll(layout)

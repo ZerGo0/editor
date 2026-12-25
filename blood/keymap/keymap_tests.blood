@@ -123,3 +123,11 @@ test "lookups follow the context outside the editor" {
     assert k.is_prefix(chord_of("cmd+k").first, outside)
     assert !k.is_prefix(chord_of("cmd+k").first, inside)
 }
+
+test "a stroke gives back its key and modifiers" {
+    let mods = canvas.Mods { cmd: true, opt: true }
+    for key in [canvas.Key.Char('a'), canvas.Key.F(12), canvas.Key.Down, canvas.Key.Enter, canvas.Key.PageUp] {
+        let stroke = keymap.Stroke.new(key, mods)
+        assert stroke.key() == key && stroke.modifiers() == mods
+    }
+}

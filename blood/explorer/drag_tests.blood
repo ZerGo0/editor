@@ -1,0 +1,96 @@
+namespace explorer.drag_tests
+
+const PANE: canvas.Rect = canvas.Rect { x: 100.0, y: 50.0, w: 200.0, h: 400.0 }
+const NONE: canvas.Mods = canvas.Mods {}
+
+fn tree() -> explorer.Tree needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in ["/r/lib/x.go", "/r/lib/y.go", "/r/src/a.go", "/r/src/deep/b.go", "/r/m.go", "/r/n.go"] {
+        std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+        std.sys.Fs.write(path, [])?
+    }
+    let t = explorer.Tree.open("/r")?
+    t.expand(["/r/src"])
+    t
+}
+
+fn at_row(i: u64) -> canvas.Point { canvas.Point { x: PANE.x + 20.0, y: PANE.y + (i.to_f32() + 0.5) * design.ROW_HEIGHT } }
+
+fn drag(mut t: explorer.Tree, from: u64, to: canvas.Point, is_copy: bool = false) -> str {
+    let requests = canvas.Requests {}
+    t.press_row(from, at_row(from), NONE)
+    t.drag_to(to, PANE, is_copy, 0, mut requests)
+    dropped(t.release())
+}
+
+fn dropped(release: explorer.Release) -> str {
+    match release {
+        .Nothing => "nothing"
+        .Click(i) => "click $i"
+        .Drop { paths, folder, is_copy } => "${if is_copy { "copy" } else { "move" }} ${std.text.join(paths, " ")} to $folder"
+    }
+}
+
+test "a drag starts after a few pixels" {
+    let from = canvas.Point { x: 10.0, y: 10.0 }
+    assert !explorer.has_moved(from, canvas.Point { x: 12.0, y: 12.0 })
+    assert explorer.has_moved(from, canvas.Point { x: 10.0, y: 6.0 })
+}
+
+test "a folder never drops into itself, and a move needs a new folder" {
+    assert explorer.can_drop(["/r/a", "/r/src"], "/r/lib", false)
+    for folder in ["/r/src", "/r/src/deep", "/r"] { assert !explorer.can_drop(["/r/src"], folder, false) }
+    assert explorer.can_drop(["/r/src"], "/r", true)
+    assert !explorer.can_drop(["/r/src"], "/r/src/deep", true)
+    assert explorer.can_drop(["/r/src"], "/r/src2", false)
+    assert explorer.can_drop(["/r/a", "/r/lib/b"], "/r/lib", false)
+}
+
+test "rows drop into the folder under the pointer" {
+    provide { std.sys.MemFs } {
+        let t = tree()?
+        assert [n.name.clone() for n in t.nodes] == ["lib", "src", "deep", "a.go", "m.go", "n.go"]
+        assert drag(mut t, 4, at_row(0)) == "move /r/m.go to /r/lib"
+        assert drag(mut t, 4, at_row(3)) == "move /r/m.go to /r/src"
+        assert drag(mut t, 3, at_row(12)) == "move /r/src/a.go to /r"
+        assert drag(mut t, 3, at_row(12), true) == "copy /r/src/a.go to /r"
+        assert drag(mut t, 4, at_row(5)) == "nothing"
+        assert drag(mut t, 1, at_row(2)) == "nothing"
+        assert drag(mut t, 4, canvas.Point { x: 0.0, y: 60.0 }) == "nothing"
+        assert drag(mut t, 4, at_row(4)) == "click 4"
+        assert t.release() is .Nothing
+    }
+}
+
+test "a drag of a chosen row takes the whole selection" {
+    provide { std.sys.MemFs } {
+        let t = tree()?
+        t.choose(3)
+        t.choose_to(5)
+        assert drag(mut t, 4, at_row(0)) == "move /r/src/a.go /r/m.go /r/n.go to /r/lib"
+        assert t.selected_paths().len() == 3
+        assert drag(mut t, 4, at_row(4)) == "click 4"
+        assert t.selected_paths() == ["/r/m.go"]
+        t.press_row(5, at_row(5), canvas.Mods { cmd: true })
+        assert t.release() is .Nothing
+        assert t.selected_paths() == ["/r/m.go", "/r/n.go"]
+    }
+}
+
+test "a closed folder opens when the pointer waits on it" {
+    provide { std.sys.MemFs } {
+        let t = tree()?
+        let requests = canvas.Requests {}
+        t.press_row(4, at_row(4), NONE)
+        t.drag_to(at_row(0), PANE, false, 1000, mut requests)
+        assert requests.wake_ms == .Some(500)
+        requests.wake_ms = .None
+        t.drag_to(canvas.Point { x: 130.0, ..at_row(0) }, PANE, false, 1200, mut requests)
+        assert requests.wake_ms is .None
+        t.open_hovered(1300)
+        assert !t.nodes[0].is_open
+        t.open_hovered(1500)
+        assert t.nodes[0].is_open && t.is_dragging()
+        t.cancel_drag()
+        assert t.release() is .Nothing
+    }
+}

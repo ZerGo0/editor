@@ -1,0 +1,103 @@
+namespace app
+
+fn App.open_history(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let opened = history.open(a.paths.history(), history.Limits {}, std.sys.Clock.wall()) catch {
+        e => {
+            a.log.push("Local history is off: ${e.message()}")
+            return
+        }
+    }
+    if opened.prune_error is .Some(e) { a.log.push("Could not clean up the local history: ${e.message()}") }
+    a.history = .Some(opened.store)
+}
+
+fn App.record(mut a: App, path: str, label: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(i) = a.file_of(path) else { return }
+    if !is_on_disk(path) { return }
+    let .Some(taken) = std.mem.replace(mut a.history, .None) else { return }
+    let store = taken
+    if a.files[i].editor.document.buffer.len() > store.limits.max_file_bytes {
+        a.history = .Some(store)
+        return
+    }
+    store.record(a.root, path, a.bytes_of(i), label, std.sys.Clock.wall()) catch { e => a.log.push("Could not add $path to the local history: ${e.message()}") }
+    a.history = .Some(store)
+}
+
+fn App.history_renamed(mut a: App, from: str, to: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(store) = a.history else { return }
+    store.record_rename(a.root, from, to, std.sys.Clock.wall()) catch { e => a.log.push("Could not rename $from in the local history: ${e.message()}") }
+}
+
+fn App.version_items(mut a: App, path: str) -> Vec<quick.Item> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(store) = a.history else { return [] }
+    let versions = store.versions(a.root, path) catch {
+        e => {
+            a.fail_with("Could not read the local history: ${e.message()}")
+            return []
+        }
+    }
+    let now = std.sys.Clock.wall()
+    let items: Vec<quick.Item> = []
+    for v in versions {
+        let when = history.relative_time(now, v.time)
+        let label = if v.label.is_empty() { when } else { "$when, ${v.label}" }
+        items.push(quick.Item { id: v.hash.clone(), label, detail: "${history.absolute_time(local(now), local(v.time))}, ${history.format_size(v.size)}" })
+    }
+    items
+}
+
+priv fn local(at: std.time.Timestamp) -> std.time.DateTime needs { std.sys.Clock } { std.time.local(at) catch { std.sys.IoError { .. } => std.time.utc(at) } }
+
+fn App.show_saved_version(mut a: App, path: str, hash: str) needs { std.sys.Fs } {
+    let .Some(content) = a.version_text(hash) else { return }
+    a.show_version("$VERSION_TAB$hash$path", documents.name_of(path), content)
+}
+
+priv fn App.version_text(mut a: App, hash: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(store) = a.history else { return .None }
+    let bytes = store.read(hash) catch {
+        e => {
+            a.fail_with("Could not read this version: ${e.message()}")
+            return .None
+        }
+    }
+    let content = (move bytes).into_str() catch {
+        std.Malformed { .. } => {
+            a.fail_with("Could not read this version: it is not UTF-8 text")
+            return .None
+        }
+    }
+    .Some(content)
+}
+
+fn App.restore_version(mut a: App) needs { std.sys.Fs, std.sys.Clock } {
+    let shown = a.layout.active_path() ?? ""
+    if !shown.starts_with(VERSION_TAB) { return }
+    let rest = shown[VERSION_TAB.len()..].clone()
+    let at = std.text.find_byte_from(rest, 0, { c => c == '/' }) ?? rest.len()
+    let .Some(content) = a.version_text(rest[..at].clone()) else { return }
+    let path = rest[at..].clone()
+    a.open_file(path)
+    let .Some(i) = a.file_of(path) else { return }
+    a.record(path, history.LABEL_BEFORE_REVERT)
+    a.files[i].editor.recover(content)
+    let ignored = canvas.Requests {}
+    if a.save_file(i, false, mut ignored) { a.record(path, history.LABEL_REVERTED) }
+}
+
+fn App.compare_with_disk(mut a: App, path: str) needs { std.sys.Fs } {
+    let loaded = documents.load(path) catch {
+        e => {
+            a.fail_with("Could not read ${documents.name_of(path)}: ${e.message()}")
+            return
+        }
+    }
+    let tab = "$DISK_TAB$path"
+    if a.file_of(tab) is .Some(i) { a.files[i].editor.replace(loaded.content, a.editor_layout(a.metrics)) }
+    a.open_file(path)
+    if a.layout.groups.len() < 2 { a.split(.Right) } else { a.focus_group(a.layout.beside(1)) }
+    let from = a.layout.active
+    a.show_version(tab, documents.name_of(path), loaded.content)
+    if a.layout.groups[a.layout.current()].tabs.len() == 2 { a.drop_tabs([TabRef { group: from, path: path.clone() }]) }
+}

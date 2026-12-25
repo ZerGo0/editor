@@ -1,0 +1,91 @@
+namespace history
+
+pub const LABEL_EXTERNAL_CHANGE: str = "External change"
+pub const LABEL_BEFORE_REPLACE: str = "Before Replace"
+pub const LABEL_BEFORE_REVERT: str = "Before revert"
+pub const LABEL_REVERTED: str = "Reverted"
+pub const PRUNE_EVERY: u64 = 50
+const DEFAULT_MAX_AGE_SECS: i64 = 30 * 24 * 60 * 60
+const DEFAULT_MAX_TOTAL_BYTES: u64 = 500 * 1024 * 1024
+const DEFAULT_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024
+const DEFAULT_MAX_VERSIONS_PER_FILE: u64 = 200
+
+@derive(Copy)
+pub struct Limits {
+    pub max_age_secs: i64 = DEFAULT_MAX_AGE_SECS
+    pub max_total_bytes: u64 = DEFAULT_MAX_TOTAL_BYTES
+    pub max_file_bytes: u64 = DEFAULT_MAX_FILE_BYTES
+    pub max_versions_per_file: u64 = DEFAULT_MAX_VERSIONS_PER_FILE
+}
+
+// TECHDEBT: Every call reads the index from disk; cache it in the Store when saving in a large project gets slow.
+// TECHDEBT: No free disk space check (Go pauses under 1 GiB) because std has no call for it; add it when std does.
+pub struct Store {
+    priv dir: str
+    pub limits: Limits
+    priv records: u64 = 0
+}
+
+pub struct Opened {
+    pub store: Store
+    pub prune_error: Option<Error>
+}
+
+pub fn open(dir: str, limits: Limits, now: std.time.Timestamp) -> Opened needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all("$dir/$BLOBS_DIR")?
+        std.sys.Fs.make_dir_all("$dir/$INDEX_DIR")?
+    } catch {
+        cause => fail Error.Io(cause.clone())
+    }
+    let store = Store { dir: dir.clone(), limits }
+    let prune_error: Option<Error> = .None
+    store.prune(now) catch { e => prune_error = .Some(e.clone()) }
+    Opened { store, prune_error }
+}
+
+pub fn Store.record(mut store: Store, root: str, path: str, content: [u8], label: str, now: std.time.Timestamp) needs { std.sys.Fs } fails { Error } {
+    if content.len > store.limits.max_file_bytes { fail Error.TooLarge }
+    let index = load_index(store.dir, index_key(root))?
+    let hash = hash_of(content)
+    if label.is_empty() && last_hash(index.entries, path) == .Some(hash.clone()) { return }
+    write_blob(store.dir, hash, content)?
+    let version = Version { time: now, hash, size: content.len, label: label.clone() }
+    append_line(store.dir, index, entry_line(Entry { path: path.clone(), version }))?
+    store.records += 1
+    if store.records % PRUNE_EVERY == 0 { store.prune(now)? }
+}
+
+priv fn last_hash(entries: Vec<Entry>, path: str) -> Option<str> {
+    let i = entries.len()
+    while i > 0 {
+        i -= 1
+        if entries[i].path == path { return .Some(entries[i].version.hash.clone()) }
+    }
+    .None
+}
+
+pub fn Store.versions(store: Store, root: str, path: str) -> Vec<Version> needs { std.sys.Fs } fails { Error } {
+    let index = load_index(store.dir, index_key(root))?
+    let found: Vec<Version> = []
+    let i = index.entries.len()
+    while i > 0 {
+        i -= 1
+        if index.entries[i].path != path { continue }
+        let v = index.entries[i].version
+        found.push(Version { time: v.time, hash: v.hash.clone(), size: v.size, label: v.label.clone() })
+    }
+    found.sort_by { a, b => std.Ord.cmp(b.time, a.time) }
+    found
+}
+
+pub fn Store.read(store: Store, hash: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    read_blob(store.dir, hash, store.limits.max_file_bytes)?
+}
+
+pub fn Store.record_rename(store: Store, root: str, from: str, to: str, now: std.time.Timestamp) needs { std.sys.Fs } fails { Error } {
+    if from == to { return }
+    let index = load_index(store.dir, index_key(root))?
+    if !remap_entries(mut index.entries, from, to) { return }
+    append_line(store.dir, index, rename_line(from, to, now))?
+}

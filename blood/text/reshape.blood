@@ -1,0 +1,47 @@
+namespace text
+
+pub fn Document.reshape(mut d: Document, content: str) {
+    let edits = d.buffer.edits_to(content)
+    if edits.is_empty() { return }
+    let before = d.selections.clone()
+    let undo = d.commit(edits)
+    let changes = d.changes[d.changes.len() - 1].clone()
+    let moved = [Selection { anchor: moved_offset(s.anchor, changes), head: moved_offset(s.head, changes) } for s in before.items]
+    d.selections = Selections.merged(moved, before.primary)
+    d.history.push(Step { undo, redo: edits, before, after: d.selections.clone() }, .Single)
+    d.follow_line_break()
+}
+
+priv fn Buffer.edits_to(b: Buffer, content: str) -> Vec<Edit> {
+    let edits: Vec<Edit> = []
+    let count = b.line_count()
+    let line: u64 = 0
+    let from: u64 = 0
+    while line < count && from <= content.len() {
+        let end = std.text.find_byte_from(content, from, { c => c == '\n' }) ?? content.len()
+        let is_last = line + 1 == count
+        let next = if is_last { content.len() } else { std.num.min(end + 1, content.len()) }
+        let start = b.line_start(line)
+        let stop = if is_last { b.len() } else { b.line_start(line + 1) }
+        let old = b.slice(start, stop)
+        let new: view str = content[from..next]
+        if old != new { edits.push(narrow(old, new, start)) }
+        line += 1
+        if next == content.len() { break }
+        from = next
+    }
+    let covered = if line < count { b.line_start(line) } else { b.len() }
+    if covered < b.len() { edits.push(Edit { from: covered, to: b.len(), insert: "" }) }
+    edits
+}
+
+priv fn narrow(old: str, new: view str, start: u64) -> Edit {
+    let room = std.num.min(old.len(), new.len())
+    let head: u64 = 0
+    while head < room && old.byte(head) == new.byte(head) { head += 1 }
+    head = old.floor_char_boundary(head)
+    let tail: u64 = 0
+    while tail < room - head && old.byte(old.len() - 1 - tail) == new.byte(new.len() - 1 - tail) { tail += 1 }
+    while tail > 0 && !old.is_char_boundary(old.len() - tail) { tail -= 1 }
+    Edit { from: start + head, to: start + old.len() - tail, insert: new[head..new.len() - tail].clone() }
+}

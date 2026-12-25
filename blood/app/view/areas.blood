@@ -1,37 +1,86 @@
 namespace app
 
+const OPEN_ROWS_MAX: u64 = 9
+
+pub struct GroupArea {
+    pub id: u64
+    pub room: canvas.Rect
+    pub tabs: canvas.Rect
+    pub crumbs: canvas.Rect
+    pub editor: editor.Layout
+}
+
 pub struct Areas {
     pub title: canvas.Rect
     pub view_title: canvas.Rect
+    pub open_header: canvas.Rect
+    pub open_rows: canvas.Rect
     pub section: canvas.Rect
     pub tree: canvas.Rect
     pub sash: canvas.Rect
-    pub tabs: canvas.Rect
-    pub editor: editor.Layout
+    pub groups: Vec<GroupArea>
+    pub edges: Vec<layout.Edge>
     pub status: canvas.Rect
 }
 
 fn sidebar_room(m: canvas.Metrics) -> f32 { std.num.max(m.width - design.EDITOR_MIN_WIDTH, design.SIDEBAR_MIN_WIDTH) }
 
+priv fn App.side_width(a: App, m: canvas.Metrics) -> f32 { if a.has_sidebar { std.num.clamp(a.sidebar_width, design.SIDEBAR_MIN_WIDTH, sidebar_room(m)) } else { 0.0 } }
+
+priv fn App.page_room(a: App, m: canvas.Metrics) -> canvas.Rect {
+    let side = a.side_width(m)
+    let top = design.TITLE_BAR_HEIGHT
+    canvas.Rect { x: side, y: top, w: std.num.max(m.width - side, 0.0), h: std.num.max(m.height - design.STATUS_BAR_HEIGHT - top, 0.0) }
+}
+
+fn App.group_places(a: App, m: canvas.Metrics) -> layout.Places {
+    let room = a.page_room(m)
+    if a.is_maximized_group { return layout.Places { groups: [layout.Place { group: a.layout.active, at: room }] } }
+    a.layout.root.places(room)
+}
+
+fn App.editor_layout(a: App, m: canvas.Metrics) -> editor.Layout {
+    let room = a.group_places(m).of(a.layout.active) ?? a.page_room(m)
+    a.group_area(a.layout.active, room, m).editor
+}
+
+fn App.group_area(a: App, id: u64, room: canvas.Rect, m: canvas.Metrics) -> GroupArea {
+    let path = a.layout.groups[a.layout.at(id)].active_path() ?? ""
+    let tabs = canvas.Rect { h: if path.is_empty() { 0.0 } else { design.TAB_HEIGHT }, ..room }
+    let crumbs = canvas.Rect { y: tabs.bottom(), h: if is_on_disk(path) { design.HEADER_HEIGHT } else { 0.0 }, ..room }
+    let page = canvas.Rect { y: crumbs.bottom(), h: std.num.max(room.bottom() - crumbs.bottom(), 0.0), ..room }
+    GroupArea { id, room, tabs, crumbs, editor: a.layout_of(page, m) }
+}
+
 pub fn App.areas(a: App, m: canvas.Metrics) -> Areas {
-    let side: f32 = if a.has_sidebar { std.num.clamp(a.sidebar_width, design.SIDEBAR_MIN_WIDTH, sidebar_room(m)) } else { 0.0 }
+    let side = a.side_width(m)
     let top = design.TITLE_BAR_HEIGHT
     let bottom = std.num.max(m.height - design.STATUS_BAR_HEIGHT, top)
-    let width = std.num.max(m.width - side, 0.0)
     let view_title = canvas.Rect { x: 0.0, y: top, w: side, h: design.VIEW_TITLE_HEIGHT }
-    let section = canvas.Rect { y: view_title.bottom(), h: design.HEADER_HEIGHT, ..view_title }
-    let tabs_height: f32 = if a.page == .Empty { 0.0 } else { design.TAB_HEIGHT }
-    let page = canvas.Rect { x: side, y: top + tabs_height, w: width, h: std.num.max(bottom - top - tabs_height, 0.0) }
+    let open_header = canvas.Rect { y: view_title.bottom(), h: design.HEADER_HEIGHT, ..view_title }
+    let open_count = if a.has_open_editors { std.num.min(a.open_rows().len(), OPEN_ROWS_MAX) } else { 0 }
+    let open_rows = canvas.Rect { y: open_header.bottom(), h: open_count.to_f32() * design.ROW_HEIGHT, ..view_title }
+    let section = canvas.Rect { y: open_rows.bottom(), h: design.HEADER_HEIGHT, ..view_title }
+    let places = a.group_places(m)
     Areas {
         title: canvas.Rect { x: 0.0, y: 0.0, w: m.width, h: top }
         view_title
+        open_header
+        open_rows
         section
         tree: canvas.Rect { y: section.bottom(), h: std.num.max(bottom - section.bottom(), 0.0), ..view_title }
         sash: canvas.Rect { x: side - design.SASH_SIZE / 2.0, y: top, w: if a.has_sidebar { design.SASH_SIZE } else { 0.0 }, h: bottom - top }
-        tabs: canvas.Rect { y: top, h: tabs_height, ..page }
-        editor: a.layout_of(page, m)
+        groups: [a.group_area(place.group, place.at, m) for place in places.groups]
+        edges: places.edges
         status: canvas.Rect { x: 0.0, y: bottom, w: m.width, h: design.STATUS_BAR_HEIGHT }
     }
+}
+
+fn Areas.group_at(areas: Areas, x: f32, y: f32) -> Option<u64> { areas.groups.find_index({ g => g.room.contains(x, y) }) }
+
+fn edge_rect(edge: layout.Edge) -> canvas.Rect {
+    let half = design.SASH_SIZE / 2.0
+    if edge.is_vertical { canvas.Rect { y: edge.position - half, h: design.SASH_SIZE, ..edge.room } } else { canvas.Rect { x: edge.position - half, w: design.SASH_SIZE, ..edge.room } }
 }
 
 priv fn App.layout_of(a: App, at: canvas.Rect, m: canvas.Metrics) -> editor.Layout {

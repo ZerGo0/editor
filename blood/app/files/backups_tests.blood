@@ -1,0 +1,94 @@
+namespace app.backups_tests
+
+test "unsaved text comes back after the program stops without a warning" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/b.go")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("lost "))
+            let _ = app.support_tests.press(mut a, .Down, app.support_tests.CMD)
+            let _ = app.support_tests.press(mut a, .Char('n'), app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Text("only here"))
+            let _ = app.support_tests.send(mut a, .Poll)
+            let _ = app.support_tests.send(mut a, .Poll)
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.tabs_of(b) == "b.go Untitled-1*"
+            assert app.support_tests.content_of(b, path) == "lost package b\n" && app.support_tests.is_modified(b)
+            assert app.support_tests.content_of(b, "untitled:Untitled-1") == "only here"
+            b.show_tab_of(path, false)
+            assert b.files[0].editor.document.selections.main().head == "lost package b\n".len()
+            assert app.support_tests.read(path) == "package b\n"
+            let _ = b.sync_backups(true)
+            b.show_tab_of(path, false)
+            let _ = app.support_tests.press(mut b, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.read(path) == "lost package b\n"
+            let c = app.support_tests.reopened(dir)?
+            assert app.support_tests.tabs_of(c) == "b.go Untitled-1*" && c.unsaved().len() == 1
+        }
+    }
+}
+
+test "a file that changed after the crash asks before it is replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let path = dir.join("work/b.go")?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            assert a.sync_backups(true)
+            app.support_tests.put(path, "newer text")?
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.content_of(b, path) == "mine package b\n"
+            let _ = app.support_tests.press(mut b, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.shows(b, "\"b.go\" is newer on disk.") && app.support_tests.read(path) == "newer text"
+        }
+    }
+}
+
+test "the program closes without a question when the unsaved text is stored" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            let closed = app.support_tests.send(mut a, .Close)
+            assert closed.quit && a.dialog is .None
+            let _ = app.support_tests.press(mut a, .Char('w'), app.support_tests.CMD)
+            let _ = app.support_tests.click_on(mut a, "Don't Save")
+            let b = app.support_tests.reopened(dir)?
+            assert !app.support_tests.is_modified(b)
+        }
+    }
+}
+
+test "a damaged backup is kept as a file and reported" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            app.support_tests.make_files(dir)?
+            let a = app.support_tests.reopened(dir)?
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            assert a.sync_backups(true)
+            let store = a.paths.backups(a.root)
+            for entry in std.sys.Fs.list(store)? {
+                let path = std.path.join(store, entry.name)
+                if !app.support_tests.read(path).starts_with("{") { app.support_tests.put(path, "cut")? }
+            }
+            let b = app.support_tests.reopened(dir)?
+            assert app.support_tests.notice_of(b).starts_with("Could not restore the unsaved changes of b.go")
+            assert std.sys.Fs.list(b.paths.recovered())?.len() == 1
+        }
+    }
+}

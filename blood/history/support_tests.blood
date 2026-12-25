@@ -1,0 +1,37 @@
+namespace history.support_tests
+
+pub const ROOT: str = "/proj"
+pub const FILE: str = "/proj/a.txt"
+
+pub fn at(secs: i64) -> std.time.Timestamp fails { std.Malformed, std.Overflow } {
+    std.time.add(std.time.parse_rfc3339("2026-01-01T12:00:00Z")?, std.time.seconds(secs))?
+}
+
+pub fn open_at(dir: str, limits: history.Limits, secs: i64) -> history.Store needs { std.sys.Fs } fails { history.Error, std.Malformed, std.Overflow } {
+    let opened = history.open(dir, limits, at(secs)?)?
+    assert opened.prune_error.is_none()
+    opened.store.clone()
+}
+
+pub fn put(mut store: history.Store, path: str, content: str, label: str, secs: i64) needs { std.sys.Fs } fails { history.Error, std.Malformed, std.Overflow } {
+    store.record(ROOT, path, std.bytes.of_str(content).view_of(), label, at(secs)?)?
+}
+
+pub fn count(store: history.Store, path: str) -> u64 needs { std.sys.Fs } fails { history.Error } {
+    store.versions(ROOT, path)?.len()
+}
+
+pub fn text_of(store: history.Store, hash: str) -> str needs { std.sys.Fs } fails { history.Error, std.Malformed } {
+    store.read(hash)?.into_str()?
+}
+
+pub fn digest(content: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(content).view_of()))
+}
+
+pub fn blob_of(dir: str, content: str) -> str {
+    let hash = digest(content)
+    "$dir/blobs/${hash[0..2]}/$hash"
+}
+
+pub fn index_of(dir: str) -> str { "$dir/index/${digest(ROOT)}.jsonl" }

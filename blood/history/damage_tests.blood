@@ -1,0 +1,86 @@
+namespace history.damage_tests
+
+priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let old = std.sys.Fs.read_text(path)?
+    std.sys.write_text(path, "$old$text")?
+}
+
+test "damaged index lines are skipped and do not swallow the next record" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "ok", "", 0)?
+        append(history.support_tests.index_of(top), "not json\n{\"path\":\"/proj/a.txt\",\"time\":\"2026-01-01T12:00:00Z\",\"hash\":\"zz\"}\n{\"path\"")?
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 1
+        history.support_tests.put(mut store, history.support_tests.FILE, "after", "", 1)?
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 2
+    }
+}
+
+test "a missing or damaged blob does not hide the other versions" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "gone", "", 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "bad", "", 1)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "good", "", 2)?
+        std.sys.Fs.remove(history.support_tests.blob_of(top, "gone"))?
+        std.sys.write_text(history.support_tests.blob_of(top, "bad"), "not deflate")?
+        std.sys.write_text("$top/blobs/.DS_Store", "stray")?
+        let found = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        assert found.len() == 3
+        assert history.support_tests.text_of(store, found[0].hash)? == "good"
+        let failures: Vec<str> = []
+        for i in 1..3 {
+            try { let _ = store.read(found[i].hash)? } catch {
+                e => failures.push(e.message())
+            }
+        }
+        assert failures.len() == 2
+        assert failures[0] == "The saved content of this version is damaged"
+        assert failures[1] == "The saved content of this version is missing"
+        store.prune(history.support_tests.at(3)?)?
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 2
+    }
+}
+
+test "a stop between the blob and the index line leaves a usable store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "kept", "", 0)?
+        history.support_tests.put(mut store, "/proj/b.txt", "orphan", "", 1)?
+        let lines = std.sys.Fs.read_text(history.support_tests.index_of(top))?
+        std.sys.write_text(history.support_tests.index_of(top), lines.split("\n")[0])?
+        let again = history.support_tests.open_at(top, history.Limits {}, 2)?
+        assert history.support_tests.count(again, history.support_tests.FILE)? == 1
+        assert !std.sys.Fs.exists(history.support_tests.blob_of(top, "orphan"))?
+    }
+}
+
+test "two paths with the same content share one blob until both are gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let top = dir.join("store")?
+        let store = history.support_tests.open_at(top, history.Limits {}, 0)?
+        history.support_tests.put(mut store, history.support_tests.FILE, "same", "", 0)?
+        history.support_tests.put(mut store, "/proj/b.txt", "same", "", 1)?
+        let size = store.total_size()?
+        let first = store.versions(history.support_tests.ROOT, history.support_tests.FILE)?
+        store.delete(history.support_tests.ROOT, history.support_tests.FILE, first[0])?
+        assert history.support_tests.count(store, history.support_tests.FILE)? == 0
+        assert store.total_size()? == size
+        let second = store.versions(history.support_tests.ROOT, "/proj/b.txt")?
+        assert history.support_tests.text_of(store, second[0].hash)? == "same"
+        store.delete(history.support_tests.ROOT, "/proj/b.txt", second[0])?
+        assert !std.sys.Fs.exists(history.support_tests.blob_of(top, "same"))?
+        assert !std.sys.Fs.exists(history.support_tests.index_of(top))?
+    }
+}

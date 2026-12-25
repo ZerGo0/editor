@@ -1,0 +1,88 @@
+namespace editorconfig
+
+@derive(Copy)
+priv struct Line {
+    start: u64
+    end: u64
+    ending: Option<EndOfLine>
+}
+
+pub fn apply_on_save(content: str, properties: Properties) -> str {
+    let b: [u8] = content
+    let lines = split_lines(b)
+    if properties.trim_trailing_whitespace == .Some(true) { trim_lines(b, mut lines) }
+    if properties.insert_final_newline == .Some(true) { end_last_line(mut lines) }
+    if properties.end_of_line is .Some(target) && target != dominant_ending(lines) {
+        for line in mut lines {
+            if line.ending.is_some() { line.ending = .Some(target) }
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    for line in lines {
+        out.push_bytes(b[line.start..line.end])
+        if line.ending is .Some(end) { out.push_str(end.text()) }
+    }
+    (move out).into_str_lossy()
+}
+
+priv fn split_lines(b: [u8]) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let start = 0u64
+    let i = 0u64
+    while i < b.len {
+        if b[i] != '\r' && b[i] != '\n' {
+            i += 1
+            continue
+        }
+        let is_pair = b[i] == '\r' && i + 1 < b.len && b[i + 1] == '\n'
+        let ending: EndOfLine = if is_pair { .Crlf } else if b[i] == '\r' { .Cr } else { .Lf }
+        lines.push(Line { start, end: i, ending: .Some(ending) })
+        i += if is_pair { 2 } else { 1 }
+        start = i
+    }
+    lines.push(Line { start, end: b.len, ending: .None })
+    lines
+}
+
+priv fn trim_lines(b: [u8], mut lines: Vec<Line>) {
+    for i in 0..lines.len() {
+        while lines[i].end > lines[i].start && (b[lines[i].end - 1] == ' ' || b[lines[i].end - 1] == '\t') {
+            lines[i].end -= 1
+        }
+        let is_empty_lf = lines[i].start == lines[i].end && lines[i].ending == .Some(.Lf)
+        if i > 0 && is_empty_lf && lines[i - 1].ending == .Some(.Cr) { lines[i].ending = .Some(.Crlf) }
+    }
+}
+
+priv fn end_last_line(mut lines: Vec<Line>) {
+    let last = lines.len() - 1
+    if lines[last].start == lines[last].end { return }
+    let ending: EndOfLine = if last == 0 { .Lf } else { lines[last - 1].ending ?? .Lf }
+    lines[last].ending = .Some(ending)
+    let end = lines[last].end
+    lines.push(Line { start: end, end, ending: .None })
+}
+
+priv fn dominant_ending(lines: Vec<Line>) -> EndOfLine {
+    let lf = 0u64
+    let crlf = 0u64
+    let cr = 0u64
+    for line in lines {
+        match line.ending {
+            .Some(.Lf) => lf += 1
+            .Some(.Crlf) => crlf += 1
+            .Some(.Cr) => cr += 1
+            .None => {}
+        }
+    }
+    let best: EndOfLine = lines[0].ending ?? .Lf
+    let most = match best {
+        .Lf => lf
+        .Crlf => crlf
+        .Cr => cr
+    }
+    if lf > most && lf >= crlf && lf >= cr { return .Lf }
+    if crlf > most && crlf >= cr { return .Crlf }
+    if cr > most { return .Cr }
+    best
+}

@@ -51,9 +51,9 @@ test "menu keys skip separators and disabled entries" {
 
 test "matched letters get the highlight color" {
     let p = painter(.None)
-    p.matched_text("Open é", [0, 5], WINDOW, p.palette.text.primary, p.palette.list.pick_highlight)
-    let runs = [(p.frame.text_of(l).clone(), l.color == p.palette.list.pick_highlight) for l in p.frame.labels]
-    assert runs == [("O", true), ("pen ", false), ("é", true)]
+    p.matched_text("Üben é", [0, 5], WINDOW, p.palette.text.primary, p.palette.list.highlight)
+    let runs = [(p.frame.text_of(l).clone(), l.color == p.palette.list.highlight) for l in p.frame.labels]
+    assert runs == [("Ü", true), ("ben ", false), ("é", true)]
 }
 
 test "a scrollbar thumb shows only when the content is higher" {

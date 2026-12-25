@@ -1,0 +1,26 @@
+namespace editorconfig.parse_tests
+
+test "parses comments, sections, case rules and the byte order mark" {
+    let parsed = editorconfig.parse("\u{feff}# top\nroot = TRUE\n\n[*]\nIndent_Style = Space\n; note\nindent_size=2\n[*.Go]\r\nindent_style = tab\r\n")
+    assert parsed.bad_lines.is_empty()
+    assert parsed.config.is_root
+    assert parsed.config.sections.len() == 2
+    assert parsed.config.sections[0].glob == "*"
+    assert parsed.config.sections[0].values.lookup("indent_style") == .Some("space")
+    assert parsed.config.sections[0].values.lookup("indent_size") == .Some("2")
+    assert parsed.config.sections[1].glob == "*.Go"
+}
+
+test "reports invalid lines and keeps the valid ones" {
+    let parsed = editorconfig.parse("[*]\nnot a pair\n[\nindent_size = 4\n")
+    assert parsed.bad_lines.len() == 2
+    assert parsed.bad_lines[0] == editorconfig.BadLine { number: 2, problem: .Invalid }
+    assert parsed.config.sections[0].values.lookup("indent_size") == .Some("4")
+}
+
+test "stops at a line over the scanner limit" {
+    let long = "a=".repeat(40000)
+    let parsed = editorconfig.parse("[*]\nindent_size = 4\n$long\ntab_width = 2\n")
+    assert parsed.bad_lines[0] == editorconfig.BadLine { number: 3, problem: .TooLong }
+    assert parsed.config.sections[0].values.len() == 1
+}

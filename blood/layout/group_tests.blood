@@ -1,0 +1,126 @@
+namespace layout.group_tests
+
+fn group(names: [str]) -> layout.Group { layout.Group { id: 1, tabs: [layout.Tab { path: n.clone() } for n in names] } }
+
+fn paths(g: layout.Group) -> str { std.text.join([t.path.clone() for t in g.tabs], " ") }
+
+fn shown(g: layout.Group) -> str { g.active_path() ?? "" }
+
+test "a new tab goes behind the active tab, and an open tab is only shown" {
+    let g = group(["a", "b"])
+    assert g.open("c", false) is .None
+    assert paths(g) == "a c b"
+    assert shown(g) == "c"
+    let _ = g.open("a", false)
+    assert paths(g) == "a c b"
+    assert shown(g) == "a"
+    let empty = group([])
+    assert shown(empty) == ""
+    let _ = empty.open("a", false)
+    assert paths(empty) == "a"
+}
+
+test "a preview tab is replaced by the next preview, and kept by a real open" {
+    let g = group(["a", "b"])
+    let _ = g.open("p1", true)
+    g.show(2)
+    let replaced = g.open("p2", true)
+    assert replaced is .Some(tab) && tab.path == "p1"
+    assert paths(g) == "a p2 b"
+    assert shown(g) == "p2"
+    let _ = g.open("p2", true)
+    assert g.tabs[1].is_preview
+    let _ = g.open("p2", false)
+    assert !g.tabs[1].is_preview
+    let _ = g.open("a", true)
+    assert !g.tabs[0].is_preview
+}
+
+test "closing a tab shows the tab that was used last" {
+    let g = group(["a", "b", "c", "d"])
+    g.show(3)
+    g.show(0)
+    g.show(2)
+    g.close(2)
+    assert paths(g) == "a b d"
+    assert shown(g) == "a"
+    g.close(1)
+    assert shown(g) == "a"
+    g.close(0)
+    assert shown(g) == "d"
+    g.close(7)
+    g.close(0)
+    assert g.tabs.is_empty()
+    assert g.active == 0
+}
+
+test "closing keeps the active place when no tab was used before" {
+    for (active, closed, want, now) in [(2u64, 0u64, "b c d", 1u64), (1, 1, "a c d", 1), (0, 2, "a b d", 0), (3, 3, "a b c", 2), (0, 0, "b c d", 0)] {
+        let g = group(["a", "b", "c", "d"])
+        g.active = active
+        g.close(closed)
+        assert paths(g) == want
+        assert g.active == now
+    }
+}
+
+test "a pinned tab moves to the pinned area and back" {
+    let g = group(["a", "b", "c"])
+    g.show(2)
+    g.tabs[2].is_preview = true
+    g.set_pinned(2, true)
+    assert paths(g) == "c a b"
+    assert g.tabs[0].is_pinned && !g.tabs[0].is_preview
+    assert shown(g) == "c"
+    g.set_pinned(2, true)
+    assert paths(g) == "c b a"
+    g.set_pinned(0, false)
+    assert paths(g) == "b c a"
+    assert !g.tabs[1].is_pinned
+    assert shown(g) == "c"
+}
+
+test "new tabs stay behind the pinned tabs" {
+    let g = group(["a", "b"])
+    g.set_pinned(0, true)
+    g.set_pinned(1, true)
+    g.show(0)
+    let _ = g.open("c", true)
+    assert paths(g) == "a b c"
+    let _ = g.open("d", true)
+    assert paths(g) == "a b d"
+}
+
+test "a drag over the pinned border changes the pin" {
+    let g = group(["a", "b", "c"])
+    g.set_pinned(0, true)
+    g.move_tab(2, 0)
+    assert paths(g) == "c a b"
+    assert g.tabs[0].is_pinned
+    assert shown(g) == "c"
+    g.move_tab(0, 3)
+    assert paths(g) == "a b c"
+    assert !g.tabs[2].is_pinned
+}
+
+test "a tab from another group goes behind the active tab and keeps its pin" {
+    let g = group(["a", "b", "c"])
+    g.show(1)
+    g.put(layout.Tab { path: "x" }, .AfterActive)
+    assert paths(g) == "a b x c"
+    assert shown(g) == "b"
+    g.set_pinned(0, true)
+    g.put(layout.Tab { path: "p", is_pinned: true }, .AfterActive)
+    assert paths(g) == "a p b x c"
+    assert g.tabs[1].is_pinned
+}
+
+test "a renamed file keeps its tab" {
+    let g = group(["a", "b"])
+    g.show(1)
+    g.show(0)
+    g.rename("b", "z")
+    g.close(0)
+    assert paths(g) == "z"
+    assert shown(g) == "z"
+}

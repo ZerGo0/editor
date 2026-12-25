@@ -1,85 +1,22 @@
 namespace app.app_tests
 
-const CMD: canvas.Mods = canvas.Mods { cmd: true }
-const CMD_SHIFT: canvas.Mods = canvas.Mods { cmd: true, shift: true }
-
-fn metrics() -> canvas.Metrics { canvas.Metrics { width: 1000.0, height: 600.0 } }
-
-fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.write(path, std.bytes.of_str(content))?
-}
-
-fn send(mut a: app.App, event: canvas.Event) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock } {
-    let requests = canvas.Requests {}
-    a.update(event, metrics(), mut requests)
-    requests
-}
-
-fn press(mut a: app.App, key: canvas.Key, mods: canvas.Mods = canvas.Mods {}) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock } {
-    send(mut a, .Key { key, mods })
-}
-
-fn click(mut a: app.App, x: f32, y: f32) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock } {
-    let down = send(mut a, .Down { x, y, clicks: 1, mods: canvas.Mods {} })
-    let up = send(mut a, .Up)
-    if down.quit { down } else { up }
-}
-
-fn names(a: app.App) -> str { std.text.join([n.name.clone() for n in a.tree.nodes], " ") }
-
-fn place_of(a: app.App, content: str) -> Option<canvas.Point> {
-    let frame = app.view(a, metrics())
-    let i = frame.panes.len()
-    while i > 0 {
-        i -= 1
-        for l in frame.labels_of(i) {
-            if frame.text_of(l) == content { return .Some(canvas.Point { x: frame.panes[i].at.x + l.at.x + 2.0, y: frame.panes[i].at.y + l.at.y + l.at.h / 2.0 }) }
-        }
-    }
-    .None
-}
-
-fn shows(a: app.App, content: str) -> bool { place_of(a, content) is .Some(_) }
-
-fn click_on(mut a: app.App, content: str) -> canvas.Requests needs { std.sys.Fs, std.sys.Clock } {
-    let at = place_of(a, content) ?? canvas.Point { x: 0.0, y: 0.0 }
-    click(mut a, at.x, at.y)
-}
-
-fn notice_of(a: app.App) -> str { if a.notice is .Some(n) { n.message.clone() } else { "" } }
-
-fn paths_in(dir: std.r#test.TempDir) -> app.Paths fails { std.sys.IoError } { app.Paths.in(dir.join("data")?) }
-
-fn folder(dir: std.r#test.TempDir) -> app.App needs { std.sys.Fs } fails { std.sys.IoError } {
-    for name in ["data", "work/.git", "work/pkg/deep", "work/Zoo"] { std.sys.Fs.make_dir_all(dir.join(name)?)? }
-    put(dir.join("work/b.go")?, "package b\n")?
-    put(dir.join("work/A.txt")?, "text")?
-    put(dir.join("work/pkg/c.go")?, "package c\n")?
-    let a = app.App.new(paths_in(dir)?)
-    let _ = a.open_folder(dir.join("work")?)
-    a
-}
-
-fn choose_theme(mut a: app.App) needs { std.sys.Fs, std.sys.Clock } {
-    let requests = canvas.Requests {}
-    let _ = a.run("workbench.action.selectTheme", metrics(), mut requests)
-}
-
 test "the tree shows folders first and opens them on demand" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        assert names(a) == "pkg Zoo A.txt b.go"
-        let _ = press(mut a, .Right)
-        assert names(a) == "pkg deep c.go Zoo A.txt b.go"
-        let _ = press(mut a, .End)
-        assert a.tree.cursor == 5
-        a.tree.cursor = 2
-        let _ = press(mut a, .Left)
-        assert a.tree.cursor == 0
-        let _ = press(mut a, .Left)
-        assert names(a) == "pkg Zoo A.txt b.go"
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            assert app.support_tests.names(a) == "pkg Zoo A.txt b.go"
+            let _ = app.support_tests.press(mut a, .Right)
+            assert app.support_tests.names(a) == "pkg deep c.go Zoo A.txt b.go"
+            let _ = app.support_tests.press(mut a, .End)
+            assert a.tree.cursor == 5
+            a.tree.cursor = 2
+            let _ = app.support_tests.press(mut a, .Left)
+            assert a.tree.cursor == 0
+            let _ = app.support_tests.press(mut a, .Left)
+            assert app.support_tests.names(a) == "pkg Zoo A.txt b.go"
+        }
     }
 }
 
@@ -87,15 +24,18 @@ test "a click opens a file, and an edit is saved" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let _ = click_on(mut a, "b.go")
-        assert a.focus == .Page
-        assert shows(a, "package")
-        let _ = send(mut a, .Text("// x\n"))
-        assert a.is_modified()
-        let _ = press(mut a, .Char('s'), CMD)
-        assert !a.is_modified()
-        assert std.sys.Fs.read_text(dir.join("work/b.go")?)? == "// x\npackage b\n"
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = app.support_tests.click_on(mut a, "b.go")
+            assert app.support_tests.shows(a, "package") && a.focus == .Tree
+            let _ = app.support_tests.press(mut a, .Down, app.support_tests.CMD)
+            assert a.focus == .Page
+            let _ = app.support_tests.send(mut a, .Text("// x\n"))
+            assert app.support_tests.is_modified(a)
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert !app.support_tests.is_modified(a)
+            assert std.sys.Fs.read_text(dir.join("work/b.go")?)? == "// x\npackage b\n"
+        }
     }
 }
 
@@ -103,20 +43,24 @@ test "a failed save keeps the changes and stops the close" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.open_file(dir.join("work/pkg/c.go")?)
-        let _ = send(mut a, .Text("x"))
-        std.sys.Fs.remove_tree(dir.join("work/pkg")?)?
-        let _ = press(mut a, .Char('s'), CMD)
-        assert a.is_modified()
-        assert notice_of(a).starts_with("Could not save c.go")
-        assert !send(mut a, .Close).quit
-        assert !press(mut a, .Enter).quit
-        assert a.dialog is .None
-        assert !send(mut a, .Close).quit
-        assert !press(mut a, .Escape).quit
-        assert !send(mut a, .Close).quit
-        assert click_on(mut a, "Discard").quit
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/pkg/c.go")?)
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            std.sys.Fs.remove_tree(dir.join("work/pkg")?)?
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.is_modified(a)
+            assert app.support_tests.title_of(a) == "\"c.go\" was deleted from disk."
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.notice_of(a).starts_with("Could not save c.go")
+            assert !app.support_tests.send(mut a, .Close).quit
+            assert !app.support_tests.press(mut a, .Enter).quit
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert !app.support_tests.send(mut a, .Close).quit
+            assert !app.support_tests.press(mut a, .Escape).quit
+            assert !app.support_tests.send(mut a, .Close).quit
+            assert app.support_tests.click_on(mut a, "Don't Save").quit
+        }
     }
 }
 
@@ -124,18 +68,20 @@ test "closing the window saves all files, also those in the background" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        assert send(mut a, .Close).quit
-        a.open_file(dir.join("work/b.go")?)
-        let _ = send(mut a, .Text("1"))
-        a.open_file(dir.join("work/A.txt")?)
-        let _ = send(mut a, .Text("2"))
-        a.open_file(dir.join("work/b.go")?)
-        let _ = send(mut a, .Text("3"))
-        assert !send(mut a, .Close).quit
-        assert press(mut a, .Enter).quit
-        assert std.sys.Fs.read_text(dir.join("work/b.go")?)? == "13package b\n"
-        assert std.sys.Fs.read_text(dir.join("work/A.txt")?)? == "2text"
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            assert app.support_tests.send(mut a, .Close).quit
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Text("1"))
+            a.open_file(dir.join("work/A.txt")?)
+            let _ = app.support_tests.send(mut a, .Text("2"))
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Text("3"))
+            assert !app.support_tests.send(mut a, .Close).quit
+            assert app.support_tests.press(mut a, .Enter).quit
+            assert std.sys.Fs.read_text(dir.join("work/b.go")?)? == "13package b\n"
+            assert std.sys.Fs.read_text(dir.join("work/A.txt")?)? == "2text"
+        }
     }
 }
 
@@ -143,19 +89,21 @@ test "a file that changed on disk asks before it is replaced" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let path = dir.join("work/b.go")?
-        a.open_file(path)
-        let _ = send(mut a, .Text("mine "))
-        put(path, "from another program")?
-        let _ = press(mut a, .Char('s'), CMD)
-        assert shows(a, "Overwrite")
-        let _ = press(mut a, .Escape)
-        assert std.sys.Fs.read_text(path)? == "from another program"
-        let _ = press(mut a, .Char('s'), CMD)
-        let _ = press(mut a, .Enter)
-        assert std.sys.Fs.read_text(path)? == "mine package b\n"
-        assert !a.is_modified()
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = dir.join("work/b.go")?
+            a.open_file(path)
+            let _ = app.support_tests.send(mut a, .Text("mine "))
+            app.support_tests.put(path, "from another program")?
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            assert app.support_tests.shows(a, "Overwrite")
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert std.sys.Fs.read_text(path)? == "from another program"
+            let _ = app.support_tests.press(mut a, .Char('s'), app.support_tests.CMD)
+            let _ = app.support_tests.click_on(mut a, "Overwrite")
+            assert std.sys.Fs.read_text(path)? == "mine package b\n"
+            assert !app.support_tests.is_modified(a)
+        }
     }
 }
 
@@ -163,19 +111,21 @@ test "tabs close with a question for changes, and the closed file opens again" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.open_file(dir.join("work/A.txt")?)
-        a.open_file(dir.join("work/b.go")?)
-        assert a.page == .File(1)
-        let _ = press(mut a, .Char('w'), CMD)
-        assert a.files.len() == 1 && a.page == .File(0)
-        let _ = send(mut a, .Text("x"))
-        let _ = press(mut a, .Char('w'), CMD)
-        assert a.files.len() == 1
-        let _ = click_on(mut a, "Discard")
-        assert a.files.is_empty() && a.page == .Empty
-        let _ = press(mut a, .Char('t'), CMD_SHIFT)
-        assert a.files.len() == 1 && a.files[0].path.ends_with("A.txt")
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/A.txt")?)
+            a.open_file(dir.join("work/b.go")?)
+            assert a.page() == .File(1)
+            let _ = app.support_tests.press(mut a, .Char('w'), app.support_tests.CMD)
+            assert a.files.len() == 1 && a.page() == .File(0)
+            let _ = app.support_tests.send(mut a, .Text("x"))
+            let _ = app.support_tests.press(mut a, .Char('w'), app.support_tests.CMD)
+            assert a.files.len() == 1
+            let _ = app.support_tests.click_on(mut a, "Don't Save")
+            assert a.files.is_empty() && a.page() == .Empty
+            let _ = app.support_tests.press(mut a, .Char('t'), app.support_tests.CMD_SHIFT)
+            assert a.files.len() == 1 && a.files[0].path.ends_with("A.txt")
+        }
     }
 }
 
@@ -183,18 +133,20 @@ test "the palette filters commands and runs the chosen one" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let _ = press(mut a, .Char('p'), CMD_SHIFT)
-        assert a.picker is .Some(_)
-        let _ = send(mut a, .Text("toggle primary sidx"))
-        let _ = press(mut a, .Backspace)
-        let _ = press(mut a, .Enter)
-        assert a.picker is .None
-        assert !a.has_sidebar
-        let _ = press(mut a, .Char('p'), CMD_SHIFT)
-        assert shows(a, "recently used")
-        let _ = press(mut a, .Escape)
-        assert a.picker is .None
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = app.support_tests.press(mut a, .Char('p'), app.support_tests.CMD_SHIFT)
+            assert a.picker is .Some(_)
+            let _ = app.support_tests.send(mut a, .Text("toggle primary sidx"))
+            let _ = app.support_tests.press(mut a, .Backspace)
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert a.picker is .None
+            assert !a.has_sidebar
+            let _ = app.support_tests.press(mut a, .Char('p'), app.support_tests.CMD_SHIFT)
+            assert app.support_tests.shows(a, "recently used")
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert a.picker is .None
+        }
     }
 }
 
@@ -202,18 +154,20 @@ test "the theme list shows each theme before the choice and saves the chosen one
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        choose_theme(mut a)
-        assert a.picker is .Some(_)
-        let _ = send(mut a, .Paste("light"))
-        assert !a.palette.is_dark
-        let _ = press(mut a, .Escape)
-        assert a.palette.is_dark
-        choose_theme(mut a)
-        let _ = send(mut a, .Paste("high contrast light"))
-        let _ = press(mut a, .Enter)
-        assert !a.palette.is_dark
-        assert std.sys.Fs.read_text(paths_in(dir)?.settings())?.contains("High Contrast Light")
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = app.support_tests.run(mut a, "workbench.action.selectTheme")
+            assert a.picker is .Some(_)
+            let _ = app.support_tests.send(mut a, .Paste("light"))
+            assert !a.palette.is_dark
+            let _ = app.support_tests.press(mut a, .Escape)
+            assert a.palette.is_dark
+            let _ = app.support_tests.run(mut a, "workbench.action.selectTheme")
+            let _ = app.support_tests.send(mut a, .Paste("high contrast light"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert !a.palette.is_dark
+            assert std.sys.Fs.read_text(app.support_tests.paths_in(dir)?.settings())?.contains("High Contrast Light")
+        }
     }
 }
 
@@ -221,22 +175,24 @@ test "settings change with a click, and folder settings win over user settings" 
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.open_file(dir.join("work/A.txt")?)
-        let _ = press(mut a, .Char(','), CMD)
-        assert a.page == .Settings
-        let _ = send(mut a, .Text("editor.fontSize"))
-        let _ = press(mut a, .Down)
-        let _ = press(mut a, .Enter)
-        let _ = press(mut a, .Char('a'), CMD)
-        let _ = send(mut a, .Text("20"))
-        let _ = press(mut a, .Enter)
-        assert a.areas(metrics()).editor.font_size == 20.0
-        let file = settings.folder_file(a.root)
-        std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
-        put(file, "{ \"editor.fontSize\": 24 }")?
-        let _ = send(mut a, .Focus)
-        assert a.areas(metrics()).editor.font_size == 24.0
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/A.txt")?)
+            let _ = app.support_tests.press(mut a, .Char(','), app.support_tests.CMD)
+            assert a.page() == .Settings
+            let _ = app.support_tests.send(mut a, .Text("editor.fontSize"))
+            let _ = app.support_tests.press(mut a, .Down)
+            let _ = app.support_tests.press(mut a, .Enter)
+            let _ = app.support_tests.press(mut a, .Char('a'), app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Text("20"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert a.areas(app.support_tests.metrics()).groups[0].editor.font_size == 20.0
+            let file = settings.folder_file(a.root)
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
+            app.support_tests.put(file, "{ \"editor.fontSize\": 24 }")?
+            let _ = app.support_tests.send(mut a, .Focus)
+            assert a.areas(app.support_tests.metrics()).groups[0].editor.font_size == 24.0
+        }
     }
 }
 
@@ -244,18 +200,20 @@ test "own keybindings replace the defaults, and a wrong file is reported once" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let path = paths_in(dir)?.keybindings()
-        put(path, "[{ \"key\": \"ctrl+alt+b\", \"command\": \"workbench.action.toggleSidebarVisibility\" }]")?
-        let _ = send(mut a, .Focus)
-        let _ = press(mut a, .Char('b'), canvas.Mods { ctrl: true, opt: true })
-        assert !a.has_sidebar
-        put(path, "[{ \"key\": \"nokey+b\", \"command\": \"undo\" }]")?
-        let _ = send(mut a, .Focus)
-        assert notice_of(a).starts_with("keybindings.json: line 1: ")
-        a.notice = .None
-        let _ = send(mut a, .Focus)
-        assert a.notice is .None
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let path = app.support_tests.paths_in(dir)?.keybindings()
+            app.support_tests.put(path, "[{ \"key\": \"ctrl+alt+b\", \"command\": \"workbench.action.toggleSidebarVisibility\" }]")?
+            let _ = app.support_tests.send(mut a, .Focus)
+            let _ = app.support_tests.press(mut a, .Char('b'), canvas.Mods { ctrl: true, opt: true })
+            assert !a.has_sidebar
+            app.support_tests.put(path, "[{ \"key\": \"nokey+b\", \"command\": \"undo\" }]")?
+            let _ = app.support_tests.send(mut a, .Focus)
+            assert app.support_tests.notice_of(a).starts_with("keybindings.json: line 1: ")
+            a.notice = .None
+            let _ = app.support_tests.send(mut a, .Focus)
+            assert a.notice is .None
+        }
     }
 }
 
@@ -263,17 +221,19 @@ test "a menu runs a command, and the arrow keys change the menu" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let _ = click_on(mut a, "File")
-        assert shows(a, "Save All")
-        let _ = press(mut a, .Right)
-        assert shows(a, "Undo") && !shows(a, "Save All")
-        let _ = click_on(mut a, "View")
-        let _ = click_on(mut a, "Primary Side Bar")
-        assert a.menu is .None && !a.has_sidebar
-        let _ = click_on(mut a, "File")
-        let _ = click(mut a, 900.0, 500.0)
-        assert a.menu is .None
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let _ = app.support_tests.click_on(mut a, "File")
+            assert app.support_tests.shows(a, "Save All")
+            let _ = app.support_tests.press(mut a, .Right)
+            assert app.support_tests.shows(a, "Undo") && !app.support_tests.shows(a, "Save All")
+            let _ = app.support_tests.click_on(mut a, "View")
+            let _ = app.support_tests.click_on(mut a, "Primary Side Bar")
+            assert a.menu is .None && !a.has_sidebar
+            let _ = app.support_tests.click_on(mut a, "File")
+            let _ = app.support_tests.click(mut a, 900.0, 500.0)
+            assert a.menu is .None
+        }
     }
 }
 
@@ -281,27 +241,29 @@ test "the session opens the same tabs, selections and folders again" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.open_file(dir.join("work/A.txt")?)
-        a.open_file(dir.join("work/pkg/c.go")?)
-        a.open_file(dir.join("work/b.go")?)
-        let _ = press(mut a, .Right, canvas.Mods { shift: true })
-        a.focus = .Tree
-        a.tree.cursor = 0
-        let _ = press(mut a, .Right)
-        a.sidebar_width = 300.0
-        a.show_tab(1)
-        a.remember(metrics())
-        a.save_session()
-        std.sys.Fs.remove(dir.join("work/A.txt")?)?
-        let b = app.App.new(paths_in(dir)?)
-        let _ = b.open_folder(dir.join("work")?)
-        assert std.text.join([documents.name_of(f.path) for f in b.files], " ") == "c.go b.go"
-        assert b.page == .File(0)
-        assert b.sidebar_width == 300.0
-        assert names(b) == "pkg deep c.go Zoo b.go"
-        assert b.files[1].editor.document.selected_text() == .Some("p")
-        assert std.sys.Fs.read_text(paths_in(dir)?.windows())?.contains("\"width\": 1000")
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/A.txt")?)
+            a.open_file(dir.join("work/pkg/c.go")?)
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.press(mut a, .Right, canvas.Mods { shift: true })
+            a.focus = .Tree
+            a.tree.cursor = 0
+            let _ = app.support_tests.press(mut a, .Right)
+            a.sidebar_width = 300.0
+            a.show_tab(a.layout.active, 1)
+            a.remember()
+            a.save_session()
+            std.sys.Fs.remove(dir.join("work/A.txt")?)?
+            let b = app.App.new(app.support_tests.paths_in(dir)?)
+            let _ = b.open_folder(dir.join("work")?)
+            assert std.text.join([documents.name_of(f.path) for f in b.files], " ") == "c.go b.go"
+            assert b.page() == .File(0)
+            assert b.sidebar_width == 300.0
+            assert app.support_tests.names(b) == "pkg deep c.go Zoo b.go"
+            assert b.files[1].editor.document.selected_text() == .Some("p")
+            assert std.sys.Fs.read_text(app.support_tests.paths_in(dir)?.windows())?.contains("\"width\": 1000")
+        }
     }
 }
 
@@ -309,17 +271,19 @@ test "go to line, and a chord that has no command" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.open_file(dir.join("work/b.go")?)
-        let _ = send(mut a, .Paste("1\n2\n3\n"))
-        assert shows(a, "Ln 4, Col 1")
-        let _ = click_on(mut a, "Ln 4, Col 1")
-        let _ = send(mut a, .Text("2:2"))
-        let _ = press(mut a, .Enter)
-        assert shows(a, "Ln 2, Col 2")
-        let _ = press(mut a, .Char('k'), CMD)
-        let _ = send(mut a, .Text("9"))
-        assert notice_of(a).ends_with("is not a command.")
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.open_file(dir.join("work/b.go")?)
+            let _ = app.support_tests.send(mut a, .Paste("1\n2\n3\n"))
+            assert app.support_tests.shows(a, "Ln 4, Col 1")
+            let _ = app.support_tests.click_on(mut a, "Ln 4, Col 1")
+            let _ = app.support_tests.send(mut a, .Text("2:2"))
+            let _ = app.support_tests.press(mut a, .Enter)
+            assert app.support_tests.shows(a, "Ln 2, Col 2")
+            let _ = app.support_tests.press(mut a, .Char('k'), app.support_tests.CMD)
+            let _ = app.support_tests.send(mut a, .Text("9"))
+            assert app.support_tests.notice_of(a).ends_with("is not a command.")
+        }
     }
 }
 
@@ -327,17 +291,19 @@ test "the VS Code import adds the keys and keeps a copy of the old file" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        let user = std.path.join(a.paths.home, "Library/Application Support/Code/User")
-        std.sys.Fs.make_dir_all(user)?
-        put(std.path.join(user, "keybindings.json"), "[{ \"key\": \"ctrl+alt+x\", \"command\": \"workbench.action.zoomIn\" }, { \"key\": \"f3\", \"command\": \"foo.bar\" }]")?
-        put(a.paths.keybindings(), "[]\n")?
-        let requests = canvas.Requests {}
-        assert a.run("workbench.action.importVSCodeKeybindings", metrics(), mut requests)
-        assert notice_of(a).starts_with("Imported 1 of 2 keybindings from Code. Skipped 1.")
-        assert std.sys.Fs.list(a.paths.data)?.any({ e => e.name.starts_with("keybindings.json.backup-") })
-        let _ = press(mut a, .Char('x'), canvas.Mods { ctrl: true, opt: true })
-        assert a.settings.int(settings.ZOOM_LEVEL) == 1
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            let user = std.path.join(a.paths.home, "Library/Application Support/Code/User")
+            std.sys.Fs.make_dir_all(user)?
+            app.support_tests.put(std.path.join(user, "keybindings.json"), "[{ \"key\": \"ctrl+alt+x\", \"command\": \"workbench.action.zoomIn\" }, { \"key\": \"f3\", \"command\": \"foo.bar\" }]")?
+            app.support_tests.put(a.paths.keybindings(), "[]\n")?
+            let requests = canvas.Requests {}
+            assert a.run("workbench.action.importVSCodeKeybindings", mut requests)
+            assert app.support_tests.notice_of(a).starts_with("Imported 1 of 2 keybindings from Code. Skipped 1.")
+            assert std.sys.Fs.list(a.paths.data)?.any({ e => e.name.starts_with("keybindings.json.backup-") })
+            let _ = app.support_tests.press(mut a, .Char('x'), canvas.Mods { ctrl: true, opt: true })
+            assert a.settings.int(settings.ZOOM_LEVEL) == 1
+        }
     }
 }
 
@@ -345,11 +311,13 @@ test "without a folder, the start page opens a recent project" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
-        let a = folder(dir)?
-        a.save_session()
-        let b = app.App.new(paths_in(dir)?)
-        assert shows(b, "Open Folder...")
-        let _ = click_on(mut b, "work")
-        assert names(b) == "pkg Zoo A.txt b.go"
+        provide { fileops.XdgTrash(dir.join("Trash")?) } {
+            let a = app.support_tests.folder(dir)?
+            a.save_session()
+            let b = app.App.new(app.support_tests.paths_in(dir)?)
+            assert app.support_tests.shows(b, "Open Folder...")
+            let _ = app.support_tests.click_on(mut b, "work")
+            assert app.support_tests.names(b) == "pkg Zoo A.txt b.go"
+        }
     }
 }

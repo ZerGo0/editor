@@ -1,0 +1,164 @@
+namespace fileops.actions_tests
+
+const SCRIPT_MODE: u32 = 0o755
+const SHARED_MODE: u32 = 0o775
+
+fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(fileops.folder_of(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+fn mode_of(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.lstat(path)?.mode.to_u32() & 0o777 }
+
+fn set_mode(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.set_file_mode(file, mode)?
+}
+
+fn message_of(result: Result<fileops.Change, fileops.Error>) -> str {
+    match result {
+        .Ok(change) => change.label.clone()
+        .Err(e) => e.message()
+    }
+}
+
+test "a new file and a new folder can have nested names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.path().clone()
+        let file = fileops.create_file(root, "a/b/c.go")?
+        assert file == (fileops.Change { label: "New File c.go", created: [dir.join("a/b/c.go")?] })
+        assert std.sys.Fs.read_text(dir.join("a/b/c.go")?)? == ""
+        let folder = fileops.create_folder(root, "a/d/e")?
+        assert folder.created == [dir.join("a/d/e")?]
+        assert std.sys.Fs.lstat(dir.join("a/d/e")?)?.kind == .Dir
+    }
+}
+
+test "a name that is not valid is refused with the reason" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.path().clone()
+        put(dir.join("taken.go")?, "keep")?
+        assert message_of(try fileops.create_file(root, "")) == "Enter a name."
+        assert message_of(try fileops.create_file(root, "notes/")) == "A file or folder name cannot end with a slash."
+        for name in ["../a", "a/../../b", "/etc/a", ".."] {
+            assert message_of(try fileops.create_file(root, name)) == "The name must stay inside the project."
+        }
+        assert message_of(try fileops.create_file(root, "taken.go")) == "taken.go already exists."
+        assert message_of(try fileops.create_folder(root, "taken.go")) == "taken.go already exists."
+        assert std.sys.Fs.read_text(dir.join("taken.go")?)? == "keep"
+        assert fileops.new_path(root, "notes/a.md")? == dir.join("notes/a.md")?
+        assert !std.sys.Fs.exists(dir.join("notes")?)?
+    }
+}
+
+test "a rename never replaces another file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let (a, b) = (dir.join("a.go")?, dir.join("b.go")?)
+        put(a, "a")?
+        put(b, "b")?
+        assert message_of(try fileops.rename(a, "b.go")) == "b.go already exists."
+        assert std.sys.Fs.read_text(b)? == "b"
+        let change = fileops.rename(a, "c.go")?
+        assert change == (fileops.Change { label: "Rename a.go", moves: [fileops.Move { from: a.clone(), to: dir.join("c.go")? }] })
+        assert std.sys.Fs.read_text(dir.join("c.go")?)? == "a"
+        assert !std.sys.Fs.exists(a)?
+        assert message_of(try fileops.rename(a, "d.go")) == "a.go does not exist."
+        assert !std.sys.Fs.exists(dir.join("d.go")?)?
+        assert message_of(try fileops.rename(b, "none/b.go")) == "none does not exist."
+    }
+}
+
+test "a folder and a link can move and keep their content" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        put(dir.join("src/a.go")?, "a")?
+        put(dir.join("to/keep.go")?, "keep")?
+        std.sys.Fs.symlink("src/a.go", dir.join("link")?)?
+        let paths = [dir.join("src")?, dir.join("link")?, dir.join("to/keep.go")?]
+        let batch = fileops.move_into(paths, dir.join("to")?)
+        assert batch.failure is .None
+        assert batch.change.label == "Move 2 items"
+        assert batch.change.moves == [
+            fileops.Move { from: paths[0].clone(), to: dir.join("to/src")? }
+            fileops.Move { from: paths[1].clone(), to: dir.join("to/link")? }
+        ]
+        assert std.sys.Fs.read_text(dir.join("to/src/a.go")?)? == "a"
+        assert std.sys.Fs.read_link(dir.join("to/link")?)? == "src/a.go"
+        assert batch.change.moves[0].new_place(dir.join("src/a.go")?) == .Some(dir.join("to/src/a.go")?)
+        assert batch.change.moves[0].new_place(dir.join("src2/a.go")?) is .None
+    }
+}
+
+test "a move stops at the first problem and tells what moved" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for name in ["a.go", "b.go", "c.go", "to/b.go"] { put(dir.join(name)?, name)? }
+        let batch = fileops.move_into([dir.join("a.go")?, dir.join("b.go")?, dir.join("c.go")?], dir.join("to")?)
+        assert batch.change.moves.len() == 1
+        assert batch.failure == .Some(fileops.Failure { path: dir.join("b.go")?, error: .Taken("b.go") })
+        assert std.sys.Fs.read_text(dir.join("to/b.go")?)? == "to/b.go"
+        assert std.sys.Fs.exists(dir.join("c.go")?)?
+        let inside = fileops.move_into([dir.join("to")?], dir.join("to")?)
+        assert inside.failure == .Some(fileops.Failure { path: dir.join("to")?, error: .IntoItself })
+        assert inside.change.is_empty()
+        assert std.sys.Fs.list(dir.join("to")?)?.len() == 2
+    }
+}
+
+test "copies get the first free name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for name in ["a.txt", "a copy.txt", ".env", "dir/x", "dir copy/x", "dir copy 2/x", "b.go"] { put(dir.join(name)?, name)? }
+        let batch = fileops.duplicate([dir.join("a.txt")?, dir.join(".env")?, dir.join("dir")?])
+        assert batch.failure is .None
+        assert [fileops.name_of(p) for p in batch.change.created] == ["a copy 2.txt", ".env copy", "dir copy 3"]
+        assert std.sys.Fs.read_text(dir.join("a copy 2.txt")?)? == "a.txt"
+        let pasted = fileops.copy_into([dir.join("b.go")?], dir.join("dir")?)
+        assert pasted.change == (fileops.Change { label: "Paste b.go", created: [dir.join("dir/b.go")?] })
+    }
+}
+
+test "a copy keeps links and permission bits" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        put(dir.join("pkg/run.sh")?, "run")?
+        put(dir.join("pkg/sub/b.txt")?, "b")?
+        std.sys.Fs.symlink("run.sh", dir.join("pkg/link")?)?
+        std.sys.Fs.symlink("missing", dir.join("pkg/broken")?)?
+        set_mode(dir.join("pkg/run.sh")?, SCRIPT_MODE)?
+        set_mode(dir.join("pkg/sub")?, SHARED_MODE)?
+        std.sys.Fs.make_dir_all(dir.join("to")?)?
+        let batch = fileops.copy_into([dir.join("pkg")?], dir.join("to")?)
+        assert batch.failure is .None
+        assert std.sys.Fs.read_text(dir.join("to/pkg/sub/b.txt")?)? == "b"
+        assert std.sys.Fs.read_link(dir.join("to/pkg/link")?)? == "run.sh"
+        assert std.sys.Fs.read_link(dir.join("to/pkg/broken")?)? == "missing"
+        assert mode_of(dir.join("to/pkg/run.sh")?)? == SCRIPT_MODE
+        assert mode_of(dir.join("to/pkg/sub")?)? == SHARED_MODE
+    }
+}
+
+test "a folder cannot be copied into itself, also through a link" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        put(dir.join("pkg/sub/a.txt")?, "a")?
+        std.sys.Fs.symlink("pkg/sub", dir.join("door")?)?
+        for target in ["pkg", "pkg/sub", "door"] {
+            let batch = fileops.copy_into([dir.join("pkg")?], dir.join(target)?)
+            assert batch.failure == .Some(fileops.Failure { path: dir.join("pkg")?, error: .IntoItself })
+        }
+        assert std.sys.Fs.list(dir.join("pkg/sub")?)?.len() == 1
+    }
+}

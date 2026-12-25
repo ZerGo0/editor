@@ -7,11 +7,12 @@ const STRONG_FILL: f32 = 0.15
 @derive(Copy, Eq, Show)
 pub enum Appearance { Dark, Light }
 
-pub fn Palette.of(appearance: Appearance, is_high_contrast: bool) -> Palette {
+pub fn Palette.of(appearance: Appearance, is_high_contrast: bool, accent: Option<canvas.Color> = .None) -> Palette {
     let p = match appearance {
         .Dark => dark_colors()
         .Light => light_colors()
     }
+    if accent is .Some(color) { p.apply_accent(color) }
     if is_high_contrast { p.strengthen() }
     p.enforce_contrast()
     p
@@ -36,7 +37,8 @@ priv fn Palette.enforce_contrast(mut p: Palette) {
     p.syntax.punctuation = p.text.secondary
     let editor = [p.layer.editor]
     p.syntax.change({ c => ensure(c, CONTRAST_TEXT, editor) })
-    p.list.highlight = ensure(p.list.highlight, CONTRAST_TEXT, rows)
+    p.list.highlight = ensure(p.list.highlight, CONTRAST_TEXT, surfaces)
+    p.list.pick_highlight = ensure(p.list.pick_highlight, CONTRAST_TEXT, [p.list.pick_selection])
     p.accent.focus = ensure(p.accent.focus, CONTRAST_LARGE, surfaces)
     p.accent.hover = ensure(p.accent.hover, CONTRAST_TEXT, [p.accent.text])
     p.severity.error = ensure(p.severity.error, CONTRAST_LARGE, rows)

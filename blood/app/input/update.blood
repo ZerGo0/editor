@@ -1,37 +1,71 @@
 namespace app
 
-pub fn App.update(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock } {
+pub fn App.update(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs, std.sys.Clock, fileops.Trash } {
+    a.metrics = metrics.clone()
+    a.follow_window()
     match event {
-        .Key { key, mods } => a.press(key, mods, metrics, mut requests)
-        .Text(content) => a.type_letters(content, metrics, mut requests)
-        .Composing(_) | .Paste(_) => a.type_text(event, metrics, mut requests)
-        .Down { x, y, clicks, mods } => a.point_down(x, y, clicks, mods, metrics, mut requests)
-        .Move { x, y } => a.point_to(x, y, metrics, mut requests)
-        .Up => a.point_up(metrics, mut requests)
+        .Key { key, mods } => a.press(key, mods, mut requests)
+        .Text(content) => a.type_letters(content, mut requests)
+        .Composing(_) | .Paste(_) => a.type_text(event, mut requests)
+        .Down { x, y, button, clicks, mods } => a.point_down(x, y, button, clicks, mods, mut requests)
+        .Move { x, y, mods } => a.point_to(x, y, mods, mut requests)
+        .Up => a.point_up(mut requests)
         .Leave => {
             a.pointer = .None
             a.forget_hover()
         }
-        .Wheel { x, y, dx, dy } => a.scroll_at(x, y, dx, dy, metrics, mut requests)
+        .Wheel { x, y, dx, dy } => a.scroll_at(x, y, dx, dy, mut requests)
         .Focus => {
             a.has_focus = true
             a.reload_config()
+            a.check_all()
+            a.sync_menus(mut requests)
         }
         .Blur => {
             a.has_focus = false
-            a.pressed = .None
-            a.armed = .None
+            a.forget_press()
             a.pending = .None
             a.forget_hover()
-            a.edit(event, metrics, mut requests)
+            a.edit(event, mut requests)
         }
-        .Tick => a.edit(event, metrics, mut requests)
-        .Wake => a.has_tooltip = a.hovered.is_some()
+        .Tick => a.edit(event, mut requests)
+        .Wake => {
+            a.has_tooltip = a.hovered.is_some()
+            a.tree.open_hovered(now_ms())
+        }
         .Close => a.ask_quit(mut requests)
-        .Shown => {}
+        .Shown => a.sync_menus(mut requests)
+        .Poll => {
+            a.check_shown()
+            let _ = a.sync_backups(false)
+            a.remember()
+            a.save_session()
+            a.sync_menus(mut requests)
+        }
+        .Look(look) => a.look_changed(look)
+        .Menu(id) => {
+            a.menu = .None
+            if a.dialog is .None { a.run_chosen(id, mut requests) }
+            a.sync_menus(mut requests)
+        }
+        .Answered { ask, path } => a.answered(ask, path)
+        .Refused(message) => a.fail_with(message)
     }
 }
 
-fn App.edit(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) {
-    if a.active() is .Some(i) { a.files[i].editor.update(event, a.areas(metrics).editor, mut requests) }
+fn now_ms() -> u64 { std.perf.now_ns() / NS_PER_MS }
+
+priv fn App.follow_window(mut a: App) {
+    let m = a.metrics
+    if m.is_maximized || m.is_full_screen || m.width <= 0.0 { return }
+    let origin = m.origin ?? canvas.Point { x: 0.0, y: 0.0 }
+    a.normal_window = .Some(session.Rect { x: whole(origin.x), y: whole(origin.y), width: whole(m.width), height: whole(m.height) })
+}
+
+priv fn whole(value: f32) -> i64 { std.f32.round(value).to_i64() }
+
+fn App.edit(mut a: App, event: canvas.Event, mut requests: canvas.Requests) {
+    let .Some(i) = a.active() else { return }
+    a.files[i].editor.update(event, a.editor_layout(a.metrics), mut requests)
+    a.edited(i)
 }
