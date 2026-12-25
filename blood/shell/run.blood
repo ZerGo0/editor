@@ -1,0 +1,55 @@
+namespace shell
+
+const WINDOW_WIDTH: f32 = 1200.0
+const WINDOW_HEIGHT: f32 = 800.0
+const EXIT_NO_WINDOW: u8 = 2
+
+@inline
+pub fn run<S: std.Storable>(
+    move state: S,
+    title: str,
+    view: |S, canvas.Metrics| -> canvas.Frame,
+    on_event: |mut S, move canvas.Event, canvas.Metrics, mut canvas.Requests| -> (),
+) -> u8 from {} needs { ui.WindowHost } {
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    let host = Host<S> { state: move state }
+    let is_started = false
+    let shown: Option<canvas.Rect> = .None
+    while true {
+        let window = if runner.is_open(ui.app.MAIN) { runner.window_handle(ui.app.MAIN) } else { 0 }
+        let caret: Option<canvas.Rect> = .None
+        let is_running = runner.next(mut host,
+            { _h, sh =>
+                sh.window(ui.app.MAIN, title, WINDOW_WIDTH, WINDOW_HEIGHT)
+                sh.on_close(.Close)
+            },
+            { _id, h, v =>
+                let metrics = metrics_of(mut v)
+                v.stack(ROOT, ui.Box.fill()) { v =>
+                    let frame = view(h.state, metrics)
+                    caret = frame.caret
+                    paint(frame, mut v)
+                }
+                v.on_input() { move e => reply_of(e, metrics) }
+            },
+            { h, move msg, cmds =>
+                let next: Option<canvas.Event> = .Some(h.receive(move msg))
+                while move next is .Some(event) {
+                    let requests = canvas.Requests {}
+                    on_event(mut h.state, move event, h.metrics, mut requests)
+                    next = h.fulfil(move requests, mut cmds, window)
+                }
+            })
+        if !is_running { return 0 }
+        if !runner.is_open(ui.app.MAIN) { return EXIT_NO_WINDOW }
+        if !is_started { is_started = runner.send(mut host, ui.app.MAIN, .Tick, { _h, move _msg, cmds => cmds.focus(ui.key(ROOT)) }) }
+        if caret is .Some(at) {
+            if shown != caret {
+                let _ = ui.WindowHost.set_ime_cursor(runner.window_handle(ui.app.MAIN), [ui.ImeCursor.at(rect_of(at), 0, 0)])
+                shown = caret
+            }
+        }
+    }
+    0
+}

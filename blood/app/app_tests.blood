@@ -1,0 +1,154 @@
+namespace app.app_tests
+
+const METRICS: canvas.Metrics = canvas.Metrics { width: 1000.0, height: 600.0, cell: 10.0 }
+const CMD: canvas.Mods = canvas.Mods { cmd: true }
+
+fn put(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+fn send(mut a: app.App, event: canvas.Event) -> canvas.Requests needs { std.sys.Fs } {
+    let requests = canvas.Requests {}
+    a.update(event, METRICS, mut requests)
+    requests
+}
+
+fn press(mut a: app.App, key: canvas.Key, mods: canvas.Mods = canvas.Mods {}) -> canvas.Requests needs { std.sys.Fs } {
+    send(mut a, .Key { key, mods })
+}
+
+fn click(mut a: app.App, x: f32, y: f32) needs { std.sys.Fs } {
+    let _ = send(mut a, .Down { x, y, clicks: 1, mods: canvas.Mods {} })
+    let _ = send(mut a, .Up)
+}
+
+fn names(a: app.App) -> str { std.text.join([n.name.clone() for n in a.tree.nodes], " ") }
+
+fn shows(a: app.App, content: str) -> bool {
+    let frame = app.view(a, METRICS)
+    frame.labels.any({ l => frame.text_of(l) == content })
+}
+
+fn folder(dir: std.r#test.TempDir) -> app.App needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in [".git", "pkg", "pkg/deep", "Zoo"] { std.sys.Fs.make_dir_all(dir.join(name)?)? }
+    put(dir.join("b.go")?, "package b\n")?
+    put(dir.join("A.txt")?, "text")?
+    put(dir.join("pkg/c.go")?, "package c\n")?
+    app.App.open(dir.path())?
+}
+
+test "the tree shows folders first and opens them on demand" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        assert names(a) == "pkg Zoo A.txt b.go"
+        let _ = press(mut a, .Right)
+        assert names(a) == "pkg deep c.go Zoo A.txt b.go"
+        let _ = press(mut a, .End)
+        assert a.tree.cursor == 5
+        a.tree.cursor = 2
+        let _ = press(mut a, .Left)
+        assert a.tree.cursor == 0
+        let _ = press(mut a, .Left)
+        assert names(a) == "pkg Zoo A.txt b.go"
+    }
+}
+
+test "a click opens a file, and an edit is saved" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        assert shows(a, "Select a file to open it.")
+        click(mut a, 50.0, canvas.theme.HEADER_HEIGHT + 3.5 * canvas.theme.ROW_HEIGHT)
+        assert a.focus == .Editor
+        assert shows(a, "package")
+        let _ = send(mut a, .Text("// x\n"))
+        assert a.is_modified()
+        assert shows(a, "● b.go")
+        let _ = press(mut a, .Char('s'), CMD)
+        assert !a.is_modified()
+        assert std.sys.Fs.read_text(dir.join("b.go")?)? == "// x\npackage b\n"
+    }
+}
+
+test "a failed save keeps the changes and stops the close" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        a.open_file(dir.join("pkg/c.go")?)
+        let _ = send(mut a, .Text("x"))
+        std.sys.Fs.remove_tree(dir.join("pkg")?)?
+        let _ = press(mut a, .Char('s'), CMD)
+        assert a.is_modified()
+        assert a.notice.starts_with("Could not save c.go")
+        assert !send(mut a, .Close).quit
+        assert !press(mut a, .Enter).quit
+        assert a.dialog is .None
+        assert a.is_modified()
+        assert !send(mut a, .Close).quit
+        assert !press(mut a, .Escape).quit
+        assert !send(mut a, .Close).quit
+        let _ = press(mut a, .Right)
+        assert press(mut a, .Enter).quit
+    }
+}
+
+test "closing saves all files, also those in the background" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        assert send(mut a, .Close).quit
+        a.open_file(dir.join("b.go")?)
+        let _ = send(mut a, .Text("1"))
+        a.open_file(dir.join("A.txt")?)
+        let _ = send(mut a, .Text("2"))
+        a.open_file(dir.join("b.go")?)
+        let _ = send(mut a, .Text("3"))
+        assert !send(mut a, .Close).quit
+        assert press(mut a, .Enter).quit
+        assert std.sys.Fs.read_text(dir.join("b.go")?)? == "13package b\n"
+        assert std.sys.Fs.read_text(dir.join("A.txt")?)? == "2text"
+    }
+}
+
+test "a file that changed on disk asks before it is replaced" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        let path = dir.join("b.go")?
+        a.open_file(path)
+        let _ = send(mut a, .Text("mine "))
+        put(path, "from another program")?
+        let _ = press(mut a, .Char('s'), CMD)
+        assert shows(a, "Overwrite")
+        let _ = press(mut a, .Escape)
+        assert std.sys.Fs.read_text(path)? == "from another program"
+        assert a.is_modified()
+        let _ = press(mut a, .Char('s'), CMD)
+        let _ = press(mut a, .Enter)
+        assert std.sys.Fs.read_text(path)? == "mine package b\n"
+        assert !a.is_modified()
+    }
+}
+
+test "keys go to the pane that has the focus" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let a = folder(dir)?
+        a.open_file(dir.join("b.go")?)
+        let _ = press(mut a, .Char('e'), canvas.Mods { cmd: true, shift: true })
+        let _ = send(mut a, .Text("x"))
+        let _ = press(mut a, .Down)
+        assert !a.is_modified()
+        assert a.tree.cursor == 1
+        let _ = press(mut a, .Char('1'), CMD)
+        let _ = send(mut a, .Text("x"))
+        assert a.is_modified()
+    }
+}

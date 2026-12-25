@@ -1,0 +1,92 @@
+namespace app
+
+pub struct Node {
+    pub path: str
+    pub name: str
+    pub depth: u64
+    pub is_dir: bool
+    pub is_open: bool = false
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>
+    pub cursor: u64 = 0
+    pub scroll: f32 = 0.0
+}
+
+priv fn children_of(dir: str, depth: u64) -> Vec<Node> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let nodes: Vec<Node> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name == ".git" || entry.name == ".DS_Store" { continue }
+        let path = std.path.join(dir, entry.name)
+        nodes.push(Node { is_dir: leads_to_dir(path, entry.kind), path, name: entry.name.clone(), depth })
+    }
+    nodes.sort_by({ a, b =>
+        if a.is_dir != b.is_dir { return if a.is_dir { .Less } else { .Greater } }
+        let by_name = a.name.lower().cmp(b.name.lower())
+        if by_name == .Equal { a.name.cmp(b.name) } else { by_name }
+    })
+    nodes
+}
+
+priv fn leads_to_dir(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    if kind != .Symlink { return kind == .Dir }
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    stat.kind == .Dir
+}
+
+pub fn Tree.open(root: str) -> Tree needs { std.sys.Fs } fails { std.sys.IoError } { Tree { nodes: children_of(root, 0)? } }
+
+pub fn Tree.toggle(mut t: Tree, i: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !t.nodes[i].is_dir { return }
+    if t.nodes[i].is_open {
+        t.collapse(i)
+        return
+    }
+    let children = children_of(t.nodes[i].path, t.nodes[i].depth + 1)?
+    let added = children.len()
+    t.nodes[i].is_open = true
+    if t.cursor > i { t.cursor += added }
+    t.nodes.append_move(move children)
+    let count = t.nodes.len()
+    std.slice.rotate(mut t.nodes, i + 1, count - added, count)
+}
+
+priv fn Tree.collapse(mut t: Tree, i: u64) {
+    let end = i + 1
+    while end < t.nodes.len() && t.nodes[end].depth > t.nodes[i].depth { end += 1 }
+    let at: u64 = 0
+    t.nodes.retain { _ =>
+        at += 1
+        at <= i + 1 || at > end
+    }
+    t.nodes[i].is_open = false
+    if t.cursor >= end { t.cursor -= end - i - 1 } else if t.cursor > i { t.cursor = i }
+}
+
+pub fn Tree.parent(t: Tree, i: u64) -> Option<u64> {
+    let at = i
+    while at > 0 {
+        at -= 1
+        if t.nodes[at].depth < t.nodes[i].depth { return .Some(at) }
+    }
+    .None
+}
+
+pub fn Tree.scroll_by(mut t: Tree, dy: f32, height: f32) {
+    let room = std.num.max(t.nodes.len().to_f32() * canvas.theme.ROW_HEIGHT - height, 0.0)
+    t.scroll = std.num.max(std.num.min(t.scroll + dy, room), 0.0)
+}
+
+pub fn Tree.reveal(mut t: Tree, height: f32) {
+    let top = t.cursor.to_f32() * canvas.theme.ROW_HEIGHT
+    let bottom = top + canvas.theme.ROW_HEIGHT - height
+    if t.scroll > top { t.scroll = top }
+    if t.scroll < bottom { t.scroll = bottom }
+    t.scroll_by(0.0, height)
+}
+
+pub fn Tree.row_at(t: Tree, y: f32) -> Option<u64> {
+    let row = ((y + t.scroll) / canvas.theme.ROW_HEIGHT).to_u64()
+    if y >= 0.0 && row < t.nodes.len() { .Some(row) } else { .None }
+}

@@ -1,0 +1,31 @@
+namespace text
+
+pub const TAB_CELLS: u64 = 4
+
+pub fn cluster_at(line: str, at: u64, cell: u64) -> std.text.Cluster {
+    let c = std.text.cluster_at(line, at)
+    if line.byte(at) == '\t' { std.text.Cluster { width: TAB_CELLS - cell % TAB_CELLS, ..c } } else { std.text.Cluster { width: std.num.max(1, c.width), ..c } }
+}
+
+pub fn cell_of(line: str, at: u64) -> u64 {
+    let cell: u64 = 0
+    let i: u64 = 0
+    while i < at {
+        let c = cluster_at(line, i, cell)
+        i = c.end
+        cell += c.width
+    }
+    cell
+}
+
+pub fn offset_near(line: str, cell: f32) -> u64 {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let c = cluster_at(line, i, start)
+        if cell < start.to_f32() + c.width.to_f32() / 2.0 { return i }
+        i = c.end
+        start += c.width
+    }
+    i
+}

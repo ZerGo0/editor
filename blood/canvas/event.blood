@@ -1,0 +1,59 @@
+namespace canvas
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Enter
+    Tab
+    Space
+    Escape
+    Backspace
+    Delete
+    Left
+    Right
+    Up
+    Down
+    Home
+    End
+    PageUp
+    PageDown
+    Char(u32)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Mods {
+    pub cmd: bool = false
+    pub shift: bool = false
+    pub opt: bool = false
+    pub ctrl: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Key { key: Key, mods: Mods }
+    Text(str)
+    Composing(str)
+    Paste(str)
+    Down { x: f32, y: f32, clicks: u32, mods: Mods }
+    Move { x: f32, y: f32 }
+    Up
+    Leave
+    Wheel { x: f32, y: f32, dx: f32, dy: f32 }
+    Focus
+    Blur
+    Tick
+    Close
+}
+
+@derive(Copy, Eq, Show)
+pub struct Metrics {
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub cell: f32 = 0.0
+}
+
+pub struct Requests {
+    pub copy: Option<str> = .None
+    pub paste: bool = false
+    pub tick: bool = false
+    pub quit: bool = false
+}

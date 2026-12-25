@@ -1,0 +1,54 @@
+namespace text
+
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    pub anchor: u64
+    pub head: u64
+    pub goal: Option<u64> = .None
+}
+
+pub fn Selection.caret(at: u64) -> Selection { Selection { anchor: at, head: at } }
+
+pub fn Selection.start(s: Selection) -> u64 { std.num.min(s.anchor, s.head) }
+
+pub fn Selection.end(s: Selection) -> u64 { std.num.max(s.anchor, s.head) }
+
+pub fn Selection.is_empty(s: Selection) -> bool { s.anchor == s.head }
+
+@derive(Eq, Show)
+pub struct Selections {
+    pub items: Vec<Selection>
+    pub primary: u64 = 0
+}
+
+pub fn Selections.one(s: Selection) -> Selections { Selections { items: [s] } }
+
+pub fn Selections.main(s: Selections) -> Selection { s.items[s.primary] }
+
+pub fn Selections.merged(move items: Vec<Selection>, primary: u64) -> Selections {
+    let lead = items[primary]
+    items.sort_by { a, b => a.start().cmp(b.start()).then(a.end().cmp(b.end())) }
+    let out = Selections { items: Vec.with_capacity<Selection>(items.len()) }
+    for next in items {
+        let is_lead = next.anchor == lead.anchor && next.head == lead.head
+        let count = out.items.len()
+        if count > 0 && touches(out.items[count - 1], next) {
+            out.items[count - 1] = join(out.items[count - 1], next)
+        } else {
+            out.items.push(next)
+        }
+        if is_lead { out.primary = out.items.len() - 1 }
+    }
+    out
+}
+
+priv fn touches(a: Selection, b: Selection) -> bool {
+    b.start() < a.end() || b.start() == a.end() && (a.is_empty() || b.is_empty())
+}
+
+priv fn join(a: Selection, b: Selection) -> Selection {
+    let start = std.num.min(a.start(), b.start())
+    let end = std.num.max(a.end(), b.end())
+    let is_backward = if a.is_empty() { b.head < b.anchor } else { a.head < a.anchor }
+    if start == end { a } else if is_backward { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
+}

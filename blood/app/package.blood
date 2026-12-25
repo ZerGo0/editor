@@ -1,0 +1,12 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "canvas" }
+        Dep { name: "editor" }
+        Dep { name: "syntax" }
+        Dep { name: "text" }
+        Dep { name: "shell", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

@@ -1,0 +1,95 @@
+namespace editor
+
+const DOUBLE_CLICK: u32 = 2
+
+priv enum Drag {
+    None
+    Text { origin: text.Selection, unit: Unit, others: Vec<text.Selection> }
+    Scrollbar { grab: f32 }
+}
+
+@derive(Copy, Eq)
+priv enum Unit { Character, Word, Line }
+
+priv fn Editor.unit_at(e: Editor, at: u64, unit: Unit) -> text.Selection {
+    let buffer = e.document.buffer
+    match unit {
+        .Character => text.Selection.caret(at)
+        .Word => {
+            let line = buffer.line_at(at)
+            let is_end = at == buffer.line_end(line)
+            let end = if is_end { at } else { buffer.word_end(at) }
+            let start = if at == buffer.line_start(line) { at } else { buffer.word_start(end) }
+            text.Selection { anchor: std.num.min(start, at), head: end }
+        }
+        .Line => {
+            let line = buffer.line_at(at)
+            text.Selection { anchor: buffer.line_start(line), head: if line + 1 < buffer.line_count() { buffer.line_start(line + 1) } else { buffer.len() } }
+        }
+    }
+}
+
+fn Editor.pointer_down(mut e: Editor, x: f32, y: f32, clicks: u32, mods: canvas.Mods, layout: Layout) {
+    e.pointer_x = x
+    e.pointer_y = y
+    if e.thumb(layout) is .Some(thumb) {
+        if x >= thumb.x {
+            let is_on_thumb = y >= thumb.y && y < thumb.y + thumb.h
+            e.drag = .Scrollbar { grab: if is_on_thumb { y - thumb.y } else { thumb.h / 2.0 } }
+            e.drag_scrollbar(layout)
+            return
+        }
+    }
+    let unit: Unit = if x < e.gutter_width(layout) || clicks > DOUBLE_CLICK { .Line } else if clicks == DOUBLE_CLICK { .Word } else { .Character }
+    let picked = e.unit_at(e.offset_at(x, y, layout), unit)
+    if mods.shift {
+        let anchor = e.document.selections.main().anchor
+        e.drag = .Text { origin: text.Selection.caret(anchor), unit, others: [] }
+    } else {
+        e.drag = .Text { origin: picked, unit, others: if mods.opt { e.document.selections.items.clone() } else { [] } }
+    }
+    e.drag_text(layout)
+}
+
+fn Editor.pointer_move(mut e: Editor, x: f32, y: f32, layout: Layout) {
+    e.pointer_x = x
+    e.pointer_y = y
+    match e.drag {
+        .None => {}
+        .Text { .. } => e.drag_text(layout)
+        .Scrollbar { .. } => e.drag_scrollbar(layout)
+    }
+}
+
+priv fn Editor.drag_text(mut e: Editor, layout: Layout) {
+    let .Text { origin, unit, others } = e.drag else { return }
+    let picked = e.unit_at(e.offset_at(e.pointer_x, e.pointer_y, layout), unit)
+    let items = others.clone()
+    items.push(if picked.start() < origin.start() {
+        text.Selection { anchor: origin.end(), head: picked.start() }
+    } else {
+        text.Selection { anchor: origin.start(), head: picked.end() }
+    })
+    let primary = items.len() - 1
+    e.document.select(move items, primary)
+}
+
+priv fn Editor.drag_scrollbar(mut e: Editor, layout: Layout) {
+    let .Scrollbar { grab } = e.drag else { return }
+    let .Some(thumb) = e.thumb(layout) else { return }
+    let track = layout.at.h - thumb.h
+    if track <= 0.0 { return }
+    e.scroll.y = ((e.pointer_y - grab) / track).to_f64() * e.max_scroll(layout)
+    e.clamp_scroll(layout)
+}
+
+fn Editor.is_dragging_outside(e: Editor, layout: Layout) -> bool {
+    e.drag is .Text { .. } && (e.pointer_y < 0.0 || e.pointer_y > layout.at.h)
+}
+
+fn Editor.scroll_while_dragging(mut e: Editor, layout: Layout) {
+    if !e.is_dragging_outside(layout) { return }
+    let distance = if e.pointer_y < 0.0 { e.pointer_y } else { e.pointer_y - layout.at.h }
+    e.scroll_by(0.0, distance, layout)
+    e.drag_text(layout)
+}

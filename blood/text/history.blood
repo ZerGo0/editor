@@ -1,0 +1,69 @@
+namespace text
+
+@derive(Copy, Eq, Show)
+pub enum StepKind { Typing, Deleting, Single }
+
+pub struct Step {
+    pub undo: Vec<Edit>
+    pub redo: Vec<Edit>
+    pub before: Selections
+    pub after: Selections
+}
+
+priv struct Group {
+    steps: Vec<Step>
+    kind: StepKind
+    id: u64
+}
+
+pub struct History {
+    priv done: Vec<Group> = []
+    priv undone: Vec<Group> = []
+    priv sealed: bool = true
+    priv last_id: u64 = 0
+    priv saved_id: Option<u64> = .Some(0)
+}
+
+pub fn History.push(mut h: History, move step: Step, kind: StepKind) {
+    h.undone.clear()
+    h.last_id += 1
+    let count = h.done.len()
+    if !h.sealed && count > 0 && h.done[count - 1].kind == kind {
+        h.done[count - 1].steps.push(move step)
+        h.done[count - 1].id = h.last_id
+    } else {
+        h.done.push(Group { steps: [move step], kind, id: h.last_id })
+    }
+    h.sealed = kind is .Single
+}
+
+pub fn History.seal(mut h: History) { h.sealed = true }
+
+pub fn History.mark_saved(mut h: History) {
+    h.saved_id = .Some(h.current_id())
+    h.sealed = true
+}
+
+pub fn History.is_saved(h: History) -> bool { h.saved_id == .Some(h.current_id()) }
+
+priv fn History.current_id(h: History) -> u64 {
+    if h.done.is_empty() { 0 } else { h.done[h.done.len() - 1].id }
+}
+
+pub fn History.undo(mut h: History, apply: Step -> ()) {
+    h.sealed = true
+    let group = h.done.pop() catch { NotFound {} => return }
+    let i = group.steps.len()
+    while i > 0 {
+        i -= 1
+        apply(group.steps[i])
+    }
+    h.undone.push(move group)
+}
+
+pub fn History.redo(mut h: History, apply: Step -> ()) {
+    h.sealed = true
+    let group = h.undone.pop() catch { NotFound {} => return }
+    for step in group.steps { apply(step) }
+    h.done.push(move group)
+}

@@ -1,0 +1,436 @@
+namespace syntax
+
+const KEYWORDS: [str; 25] = [
+    "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto"
+    "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var"
+]
+const TYPE_NAMES: [str; 22] = [
+    "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16"
+    "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"
+]
+const CONSTANTS: [str; 4] = ["true", "false", "nil", "iota"]
+const DIRECTIVES: [str; 5] = ["//go:", "//nolint", "//lint:", "//export ", "//line "]
+const OPERATORS: [str; 23] = [
+    "&^=", "<<=", ">>=", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "&^", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="
+    "++", "--", ":="
+]
+const VERB_FLAGS: str = "+-# 0"
+const VERB_LETTERS: str = "vTtbcdoOqxXUeEfFgGsp"
+
+const MODE_BITS: u32 = 2
+const MODE_MASK: u32 = 3
+const MODE_CODE: u32 = 0
+const MODE_COMMENT: u32 = 1
+const MODE_RAW: u32 = 2
+
+const SCOPE_BITS: u32 = 3
+const SCOPE_MASK: u32 = 7
+const STACK_MASK: u32 = 0x3FFFF
+const IN_BLOCK: u32 = 1
+const IN_STRUCT: u32 = 2
+const IN_INTERFACE: u32 = 3
+const IN_PARAMS: u32 = 4
+const IN_PARENS: u32 = 5
+const IN_VALUES: u32 = 6
+const IN_TYPES: u32 = 7
+
+const MAX_TYPE_DEPTH: u64 = 8
+
+@derive(Copy, Eq)
+priv enum Word { None, Struct, Interface, Values, Type, Package, Header, Other }
+
+priv struct GoScan {
+    out: Writer
+    mode: u32
+    stack: u32
+    previous: Word = .None
+    after_dot: bool = false
+    after_func: bool = false
+    names: bool = false
+    declares_type: bool = false
+    is_case: bool = false
+    type_depth: Option<u64> = .None
+}
+
+priv fn lex_go(line: str, state: u32, mut tokens: Vec<Token>) -> u32 {
+    let s = GoScan { out: Writer { tokens: std.mem.take(mut tokens) }, mode: state & MODE_MASK, stack: state >> MODE_BITS }
+    let top = s.top()
+    s.names = s.mode == MODE_CODE && (top == IN_VALUES || top == IN_TYPES || top == IN_STRUCT)
+    let i: u64 = 0
+    while i < line.len() {
+        i = if s.mode == MODE_COMMENT {
+            s.comment(line, i)
+        } else if s.mode == MODE_RAW {
+            s.raw_rest(line, i)
+        } else {
+            s.code(line, i)
+        }
+    }
+    let next = s.mode | (s.stack << MODE_BITS)
+    tokens = move s.out.tokens
+    next
+}
+
+priv fn GoScan.top(s: GoScan) -> u32 { s.stack & SCOPE_MASK }
+
+priv fn GoScan.push(mut s: GoScan, scope: u32) { s.stack = ((s.stack << SCOPE_BITS) | scope) & STACK_MASK }
+
+priv fn GoScan.pop(mut s: GoScan) { s.stack = s.stack >> SCOPE_BITS }
+
+priv fn GoScan.plain(mut s: GoScan, end: u64, kind: Kind) -> u64 {
+    s.previous = .None
+    s.after_dot = false
+    s.out.emit(end, kind)
+}
+
+priv fn GoScan.end_type(mut s: GoScan) { if s.type_depth == .Some(0) { s.type_depth = .None } }
+
+priv fn GoScan.comment(mut s: GoScan, line: str, i: u64) -> u64 {
+    let end = line.find_from("*/", i) catch { NotFound {} => return s.out.emit(line.len(), .Comment) }
+    s.mode = MODE_CODE
+    s.out.emit(end + 2, .Comment)
+}
+
+priv fn GoScan.raw_rest(mut s: GoScan, line: str, i: u64) -> u64 {
+    let end = find_in(line, i, line.len(), '`')
+    if end == line.len() { return s.out.emit(end, .String) }
+    s.mode = MODE_CODE
+    s.plain(end + 1, .String)
+}
+
+priv fn GoScan.code(mut s: GoScan, line: str, i: u64) -> u64 {
+    let c = line.byte(i)
+    let next = peek(line, i + 1)
+    if c == ' ' || c == '\t' || c == '\r' { return s.out.emit(i + 1, .Text) }
+    if c == '/' && next == '/' {
+        let is_directive = false
+        for d in DIRECTIVES { if has_at(line, i, d) { is_directive = true } }
+        return s.out.emit(line.len(), if is_directive { .Meta } else { .Comment })
+    }
+    if c == '/' && next == '*' {
+        s.mode = MODE_COMMENT
+        return s.comment(line, i + 2)
+    }
+    if c == '"' { return s.quoted(line, i) }
+    if c == '\'' { return s.character(line, i) }
+    if c == '`' { return s.raw(line, i) }
+    if is_digit(c) || c == '.' && is_digit(next) {
+        s.end_type()
+        return s.plain(number_end(line, i), .Number)
+    }
+    if c != '$' && starts_name(line, i) { return s.word(line, i) }
+    if c >= 0x80 { return s.plain(i + char_len(c), .Text) }
+    s.punctuation(line, i)
+}
+
+priv fn number_end(line: str, from: u64) -> u64 {
+    let i = from
+    let is_prefixed = line.byte(i) == '0' && has_byte("xXbBoO", peek(line, i + 1))
+    if is_prefixed { i += 2 }
+    while i < line.len() {
+        let c = line.byte(i)
+        let is_exponent = i > 0 && has_byte("eEpP", line.byte(i - 1))
+        let is_part = is_digit(c) || c == '_' || c == '.' || c == 'i' || c == 'x' || c == 'p' || c == 'P' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+        if !(is_part || (c == '+' || c == '-') && is_exponent) { break }
+        i += 1
+    }
+    i
+}
+
+priv fn GoScan.quoted(mut s: GoScan, line: str, i: u64) -> u64 {
+    s.end_type()
+    let j = i + 1
+    while j < line.len() {
+        let c = line.byte(j)
+        if c == '"' { return s.plain(j + 1, .String) }
+        let end = if c == '\\' { escape_end(line, j) } else if c == '%' { verb_end(line, j) } else { j }
+        if end > j {
+            let _ = s.out.emit(j, .String)
+            j = s.out.emit(end, .Escape)
+        } else {
+            j += 1
+        }
+    }
+    s.plain(j, .String)
+}
+
+priv fn verb_end(line: str, i: u64) -> u64 {
+    let j = i + 1
+    if peek(line, j) == '%' { return j + 1 }
+    while j < line.len() && has_byte(VERB_FLAGS, line.byte(j)) { j += 1 }
+    while is_digit(peek(line, j)) || peek(line, j) == '*' { j += 1 }
+    if peek(line, j) == '.' {
+        j += 1
+        while is_digit(peek(line, j)) || peek(line, j) == '*' { j += 1 }
+    }
+    if j < line.len() && has_byte(VERB_LETTERS, line.byte(j)) { j + 1 } else { i }
+}
+
+priv fn GoScan.character(mut s: GoScan, line: str, i: u64) -> u64 {
+    s.end_type()
+    let j = i + 1
+    if peek(line, j) == '\\' {
+        let _ = s.out.emit(j, .String)
+        j = s.out.emit(escape_end(line, j), .Escape)
+    } else if j < line.len() {
+        j += char_len(line.byte(j))
+    }
+    if peek(line, j) == '\'' { j += 1 }
+    s.plain(j, .String)
+}
+
+priv fn GoScan.raw(mut s: GoScan, line: str, i: u64) -> u64 {
+    s.end_type()
+    let end = find_in(line, i + 1, line.len(), '`')
+    if end == line.len() {
+        s.mode = MODE_RAW
+        return s.plain(end, .String)
+    }
+    if is_struct_tag(line[i + 1..end]) {
+        let _ = s.out.emit(i + 1, .String)
+        s.struct_tag(line, i + 1, end)
+    }
+    s.plain(end + 1, .String)
+}
+
+priv fn is_struct_tag(content: str) -> bool {
+    let tag = content.trim()
+    let colon = tag.find(":\"") ?? 0
+    if colon == 0 || !tag.ends_with("\"") { return false }
+    for c in tag[..colon].chars() {
+        if !std.text.is_alphanumeric(c) && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn GoScan.struct_tag(mut s: GoScan, line: str, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        while i < to && line.byte(i) == ' ' { i += 1 }
+        let colon = find_in(line, i, to, ':')
+        if colon == to { return }
+        let _ = s.out.emit(i, .String)
+        let _ = s.out.emit(colon, .Attribute)
+        let _ = s.out.emit(colon + 1, .Operator)
+        i = colon + 1
+        if i < to && line.byte(i) == '"' {
+            let end = find_in(line, i + 1, to, '"')
+            if end == to { return }
+            i = s.out.emit(end + 1, .String)
+        }
+    }
+}
+
+priv fn GoScan.punctuation(mut s: GoScan, line: str, i: u64) -> u64 {
+    let c = line.byte(i)
+    if s.stops_type(c) { s.type_depth = .None }
+    if c == '{' { return s.open_brace(i) }
+    if c == '(' { return s.open_paren(line, i) }
+    if c == ')' { return s.close_paren(line, i) }
+    if c == ',' || c == ';' { return s.plain(i + 1, .Punctuation) }
+    if c == '}' {
+        while s.top() >= IN_PARAMS { s.pop() }
+        s.pop()
+        return s.plain(i + 1, .Punctuation)
+    }
+    if c == '[' {
+        if s.type_depth is .Some(n) {
+            s.type_depth = .Some(n + 1)
+        } else if peek(line, i + 1) == ']' || s.after_func || s.declares_type {
+            s.type_depth = .Some(1)
+        }
+        return s.plain(i + 1, .Punctuation)
+    }
+    if c == ']' {
+        if s.type_depth is .Some(n) { s.type_depth = .Some(if n > 0 { n - 1 } else { 0 }) }
+        return s.plain(i + 1, .Punctuation)
+    }
+    if c == '.' {
+        if has_at(line, i, "...") { return s.plain(i + 3, .Operator) }
+        s.previous = .None
+        s.after_dot = true
+        return s.out.emit(i + 1, .Punctuation)
+    }
+    if c == ':' && peek(line, i + 1) == '=' {
+        s.names = false
+        return s.plain(i + 2, .Operator)
+    }
+    if c == '=' {
+        s.type_depth = .None
+        if s.declares_type && i + 1 < line.len() && line.byte(i + 1) != '=' {
+            s.declares_type = false
+            s.type_depth = .Some(0)
+        }
+        s.names = false
+    }
+    if has_at(line, i, "<-") { return s.plain(i + 2, .Operator) }
+    for o in OPERATORS { if has_at(line, i, o) { return s.plain(i + o.len(), .Operator) } }
+    s.plain(i + 1, .Operator)
+}
+
+priv fn GoScan.stops_type(s: GoScan, c: u8) -> bool {
+    if s.type_depth != .Some(0) { return false }
+    if c == '{' { return s.previous != .Struct && s.previous != .Interface }
+    has_byte(",)=;}:", c)
+}
+
+priv fn GoScan.open_brace(mut s: GoScan, i: u64) -> u64 {
+    s.push(if s.previous == .Struct { IN_STRUCT } else if s.previous == .Interface { IN_INTERFACE } else { IN_BLOCK })
+    s.after_func = false
+    s.declares_type = false
+    s.names = false
+    s.type_depth = .None
+    s.plain(i + 1, .Punctuation)
+}
+
+priv fn GoScan.open_paren(mut s: GoScan, line: str, i: u64) -> u64 {
+    let is_assertion = i > 0 && line.byte(i - 1) == '.'
+    let scope = if s.after_func || s.top() == IN_INTERFACE {
+        s.after_func = false
+        IN_PARAMS
+    } else if s.after_dot || is_assertion {
+        IN_PARENS
+    } else if s.previous == .Values {
+        IN_VALUES
+    } else if s.previous == .Type {
+        IN_TYPES
+    } else {
+        IN_PARENS
+    }
+    s.push(scope)
+    if scope != IN_PARENS {
+        s.type_depth = .None
+    } else if is_assertion {
+        s.type_depth = .Some(0)
+    } else if s.type_depth is .Some(n) {
+        s.type_depth = .Some(std.num.min(n + 1, MAX_TYPE_DEPTH))
+    }
+    s.plain(i + 1, .Punctuation)
+}
+
+priv fn GoScan.close_paren(mut s: GoScan, line: str, i: u64) -> u64 {
+    let closed = s.top()
+    if closed >= IN_PARAMS { s.pop() }
+    if s.type_depth is .Some(n) { if n > 0 { s.type_depth = .Some(n - 1) } }
+    if closed == IN_PARAMS && is_method_name(line, i + 1) {
+        s.after_func = true
+    } else if closed == IN_PARAMS {
+        s.type_depth = .Some(0)
+    } else if closed == IN_PARENS && s.type_depth == .Some(0) {
+        s.type_depth = .None
+    }
+    s.plain(i + 1, .Punctuation)
+}
+
+priv fn is_method_name(line: str, from: u64) -> bool {
+    let start = skip_blanks(line, from)
+    if start == line.len() || !is_name_start(line.byte(start)) { return false }
+    let end = start
+    while end < line.len() && (is_name_start(line.byte(end)) || is_digit(line.byte(end))) { end += 1 }
+    let name = line[start..end]
+    let next = peek(line, end)
+    (next == '(' || next == '[') && !is_one_of(TYPE_NAMES, name) && name != "func" && name != "map" && name != "chan"
+}
+
+priv fn word_of(word: str) -> Word {
+    match word {
+        "struct" => .Struct
+        "interface" => .Interface
+        "var" | "const" => .Values
+        "type" => .Type
+        "package" => .Package
+        "range" | "if" | "for" | "switch" => .Header
+        _ => .Other
+    }
+}
+
+priv fn GoScan.word(mut s: GoScan, line: str, i: u64) -> u64 {
+    let end = name_end(line, i)
+    let word = line[i..end]
+    let after = skip_blanks(line, end)
+    let next = peek(line, after)
+    let previous = std.mem.replace(mut s.previous, word_of(word))
+    let after_dot = std.mem.replace(mut s.after_dot, false)
+    if after_dot {
+        s.previous = .None
+        return s.out.emit(end, if s.type_depth is .Some(_) { .Type } else if next == '(' { .Function } else { .Property })
+    }
+    if is_one_of(KEYWORDS, word) {
+        s.keyword(word)
+        return s.out.emit(end, .Keyword)
+    }
+    if previous == .Package { return s.out.emit(end, .Type) }
+    if s.type_depth is .Some(_) {
+        if next == '.' { s.type_depth = .Some(0) }
+        return s.out.emit(end, if word == "_" { .Variable } else { .Type })
+    }
+    let kind = s.name_kind(line, word, previous, end, after)
+    s.out.emit(end, kind)
+}
+
+priv fn GoScan.name_kind(mut s: GoScan, line: str, word: str, previous: Word, end: u64, after: u64) -> Kind {
+    let next = peek(line, after)
+    let top = s.top()
+    if is_one_of(CONSTANTS, word) { return .Constant }
+    if previous == .Type {
+        s.declares_type = next == '='
+        s.type_depth = if next == '=' { .None } else { .Some(0) }
+        return .Type
+    }
+    if s.after_func && (next == '(' || next == '[') { return .Function }
+    if s.names || top == IN_PARAMS {
+        if s.declaration(line, word, end, after) is .Some(kind) { return kind }
+    }
+    if top == IN_INTERFACE { return if next == '(' { .Function } else { .Type } }
+    if is_one_of(TYPE_NAMES, word) { return .Type }
+    if next == '(' { return .Function }
+    if peek(line, end) == '{' && previous != .Header { return .Type }
+    if next == ':' && peek(line, after + 1) != '=' && !s.is_case && (top == IN_BLOCK || top == IN_PARENS) { return .Property }
+    if is_constant_name(word) { .Constant } else { .Variable }
+}
+
+priv fn is_constant_name(word: str) -> bool {
+    if word.len() < 2 { return false }
+    for c in word.chars() { if std.text.upper_char(c) != c { return false } }
+    true
+}
+
+priv fn GoScan.declaration(mut s: GoScan, line: str, word: str, end: u64, after: u64) -> Option<Kind> {
+    let next = peek(line, after)
+    let top = s.top()
+    let name: Kind = if top == IN_STRUCT { .Property } else if top == IN_TYPES { .Type } else { .Variable }
+    let is_index = next == '[' && end == after
+    let is_type_next = is_name_start(next) || next == '*' || next == '[' || next == '<' && peek(line, after + 1) == '-' || next == '.' && peek(line, after + 1) == '.'
+    if is_type_next && !is_index {
+        s.names = false
+        s.type_depth = .Some(0)
+        return .Some(name)
+    }
+    if next == ',' { return .Some(name) }
+    if top == IN_PARAMS {
+        let is_exported = (next == ')' || next == 0) && is_upper(word)
+        return .Some(if is_one_of(TYPE_NAMES, word) || is_exported { .Type } else { .Variable })
+    }
+    if top == IN_STRUCT && (next == 0 || next == '`' || next == '/' || next == '.') {
+        s.type_depth = .Some(0)
+        return .Some(.Type)
+    }
+    if s.names && (next == '=' || next == 0 || next == ':') {
+        s.names = false
+        return .Some(name)
+    }
+    .None
+}
+
+priv fn GoScan.keyword(mut s: GoScan, word: str) {
+    if word == "func" { s.after_func = true }
+    if word == "type" { s.declares_type = true }
+    if word == "var" || word == "const" { s.names = true }
+    if word == "case" { s.is_case = true }
+    if (word == "map" || word == "chan") && s.type_depth is .None { s.type_depth = .Some(0) }
+}
+
+priv fn is_upper(word: str) -> bool {
+    let first = std.text.decode_char(word, 0).c
+    std.text.lower_char(first) != first
+}

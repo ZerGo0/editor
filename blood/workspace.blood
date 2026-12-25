@@ -1,0 +1,4 @@
+Workspace {
+    members: ["text", "syntax", "canvas", "editor", "shell", "app", "bench"]
+    toolchain: "0.0.23"
+}

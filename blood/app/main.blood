@@ -1,0 +1,29 @@
+namespace app
+
+const EXIT_USAGE: u8 = 64
+const EXIT_NO_FOLDER: u8 = 1
+
+priv fn folder_from(args: [str]) -> App needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.sys.Fs.resolve(args[0])?
+    App.open(root)?
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: editor <folder>")
+            return EXIT_USAGE
+        }
+        let app = folder_from(args) catch {
+            e => {
+                std.sys.Stdio.eprintln("Could not open the folder ${args[0]}: ${e.kind.message()}")
+                return EXIT_NO_FOLDER
+            }
+        }
+        let title = name_of(app.root)
+        let code = shell.run(move app, title, view, { a, move event, metrics, requests => a.update(event, metrics, mut requests) })
+        if code != 0 { std.sys.Stdio.eprintln("Could not open a window.") }
+        code
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "syntax"
+    caps: []
+    deps: [Dep { name: "text" }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

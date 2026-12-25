@@ -1,0 +1,86 @@
+namespace syntax.behavior
+
+const PARTS: [str; 12] = ["/*", "*/", "`", "\n", "{", "}", "func (x int)", "\"a\"", "struct {\n", "x := 1\n", "// c\n", "var (\n"]
+
+fn fresh(d: text.Document) -> syntax.Highlighter {
+    let h = syntax.Highlighter.new(syntax.Language.Go, d.buffer.line_count())
+    h.advance(d.buffer, std.u64.MAX)
+    h
+}
+
+fn follow(mut h: syntax.Highlighter, mut d: text.Document) { for changes in d.take_changes() { h.apply(changes) } }
+
+fn same_states(a: syntax.Highlighter, b: syntax.Highlighter, count: u64) -> bool {
+    for i in 0..count { if a.state_at(i) != b.state_at(i) { return false } }
+    true
+}
+
+test "incremental states match a full pass after random edits with many cursors" {
+    verify.property(seed: 21, trials: 300) { mut t =>
+        let start = ""
+        for _ in 0..t.pick(40) { start.push(PARTS[t.pick(PARTS.len())]) }
+        let d = text.Document.new(start)
+        let h = syntax.Highlighter.new(syntax.Language.Go, d.buffer.line_count())
+        let is_same = true
+        for _ in 0..1 + t.pick(12) {
+            let items: Vec<text.Selection> = []
+            for _ in 0..1 + t.pick(5) {
+                items.push(text.Selection { anchor: t.pick(d.buffer.len() + 1), head: t.pick(d.buffer.len() + 1) })
+            }
+            d.select(move items, 0)
+            let choice = t.pick(4)
+            if choice == 0 { d.delete(.Left) } else if choice == 1 { d.undo() } else { d.insert(PARTS[t.pick(PARTS.len())]) }
+            follow(mut h, mut d)
+            if t.bool() { h.advance(d.buffer, 1 + t.pick(60)) }
+            if t.pick(3) == 0 {
+                h.advance(d.buffer, std.u64.MAX)
+                if !same_states(h, fresh(d), d.buffer.line_count()) { is_same = false }
+            }
+        }
+        h.advance(d.buffer, std.u64.MAX)
+        is_same && h.is_done() && same_states(h, fresh(d), d.buffer.line_count())
+    }
+}
+
+test "an edit that keeps the state lexes one line" {
+    let content = ""
+    for _ in 0..1000 { content.push("x := 1\n") }
+    let d = text.Document.new(content)
+    let h = fresh(d)
+    d.insert("y")
+    follow(mut h, mut d)
+    assert !h.is_done()
+    h.advance(d.buffer, 1)
+    assert h.is_done()
+}
+
+fn kinds(line: str) -> Vec<(str, syntax.Kind)> {
+    let tokens: Vec<syntax.Token> = []
+    let h = syntax.Highlighter.new(syntax.Language.Go, 1)
+    h.color(0, line, mut tokens)
+    let out: Vec<(str, syntax.Kind)> = []
+    let at: u64 = 0
+    for t in tokens {
+        if !(t.kind is .Text) { out.push((line[at..t.end].clone(), t.kind)) }
+        at = t.end
+    }
+    out
+}
+
+test "Go code gets the colors of the reference editor" {
+    assert kinds("func (s *Tree) Open(p string) error {") == [
+        ("func", .Keyword), ("(", .Punctuation), ("s", .Variable), ("*", .Operator), ("Tree", .Type), (")", .Punctuation)
+        ("Open", .Function), ("(", .Punctuation), ("p", .Variable), ("string", .Type), (")", .Punctuation), ("error", .Type)
+        ("{", .Punctuation)
+    ]
+    assert kinds("\tfmt.Printf(\"%d é\\n\", 0x1F) // done") == [
+        ("fmt", .Variable), (".", .Punctuation), ("Printf", .Function), ("(", .Punctuation), ("\"", .String), ("%d", .Escape)
+        (" é", .String), ("\\n", .Escape), ("\"", .String), (",", .Punctuation), ("0x1F", .Number), (")", .Punctuation)
+        ("// done", .Comment)
+    ]
+}
+
+test "a file name chooses the language" {
+    assert syntax.Language.for_file("main.go") is .Go
+    assert syntax.Language.for_file("notes.txt") is .PlainText
+}

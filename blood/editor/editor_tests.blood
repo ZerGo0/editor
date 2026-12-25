@@ -1,0 +1,257 @@
+namespace editor.editor_tests
+
+const CELL: f32 = 10.0
+const LAYOUT: editor.Layout = editor.Layout { at: canvas.Rect { x: 100.0, y: 50.0, w: 800.0, h: 240.0 }, cell: CELL }
+const GUTTER: f32 = 64.0
+const VISIBLE_ROWS: u64 = 10
+const NONE: canvas.Mods = canvas.Mods {}
+const CMD: canvas.Mods = canvas.Mods { cmd: true }
+const OPT: canvas.Mods = canvas.Mods { opt: true }
+const SHIFT: canvas.Mods = canvas.Mods { shift: true }
+
+fn open(content: str) -> editor.Editor { editor.Editor.new(content, .Go) }
+
+fn send(mut e: editor.Editor, event: canvas.Event) -> canvas.Requests {
+    let requests = canvas.Requests {}
+    e.update(event, LAYOUT, mut requests)
+    requests
+}
+
+fn press(mut e: editor.Editor, key: canvas.Key, mods: canvas.Mods = canvas.Mods {}) -> canvas.Requests {
+    send(mut e, .Key { key, mods })
+}
+
+fn x_of(cell: u64) -> f32 { LAYOUT.at.x + GUTTER + cell.to_f32() * CELL }
+
+fn y_of(row: u64) -> f32 { LAYOUT.at.y + (row.to_f32() + 0.5) * canvas.theme.LINE_HEIGHT }
+
+fn click(mut e: editor.Editor, row: u64, cell: u64, clicks: u32, mods: canvas.Mods) {
+    let _ = send(mut e, .Down { x: x_of(cell), y: y_of(row), clicks, mods })
+}
+
+fn draw(e: editor.Editor) -> canvas.Frame {
+    let frame = canvas.Frame {}
+    e.draw(LAYOUT, true, mut frame)
+    frame
+}
+
+fn content(e: editor.Editor) -> str { e.document.buffer.slice(0, e.document.buffer.len()) }
+
+fn selected(e: editor.Editor) -> str { e.document.selected_text() ?? "" }
+
+fn numbered(count: u64) -> str {
+    std.text.join(["line $i" for i in 0..count], "\n")
+}
+
+fn labels(frame: canvas.Frame, pane: u64) -> Vec<str> { [frame.text_of(l).clone() for l in frame.labels_of(pane)] }
+
+fn carets(frame: canvas.Frame) -> u64 {
+    let count: u64 = 0
+    for f in frame.fills_of(0) { if f.color == canvas.theme.CARET { count += 1 } }
+    count
+}
+
+test "a frame holds only the visible lines" {
+    let e = open(numbered(100000))
+    e.scroll_by(0.0, 50000.0 * canvas.theme.LINE_HEIGHT, LAYOUT)
+    let frame = draw(e)
+    assert labels(frame, 1).len() == VISIBLE_ROWS
+    assert labels(frame, 1)[0] == "50001"
+    assert labels(frame, 0).len() == VISIBLE_ROWS * 2
+}
+
+test "tokens become colored runs on the cell grid" {
+    let frame = draw(open("\tif é中x {"))
+    let runs = [(frame.text_of(l).clone(), l.at.x, l.color) for l in frame.labels_of(0)]
+    assert runs == [
+        ("if", 4.0 * CELL, canvas.Color { rgb: 0x569CD6 })
+        ("é", 7.0 * CELL, canvas.theme.TEXT)
+        ("中", 8.0 * CELL, canvas.theme.TEXT)
+        ("x ", 10.0 * CELL, canvas.theme.TEXT)
+        ("{", 12.0 * CELL, canvas.theme.TEXT_SECONDARY)
+    ]
+}
+
+test "a letter before a wide character is drawn" {
+    assert labels(draw(open("a中")), 0) == ["a", "中"]
+}
+
+test "horizontal scrolling skips the hidden cells" {
+    let e = open(std.text.repeat("0123456789", 50))
+    e.scroll_by(1000.0, 0.0, LAYOUT)
+    let frame = draw(e)
+    let run = frame.labels_of(0)[0]
+    assert run.at.x == 0.0
+    assert run.at.w <= LAYOUT.at.w + 2.0 * CELL
+}
+
+test "only the start of a very long line is drawn" {
+    let e = open(std.text.repeat("x", 1000000))
+    e.scroll_by(1.0e9, 0.0, LAYOUT)
+    assert e.scroll.x < 10100.0 * CELL
+}
+
+test "typing changes all carets and draws them" {
+    let e = open("a\nb\nc")
+    let _ = press(mut e, .Down, canvas.Mods { cmd: true, opt: true })
+    let _ = press(mut e, .Down, canvas.Mods { cmd: true, opt: true })
+    let _ = send(mut e, .Text("x"))
+    assert content(e) == "xa\nxb\nxc"
+    assert carets(draw(e)) == 3
+    let _ = press(mut e, .Char('z'), CMD)
+    assert content(e) == "a\nb\nc"
+    let _ = press(mut e, .Char('z'), canvas.Mods { cmd: true, shift: true })
+    assert content(e) == "xa\nxb\nxc"
+    let _ = press(mut e, .Escape)
+    assert carets(draw(e)) == 1
+}
+
+test "keys move by character, word, line and document" {
+    let e = open("one two\nthree")
+    let _ = press(mut e, .Right, OPT)
+    assert e.document.selections.main().head == 3
+    let _ = press(mut e, .Right, canvas.Mods { cmd: true, shift: true })
+    assert selected(e) == " two"
+    let _ = press(mut e, .Down, CMD)
+    assert e.document.selections.main().head == 13
+    let _ = press(mut e, .Backspace, OPT)
+    assert content(e) == "one two\n"
+    let _ = press(mut e, .Left)
+    let _ = press(mut e, .Backspace, CMD)
+    assert content(e) == "\n"
+}
+
+test "copy, cut and paste go through requests" {
+    let e = open("one two")
+    assert press(mut e, .Char('c'), CMD).copy is .None
+    let _ = press(mut e, .Right, canvas.Mods { opt: true, shift: true })
+    assert press(mut e, .Char('c'), CMD).copy == .Some("one")
+    assert content(e) == "one two"
+    assert press(mut e, .Char('x'), CMD).copy == .Some("one")
+    assert content(e) == " two"
+    assert press(mut e, .Char('v'), CMD).paste
+    let _ = send(mut e, .Paste("1\r\n2"))
+    assert content(e) == "1\n2 two"
+}
+
+test "the pointer selects characters, words and lines" {
+    let e = open("one two\nthree four\nfive")
+    click(mut e, 0, 4, 1, NONE)
+    let _ = send(mut e, .Move { x: x_of(3), y: y_of(1) })
+    assert selected(e) == "two\nthr"
+    let _ = send(mut e, .Up)
+    let _ = send(mut e, .Move { x: x_of(0), y: y_of(2) })
+    assert selected(e) == "two\nthr"
+    click(mut e, 1, 8, 2, NONE)
+    assert selected(e) == "four"
+    let _ = send(mut e, .Move { x: x_of(1), y: y_of(1) })
+    assert selected(e) == "three four"
+    click(mut e, 1, 2, 3, NONE)
+    assert selected(e) == "three four\n"
+    click(mut e, 0, 1, 1, NONE)
+    click(mut e, 1, 5, 1, SHIFT)
+    assert selected(e) == "ne two\nthree"
+}
+
+test "a selection fills its cells and one more for a line break" {
+    let e = open("one\ntwo")
+    click(mut e, 0, 1, 1, NONE)
+    let _ = send(mut e, .Move { x: x_of(2), y: y_of(1) })
+    let frame = draw(e)
+    let fills = [(f.at.x, f.at.y, f.at.w) for f in frame.fills_of(0) if f.color == canvas.theme.SELECTION]
+    assert fills == [(CELL, 0.0, 3.0 * CELL), (0.0, canvas.theme.LINE_HEIGHT, 2.0 * CELL)]
+}
+
+test "option click adds a caret and a gutter click selects the line" {
+    let e = open("one\ntwo\nthree")
+    click(mut e, 0, 1, 1, NONE)
+    click(mut e, 1, 1, 1, OPT)
+    let _ = send(mut e, .Text("-"))
+    assert content(e) == "o-ne\nt-wo\nthree"
+    let _ = send(mut e, .Down { x: LAYOUT.at.x + 1.0, y: y_of(1), clicks: 1, mods: canvas.Mods {} })
+    assert selected(e) == "t-wo\n"
+}
+
+test "scrolling stops at the ends and follows the caret" {
+    let e = open(numbered(100))
+    let _ = send(mut e, .Wheel { x: 0.0, y: 0.0, dx: 0.0, dy: -50.0 })
+    assert e.scroll.y == 0.0
+    let _ = send(mut e, .Wheel { x: 0.0, y: 0.0, dx: 0.0, dy: 1.0e6 })
+    assert e.rows(LAYOUT)[VISIBLE_ROWS - 1].line == 99
+    let _ = press(mut e, .Right)
+    assert e.scroll.y == 0.0
+    let _ = press(mut e, .Down, CMD)
+    assert e.rows(LAYOUT)[VISIBLE_ROWS - 1].line == 99
+}
+
+test "the scrollbar thumb drags the view" {
+    let e = open(numbered(100))
+    let x = LAYOUT.at.x + LAYOUT.at.w - 1.0
+    let _ = send(mut e, .Down { x, y: LAYOUT.at.y, clicks: 1, mods: canvas.Mods {} })
+    let _ = send(mut e, .Move { x, y: LAYOUT.at.y + LAYOUT.at.h })
+    assert e.rows(LAYOUT)[VISIBLE_ROWS - 1].line == 99
+    assert selected(e) == ""
+}
+
+test "a drag past the edge scrolls on each tick" {
+    let e = open(numbered(100))
+    click(mut e, 0, 0, 1, NONE)
+    let below = LAYOUT.at.y + LAYOUT.at.h + canvas.theme.LINE_HEIGHT
+    assert send(mut e, .Move { x: x_of(0), y: below }).tick
+    let before = selected(e).len()
+    assert send(mut e, .Tick).tick
+    assert e.scroll.y == canvas.theme.LINE_HEIGHT.to_f64()
+    assert selected(e).len() > before
+    let _ = send(mut e, .Up)
+    assert !send(mut e, .Tick).tick
+}
+
+test "a large file gets its colors on later ticks" {
+    let e = open(std.text.repeat("var x = 1 // comment\n", 100000))
+    assert !e.is_highlighted()
+    let ticks: u64 = 0
+    while send(mut e, .Tick).tick { ticks += 1 }
+    assert e.is_highlighted()
+    assert ticks > 1
+}
+
+test "an edit changes the colors of the lines after it" {
+    let e = open("a := 1\nb := 2")
+    let _ = send(mut e, .Text("/*"))
+    let frame = draw(e)
+    let last = frame.labels_of(0)[frame.labels_of(0).len() - 1]
+    assert frame.text_of(last) == "b := 2"
+    assert last.color == canvas.Color { rgb: 0x6A9955 }
+}
+
+test "text in composition is drawn but is not in the document" {
+    let e = open("ab")
+    let _ = send(mut e, .Composing("ni"))
+    let frame = draw(e)
+    assert content(e) == "ab"
+    assert labels(frame, 2) == ["ni"]
+    assert frame.caret == .Some(canvas.Rect { x: x_of(2), y: LAYOUT.at.y, w: canvas.theme.CARET_WIDTH, h: canvas.theme.LINE_HEIGHT })
+    let _ = send(mut e, .Text("你"))
+    assert content(e) == "你ab"
+    assert draw(e).panes.len() == 2
+}
+
+test "two editors can share one scroll position" {
+    let left = open(numbered(100))
+    let right = open(numbered(100))
+    let _ = send(mut left, .Wheel { x: 0.0, y: 0.0, dx: 0.0, dy: 333.0 })
+    right.scroll = left.scroll
+    assert right.rows(LAYOUT) == left.rows(LAYOUT)
+}
+
+test "an undo of a comment start brings the colors back" {
+    let e = open(std.text.repeat("var x = 1 // c\n", 50))
+    while send(mut e, .Tick).tick {}
+    let before = labels(draw(e), 0)
+    for _ in 0..3u64 {
+        let _ = send(mut e, .Text("/*"))
+        assert labels(draw(e), 0).len() == VISIBLE_ROWS
+        let _ = press(mut e, .Char('z'), CMD)
+        assert labels(draw(e), 0) == before
+    }
+}

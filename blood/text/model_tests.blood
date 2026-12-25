@@ -1,0 +1,173 @@
+namespace text.model
+
+struct State {
+    content: str
+    items: Vec<(u64, u64)>
+}
+
+struct Change {
+    before: State
+    after: State
+}
+
+struct Model {
+    now: State
+    past: Vec<Change> = []
+    future: Vec<Change> = []
+}
+
+const WORDS: [str; 12] = ["a", "xyz ", "\n", "é", "e\u{301}", "👩‍🚀", "🇩🇪", "\t", "漢字", "\r\n", "()", "line one\nline two\n"]
+
+fn copy(s: State) -> State { State { content: s.content.clone(), items: s.items.clone() } }
+
+fn replace_all(mut m: Model, ranges: Vec<(u64, u64)>, insert: str) {
+    let joined: Vec<(u64, u64)> = []
+    for (from, to) in ranges {
+        let count = joined.len()
+        if count > 0 && from < joined[count - 1].1 {
+            if to > joined[count - 1].1 { joined[count - 1].1 = to }
+        } else {
+            joined.push((from, to))
+        }
+    }
+    let is_noop = insert.is_empty() && joined.all({ r => r.0 == r.1 })
+    if is_noop { return }
+    let before = copy(m.now)
+    m.future.clear()
+    let content = ""
+    let items: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    for (from, to) in joined {
+        content.push(m.now.content[at..from])
+        content.push(insert)
+        let end = content.len()
+        if items.is_empty() || items[items.len() - 1].1 != end { items.push((end, end)) }
+        at = to
+    }
+    content.push(m.now.content[at..])
+    m.now = State { content, items }
+    m.past.push(Change { before, after: copy(m.now) })
+}
+
+fn boundaries(content: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < content.len() {
+        at = std.text.next_grapheme(content, at)
+        out.push(at)
+    }
+    out
+}
+
+fn ranges(d: text.Document) -> Vec<(u64, u64)> { [(s.start(), s.end()) for s in d.selections.items] }
+
+fn step_back(content: str, r: (u64, u64)) -> (u64, u64) {
+    if r.0 != r.1 || r.0 == 0 { r } else { (std.text.prev_grapheme(content, r.0), r.1) }
+}
+
+fn step_forward(content: str, r: (u64, u64)) -> (u64, u64) {
+    if r.0 != r.1 || r.1 == content.len() { r } else { (r.0, std.text.next_grapheme(content, r.1)) }
+}
+
+fn agrees(d: text.Document, m: Model) -> bool {
+    let b = d.buffer
+    if b.slice(0, b.len()) != m.now.content || ranges(d) != m.now.items { return false }
+    let lines = m.now.content.split("\n")
+    if b.line_count() != lines.len() { return false }
+    let start: u64 = 0
+    for i in 0..lines.len() {
+        if b.line_start(i) != start || b.line_at(start) != i || b.line_at(start + lines[i].len()) != i { return false }
+        start += lines[i].len() + 1
+    }
+    true
+}
+
+fn choose_selections(mut t: std.Tape, mut d: text.Document, mut m: Model, max: u64) {
+    let stops = boundaries(m.now.content)
+    let items: Vec<text.Selection> = []
+    for _ in 0..1 + t.pick(max) {
+        let anchor = stops[t.pick(stops.len())]
+        let head = if t.bool() { anchor } else { stops[t.pick(stops.len())] }
+        items.push(text.Selection { anchor, head })
+    }
+    d.select(move items, 0)
+    m.now.items = ranges(d)
+}
+
+fn is_sorted_and_apart(items: Vec<(u64, u64)>) -> bool {
+    for i in 1..items.len() {
+        let (a, b) = (items[i - 1], items[i])
+        if b.0 < a.1 || b.0 == a.1 && (a.0 == a.1 || b.0 == b.1) { return false }
+    }
+    true
+}
+
+const BLOCK_LINES: u64 = 300
+
+fn block() -> str {
+    let out = ""
+    for i in 0..BLOCK_LINES { out.push("line $i of a large block é\n") }
+    out
+}
+
+fn draw_word(mut t: std.Tape, block: str) -> str {
+    if !block.is_empty() && t.pick(3) == 0 { block.clone() } else { WORDS[t.pick(WORDS.len())].clone() }
+}
+
+fn run(mut t: std.Tape, max_selections: u64, block: str) -> bool {
+    let start = ""
+    for _ in 0..t.pick(30) { start.push(draw_word(mut t, block)) }
+    let d = text.Document.new(start)
+    let m = Model { now: State { content: start.clone(), items: [(0, 0)] } }
+    for _ in 0..1 + t.pick(25) {
+        choose_selections(mut t, mut d, mut m, max_selections)
+        if !is_sorted_and_apart(ranges(d)) { return false }
+        match t.pick(6) {
+            0 | 1 => {
+                let word = draw_word(mut t, block)
+                replace_all(mut m, ranges(d), word)
+                d.insert(word)
+            }
+            2 => {
+                replace_all(mut m, [step_back(m.now.content, r) for r in ranges(d)], "")
+                d.delete(.Left)
+            }
+            3 => {
+                replace_all(mut m, [step_forward(m.now.content, r) for r in ranges(d)], "")
+                d.delete(.Right)
+            }
+            4 => {
+                for _ in 0..1 + t.pick(4) {
+                    let change = m.past.pop() catch { NotFound {} => break }
+                    m.now = copy(change.before)
+                    m.future.push(move change)
+                    d.undo()
+                }
+            }
+            _ => {
+                if !m.future.is_empty() {
+                    let change = m.future.pop() catch { NotFound {} => break }
+                    m.now = copy(change.after)
+                    m.past.push(move change)
+                    d.redo()
+                }
+            }
+        }
+        if !agrees(d, m) { return false }
+    }
+    for _ in m.past { d.undo() }
+    d.buffer.slice(0, d.buffer.len()) == start && !d.is_modified()
+}
+
+test "one cursor matches the string model for random edits, undo and redo" {
+    verify.property(seed: 11, trials: 400) { mut t => run(mut t, 1, "") }
+}
+
+test "many cursors match the string model for random edits, undo and redo" {
+    verify.property(seed: 12, trials: 400) { mut t => run(mut t, 12, "") }
+}
+
+test "many cursors match the string model when edits split and join chunks" {
+    let large = block()
+    verify.property(seed: 13, trials: 40) { mut t => run(mut t, 6, large) }
+}

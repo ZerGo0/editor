@@ -1,0 +1,144 @@
+namespace text
+
+pub struct Document {
+    pub buffer: Buffer
+    pub selections: Selections
+    pub line_break: str
+    priv history: History
+    priv changes: Vec<Vec<LineChange>>
+}
+
+pub fn Document.new(content: str) -> Document {
+    let buffer = Buffer.from_text(content)
+    let line_break: str = if buffer.line_count() > 1 && buffer.line_end(0) + 1 < buffer.line_start(1) { "\r\n" } else { "\n" }
+    Document { buffer, selections: Selections.one(Selection.caret(0)), line_break, history: History {}, changes: [] }
+}
+
+pub fn Document.take_changes(mut d: Document) -> Vec<Vec<LineChange>> { std.mem.replace(mut d.changes, []) }
+
+pub fn Document.is_modified(d: Document) -> bool { !d.history.is_saved() }
+
+pub fn Document.mark_saved(mut d: Document) { d.history.mark_saved() }
+
+pub fn Document.select(mut d: Document, move items: Vec<Selection>, primary: u64) {
+    d.selections = Selections.merged(move items, primary)
+    d.history.seal()
+}
+
+pub fn Document.move_all(mut d: Document, motion: Motion, extend: bool) {
+    let moved = [d.buffer.moved(s, motion, extend) for s in d.selections.items]
+    d.select(move moved, d.selections.primary)
+}
+
+pub fn Document.select_all(mut d: Document) { d.select([Selection { anchor: 0, head: d.buffer.len() }], 0) }
+
+pub fn Document.collapse(mut d: Document) {
+    let main = d.selections.main()
+    d.select([if d.selections.items.len() > 1 { main } else { Selection.caret(main.head) }], 0)
+}
+
+pub fn Document.add_carets(mut d: Document, motion: Motion) {
+    let items = d.selections.items.clone()
+    for s in d.selections.items {
+        let at_edge = match motion {
+            .Up(_) => d.buffer.line_at(s.head) == 0
+            _ => d.buffer.line_at(s.head) + 1 == d.buffer.line_count()
+        }
+        if !at_edge { items.push(d.buffer.moved(Selection { anchor: s.head, ..s }, motion, false)) }
+    }
+    d.select(move items, d.selections.primary)
+}
+
+pub fn Document.insert(mut d: Document, content: str) {
+    let edits = [Edit { from: s.start(), to: s.end(), insert: content.clone() } for s in d.selections.items]
+    d.edit(move edits, d.selections.primary, if content.contains("\n") { .Single } else { .Typing })
+}
+
+pub fn Document.insert_line(mut d: Document) {
+    let edits: Vec<Edit> = []
+    for s in d.selections.items {
+        let line = d.buffer.line_at(s.start())
+        let start = d.buffer.line_start(line)
+        let indent = std.num.min(d.buffer.indent_len(line), s.start() - start)
+        edits.push(Edit { from: s.start(), to: s.end(), insert: "${d.line_break}${d.buffer.slice(start, start + indent)}" })
+    }
+    d.edit(move edits, d.selections.primary, .Single)
+}
+
+pub fn Document.delete(mut d: Document, motion: Motion) {
+    let edits: Vec<Edit> = []
+    let primary = d.selections.primary
+    for i in 0..d.selections.items.len() {
+        let s = d.selections.items[i]
+        let range = if s.is_empty() { d.buffer.moved(s, motion, true) } else { s }
+        let count = edits.len()
+        if count > 0 && range.start() < edits[count - 1].to {
+            edits[count - 1].to = std.num.max(edits[count - 1].to, range.end())
+        } else {
+            edits.push(Edit { from: range.start(), to: range.end(), insert: "" })
+        }
+        if i == d.selections.primary { primary = edits.len() - 1 }
+    }
+    d.edit(move edits, primary, .Deleting)
+}
+
+pub fn Document.selected_text(d: Document) -> Option<str> {
+    let parts = [d.buffer.slice(s.start(), s.end()) for s in d.selections.items if !s.is_empty()]
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, d.line_break)) }
+}
+
+pub fn Document.paste(mut d: Document, content: str) {
+    let lines = content.replace("\r\n", "\n").split("\n")
+    let is_spread = lines.len() > 1 && lines.len() == d.selections.items.len()
+    let whole = if is_spread { "" } else { std.text.join(lines, d.line_break) }
+    let edits: Vec<Edit> = []
+    for i in 0..d.selections.items.len() {
+        let s = d.selections.items[i]
+        edits.push(Edit { from: s.start(), to: s.end(), insert: if is_spread { lines[i].clone() } else { whole.clone() } })
+    }
+    d.edit(move edits, d.selections.primary, .Single)
+}
+
+pub fn Document.undo(mut d: Document) {
+    let history = std.mem.replace(mut d.history, History {})
+    history.undo { step =>
+        let _ = d.commit(step.undo)
+        d.selections = step.before.clone()
+    }
+    d.history = move history
+}
+
+pub fn Document.redo(mut d: Document) {
+    let history = std.mem.replace(mut d.history, History {})
+    history.redo { step =>
+        let _ = d.commit(step.redo)
+        d.selections = step.after.clone()
+    }
+    d.history = move history
+}
+
+priv fn Document.edit(mut d: Document, move edits: Vec<Edit>, primary: u64, kind: StepKind) {
+    if edits.all({ e => e.from == e.to && e.insert.is_empty() }) { return }
+    let undo = d.commit(edits)
+    let carets = [Selection.caret(e.to) for e in undo]
+    let before = std.mem.replace(mut d.selections, Selections.merged(move carets, primary))
+    d.history.push(Step { undo, redo: move edits, before, after: d.selections.clone() }, kind)
+}
+
+priv fn Document.commit(mut d: Document, edits: [Edit]) -> Vec<Edit> {
+    let inverse = Vec.with_capacity<Edit>(edits.len())
+    let changes = Vec.with_capacity<LineChange>(edits.len())
+    let removed_bytes: u64 = 0
+    let added_bytes: u64 = 0
+    for e in edits {
+        let old = d.buffer.slice(e.from, e.to)
+        changes.push(LineChange { line: d.buffer.line_at(e.from), removed: count_breaks(old), added: count_breaks(e.insert) })
+        let from = e.from + added_bytes - removed_bytes
+        inverse.push(Edit { from, to: from + e.insert.len(), insert: old })
+        removed_bytes += e.to - e.from
+        added_bytes += e.insert.len()
+    }
+    d.buffer.apply(edits)
+    d.changes.push(changes)
+    inverse
+}

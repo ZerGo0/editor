@@ -1,0 +1,11 @@
+Package {
+    name: "bench"
+    entry: "bench.main"
+    deps: [
+        Dep { name: "app", allow_ffi: true }
+        Dep { name: "canvas" }
+        Dep { name: "shell", allow_ffi: true }
+        Dep { name: "text" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

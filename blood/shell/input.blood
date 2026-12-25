@@ -1,0 +1,50 @@
+namespace shell
+
+pub enum Msg {
+    Event { event: canvas.Event, metrics: canvas.Metrics }
+    Tick
+    Close
+}
+
+priv fn mods_of(m: ui.Mods) -> canvas.Mods { canvas.Mods { cmd: m.cmd, shift: m.shift, opt: m.opt, ctrl: m.ctrl } }
+
+priv fn key_of(key: ui.KeyIn) -> Option<canvas.Key> {
+    match key {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Space => .Some(.Space)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .Char { ch } => .Some(.Char(ch))
+        .Insert | .F { .. } | .Hotkey { .. } => .None
+    }
+}
+
+priv fn event_of(e: ui.InputEvent) -> Option<canvas.Event> {
+    match e.kind {
+        .Down { button, clicks } => if button == .Left { .Some(.Down { x: e.x, y: e.y, clicks, mods: mods_of(e.mods) }) } else { .None }
+        .Move => .Some(.Move { x: e.x, y: e.y })
+        .Up { .. } | .Cancel => .Some(.Up)
+        .Leave => .Some(.Leave)
+        .Wheel { dx, dy, .. } => .Some(.Wheel { x: e.x, y: e.y, dx, dy })
+        .Key { key, .. } => if key_of(key) is .Some(k) { .Some(.Key { key: k, mods: mods_of(e.mods) }) } else { .None }
+        .Text { text } => .Some(.Text(text.clone()))
+        .Composing { text, .. } => .Some(.Composing(text.clone()))
+        .Focus => .Some(.Focus)
+        .Blur => .Some(.Blur)
+        _ => .None
+    }
+}
+
+fn reply_of(e: ui.InputEvent, metrics: canvas.Metrics) -> ui.Reply<Msg> {
+    if event_of(e) is .Some(event) { .Send(.Event { event: move event, metrics }) } else { .Pass }
+}

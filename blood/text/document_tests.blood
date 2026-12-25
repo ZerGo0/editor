@@ -1,0 +1,107 @@
+namespace text.behavior
+
+fn all(d: text.Document) -> str { d.buffer.slice(0, d.buffer.len()) }
+
+fn heads(d: text.Document) -> Vec<u64> { [s.head for s in d.selections.items] }
+
+test "typing undoes as one group, and a caret move starts a new one" {
+    let d = text.Document.new("")
+    d.insert("a")
+    d.insert("b")
+    d.move_all(.Left, false)
+    d.insert("c")
+    assert all(d) == "acb"
+    d.undo()
+    assert all(d) == "ab"
+    d.undo()
+    assert all(d) == ""
+    d.redo()
+    d.redo()
+    assert all(d) == "acb"
+}
+
+test "a save marks the state that undo and redo return to" {
+    let d = text.Document.new("x")
+    d.insert("a")
+    d.mark_saved()
+    d.insert("b")
+    assert d.is_modified()
+    d.undo()
+    assert !d.is_modified()
+    d.undo()
+    assert d.is_modified()
+    d.insert("c")
+    d.undo()
+    assert d.is_modified()
+}
+
+test "left and right move by grapheme cluster" {
+    let content = "e\u{301}👩‍🚀🇩🇪🇫🇷\r\nx"
+    let d = text.Document.new(content)
+    let stops: Vec<u64> = [0]
+    while d.selections.main().head < content.len() {
+        d.move_all(.Right, false)
+        stops.push(d.selections.main().head)
+    }
+    assert stops == [0, 3, 14, 22, 30, 32, 33]
+    while stops.len() > 0 {
+        assert d.selections.main().head == stops.pop()?
+        d.move_all(.Left, false)
+    }
+}
+
+test "a long flag sequence keeps its clusters when a window starts inside it" {
+    let content = ""
+    for _ in 0..101 { content.push("🇩🇪") }
+    let d = text.Document.new(content)
+    d.move_all(.DocumentEnd, false)
+    d.move_all(.Left, false)
+    assert d.selections.main().head == content.len() - 8
+}
+
+test "vertical moves keep their cell across short lines, tabs and wide characters" {
+    let d = text.Document.new("abcdef\nx\n\tcd\n漢字漢\n")
+    d.select([text.Selection.caret(5)], 0)
+    d.move_all(.Down(1), false)
+    assert d.selections.main().head == 8
+    d.move_all(.Down(1), false)
+    assert d.selections.main().head == 11
+    d.move_all(.Down(1), false)
+    assert d.selections.main().head == 22
+    d.move_all(.Up(3), false)
+    assert d.selections.main().head == 5
+}
+
+test "word moves stop at word, mark and line edges" {
+    let d = text.Document.new("foo.bar  baz\n  qux")
+    let stops: Vec<u64> = []
+    for _ in 0..6 {
+        d.move_all(.WordRight, false)
+        stops.push(d.selections.main().head)
+    }
+    assert stops == [3, 4, 7, 12, 13, 18]
+    d.move_all(.WordLeft, false)
+    assert d.selections.main().head == 15
+}
+
+test "carets on adjacent lines type, copy and paste together" {
+    let d = text.Document.new("one\ntwo\nsix")
+    d.add_carets(.Down(1))
+    d.add_carets(.Down(1))
+    assert heads(d) == [0, 4, 8]
+    d.move_all(.LineEnd, true)
+    assert d.selected_text() == .Some("one\ntwo\nsix")
+    d.move_all(.LineEnd, false)
+    d.paste("1\n2\n3")
+    assert all(d) == "one1\ntwo2\nsix3"
+    d.delete(.WordLeft)
+    assert all(d) == "\n\n"
+}
+
+test "a new line keeps the indentation and the line break of the file" {
+    let d = text.Document.new("\tif x {\r\n")
+    d.move_all(.LineEnd, false)
+    d.insert_line()
+    d.insert("y")
+    assert all(d) == "\tif x {\r\n\ty\r\n"
+}

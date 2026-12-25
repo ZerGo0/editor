@@ -1,0 +1,100 @@
+namespace app
+
+const DIALOG_WIDTH: f32 = 420.0
+const DIALOG_HEIGHT: f32 = 132.0
+const DIALOG_PADDING: f32 = 16.0
+const BUTTON_WIDTH: f32 = 120.0
+const BUTTON_HEIGHT: f32 = 26.0
+const SCRIM: canvas.Color = canvas.Color { rgb: 0, alpha: 0.4 }
+
+@derive(Copy, Eq, Show)
+pub enum Question { Close, Overwrite }
+
+@derive(Copy, Eq, Show)
+pub enum Answer { Save, Discard, Cancel }
+
+@derive(Copy, Eq, Show)
+pub struct Dialog {
+    pub question: Question
+    pub choice: u64 = 0
+}
+
+pub fn Dialog.answers(d: Dialog) -> Vec<Answer> {
+    match d.question {
+        .Close => [.Save, .Discard, .Cancel]
+        .Overwrite => [.Save, .Cancel]
+    }
+}
+
+priv fn Dialog.title(d: Dialog) -> str {
+    match d.question {
+        .Close => "Do you want to save your changes?"
+        .Overwrite => "The file changed on disk"
+    }
+}
+
+priv fn Dialog.detail(d: Dialog) -> str {
+    match d.question {
+        .Close => "Your changes are lost if you do not save them."
+        .Overwrite => "Overwrite replaces the version on disk with yours."
+    }
+}
+
+priv fn Dialog.label(d: Dialog, a: Answer) -> str {
+    match a {
+        .Save => if d.question == .Close { "Save All" } else { "Overwrite" }
+        .Discard => "Discard"
+        .Cancel => "Cancel"
+    }
+}
+
+priv fn frame_of(metrics: canvas.Metrics) -> canvas.Rect {
+    canvas.Rect { x: (metrics.width - DIALOG_WIDTH) / 2.0, y: (metrics.height - DIALOG_HEIGHT) / 2.0, w: DIALOG_WIDTH, h: DIALOG_HEIGHT }
+}
+
+priv fn button_at(i: u64) -> canvas.Rect {
+    canvas.Rect {
+        x: DIALOG_PADDING + i.to_f32() * (BUTTON_WIDTH + canvas.theme.GAP)
+        y: DIALOG_HEIGHT - DIALOG_PADDING - BUTTON_HEIGHT
+        w: BUTTON_WIDTH
+        h: BUTTON_HEIGHT
+    }
+}
+
+pub fn Dialog.answer_to(mut d: Dialog, event: canvas.Event, metrics: canvas.Metrics) -> Option<Answer> {
+    let answers = d.answers()
+    match event {
+        .Key { key, mods } => match key {
+            .Escape => return .Some(.Cancel)
+            .Enter | .Space => return .Some(answers[d.choice])
+            .Left => d.choice = (d.choice + answers.len() - 1) % answers.len()
+            .Right => d.choice = (d.choice + 1) % answers.len()
+            .Tab => d.choice = (d.choice + (if mods.shift { answers.len() - 1 } else { 1 })) % answers.len()
+            _ => {}
+        }
+        .Down { x, y, .. } => {
+            let at = frame_of(metrics)
+            for i in 0..answers.len() { if button_at(i).contains(x - at.x, y - at.y) { return .Some(answers[i]) } }
+        }
+        _ => {}
+    }
+    .None
+}
+
+pub fn Dialog.draw(d: Dialog, metrics: canvas.Metrics, mut frame: canvas.Frame) {
+    let at = frame_of(metrics)
+    let line = canvas.Rect { x: DIALOG_PADDING, y: DIALOG_PADDING, w: DIALOG_WIDTH - 2.0 * DIALOG_PADDING, h: canvas.theme.ROW_HEIGHT }
+    frame.pane(canvas.Rect { x: 0.0, y: 0.0, w: metrics.width, h: metrics.height }, SCRIM)
+    frame.pane(at, canvas.theme.BORDER)
+    frame.fill(canvas.Rect { x: 0.0, y: 0.0, ..at }.inset(canvas.theme.BORDER_WIDTH), canvas.theme.EDITOR)
+    frame.label(d.title(), line, canvas.theme.TEXT, .Body)
+    frame.label(d.detail(), canvas.Rect { y: line.y + line.h, ..line }, canvas.theme.TEXT_SECONDARY, .Caption)
+    let answers = d.answers()
+    for i in 0..answers.len() {
+        let button = button_at(i)
+        let is_chosen = i == d.choice
+        frame.fill(button, if is_chosen { canvas.theme.FOCUS } else { canvas.theme.LIST_INACTIVE }, canvas.theme.RADIUS)
+        let label = canvas.Rect { x: button.x + canvas.theme.GAP, w: button.w - 2.0 * canvas.theme.GAP, ..button }
+        frame.label(d.label(answers[i]), label, if is_chosen { canvas.theme.TEXT_ON_ACCENT } else { canvas.theme.TEXT }, .Body)
+    }
+}

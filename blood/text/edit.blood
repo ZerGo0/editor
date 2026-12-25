@@ -1,0 +1,15 @@
+namespace text
+
+@derive(Eq, Show)
+pub struct Edit {
+    pub from: u64
+    pub to: u64
+    pub insert: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct LineChange {
+    pub line: u64
+    pub removed: u64
+    pub added: u64
+}

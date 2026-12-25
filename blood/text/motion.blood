@@ -1,0 +1,130 @@
+namespace text
+
+const WINDOW: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub enum Motion {
+    Left
+    Right
+    WordLeft
+    WordRight
+    LineStart
+    LineEnd
+    Up(u64)
+    Down(u64)
+    DocumentStart
+    DocumentEnd
+}
+
+@derive(Copy, Eq)
+priv enum Class { Space, Word, Mark, Break }
+
+pub fn Buffer.next_boundary(b: Buffer, at: u64) -> u64 {
+    if at >= b.len() { return b.len() }
+    let span = WINDOW
+    while true {
+        let to = std.num.min(b.len(), at + span)
+        let window = std.bytes.Bytes.with_capacity(to - at)
+        b.read_into(at, to, mut window)
+        let end = std.text.next_grapheme_bytes(window.view_of(), 0)
+        if end + 4 <= window.len() || to == b.len() { return at + end }
+        span *= 2
+    }
+    at
+}
+
+pub fn Buffer.previous_boundary(b: Buffer, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let span = WINDOW
+    while true {
+        let from = if at > span { at - span } else { 0 }
+        let window = std.bytes.Bytes.with_capacity(at - from)
+        b.read_into(from, at, mut window)
+        let bytes = window.view_of()
+        let safe: u64 = 0
+        if from > 0 {
+            safe = 1
+            while safe < bytes.len() && !(bytes[safe - 1] < 0x80 && bytes[safe] < 0x80 && bytes[safe] != NEWLINE) { safe += 1 }
+        }
+        if safe < bytes.len() { return from + safe + std.text.prev_grapheme_bytes(bytes[safe..], bytes.len() - safe) }
+        span *= 2
+    }
+    at
+}
+
+pub fn Buffer.word_start(b: Buffer, at: u64) -> u64 {
+    let i = at
+    while i > 0 && b.class_at(i - 1) is .Space { i -= 1 }
+    if i == 0 || i < at && b.class_at(i - 1) is .Break { return i }
+    let class = b.class_at(i - 1)
+    if class is .Break { return b.previous_boundary(i) }
+    while i > 0 && b.class_at(i - 1) == class { i -= 1 }
+    if i > 0 && b.byte(i) >= 0x80 && b.next_boundary(i - 1) > i { i - 1 } else { i }
+}
+
+pub fn Buffer.word_end(b: Buffer, at: u64) -> u64 {
+    let i = at
+    while i < b.len() && b.class_at(i) is .Space { i += 1 }
+    if i == b.len() || i > at && b.class_at(i) is .Break { return i }
+    let class = b.class_at(i)
+    if class is .Break { return b.next_boundary(i) }
+    while i < b.len() && b.class_at(i) == class { i += 1 }
+    if i < b.len() && b.byte(i) >= 0x80 { b.next_boundary(i - 1) } else { i }
+}
+
+priv fn Buffer.class_at(b: Buffer, at: u64) -> Class {
+    let c = b.byte(at)
+    if c == NEWLINE || c == RETURN { return .Break }
+    if c == ' ' || c == '\t' { return .Space }
+    let is_word = c >= 0x80 || c == '_' || std.text.is_ascii_digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+    if is_word { .Word } else { .Mark }
+}
+
+pub fn Buffer.cell_at(b: Buffer, at: u64) -> u64 {
+    let prefix = b.slice(b.line_start(b.line_at(at)), at)
+    cell_of(prefix, prefix.len())
+}
+
+pub fn Buffer.offset_in_line(b: Buffer, line: u64, cell: f32) -> u64 {
+    b.line_start(line) + offset_near(b.line_text(line), cell)
+}
+
+pub fn Buffer.indent_len(b: Buffer, line: u64) -> u64 {
+    let start = b.line_start(line)
+    let i = start
+    while i < b.len() && b.class_at(i) is .Space { i += 1 }
+    i - start
+}
+
+pub fn Buffer.moved(b: Buffer, s: Selection, motion: Motion, extend: bool) -> Selection {
+    let is_range = !extend && !s.is_empty()
+    let goal: Option<u64> = .None
+    let head = match motion {
+        .Left => if is_range { s.start() } else { b.previous_boundary(s.head) }
+        .Right => if is_range { s.end() } else { b.next_boundary(s.head) }
+        .WordLeft => b.word_start(s.head)
+        .WordRight => b.word_end(s.head)
+        .LineStart => {
+            let start = b.line_start(b.line_at(s.head))
+            let first = start + b.indent_len(b.line_at(s.head))
+            if s.head == first { start } else { first }
+        }
+        .LineEnd => b.line_end(b.line_at(s.head))
+        .Up(count) => {
+            let line = b.line_at(s.head)
+            let cell = s.goal ?? b.cell_at(s.head)
+            goal = .Some(cell)
+            if line == 0 { 0 } else { b.offset_in_line(if line > count { line - count } else { 0 }, cell.to_f32()) }
+        }
+        .Down(count) => {
+            let line = b.line_at(s.head)
+            let last = b.line_count() - 1
+            let cell = s.goal ?? b.cell_at(s.head)
+            goal = .Some(cell)
+            if line == last { b.len() } else { b.offset_in_line(std.num.min(last, line + count), cell.to_f32()) }
+        }
+        .DocumentStart => 0
+        .DocumentEnd => b.len()
+    }
+    Selection { anchor: if extend { s.anchor } else { head }, head, goal }
+}

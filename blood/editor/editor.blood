@@ -1,0 +1,70 @@
+namespace editor
+
+const EDIT_SLICE_BYTES: u64 = 65536
+const TICK_SLICE_BYTES: u64 = 131072
+
+@derive(Copy, Eq, Show)
+pub struct Scroll {
+    pub x: f32 = 0.0
+    pub y: f64 = 0.0
+}
+
+pub struct Editor {
+    pub document: text.Document
+    pub scroll: Scroll
+    priv highlighter: syntax.Highlighter
+    priv drag: Drag
+    priv pointer_x: f32
+    priv pointer_y: f32
+    priv composing: str
+}
+
+pub fn Editor.new(content: str, language: syntax.Language) -> Editor {
+    let document = text.Document.new(content)
+    let highlighter = syntax.Highlighter.new(language, document.buffer.line_count())
+    highlighter.advance(document.buffer, EDIT_SLICE_BYTES)
+    Editor { document, scroll: Scroll {}, highlighter, drag: .None, pointer_x: 0.0, pointer_y: 0.0, composing: "" }
+}
+
+pub fn Editor.language(e: Editor) -> syntax.Language { e.highlighter.language }
+
+pub fn Editor.is_highlighted(e: Editor) -> bool { e.highlighter.is_done() }
+
+pub fn Editor.update(mut e: Editor, event: canvas.Event, layout: Layout, mut requests: canvas.Requests) {
+    match event {
+        .Key { key, mods } => e.press(key, mods, layout, mut requests)
+        .Text(content) => {
+            e.composing = ""
+            e.document.insert(content)
+            e.reveal(layout)
+        }
+        .Composing(content) => {
+            e.composing = content.clone()
+            e.reveal(layout)
+        }
+        .Paste(content) => {
+            e.document.paste(content)
+            e.reveal(layout)
+        }
+        .Down { x, y, clicks, mods } => e.pointer_down(x - layout.at.x, y - layout.at.y, clicks, mods, layout)
+        .Move { x, y } => e.pointer_move(x - layout.at.x, y - layout.at.y, layout)
+        .Up => e.drag = .None
+        .Wheel { dx, dy, .. } => e.scroll_by(dx, dy, layout)
+        .Blur => {
+            e.drag = .None
+            e.composing = ""
+        }
+        .Tick => {
+            e.highlighter.advance(e.document.buffer, TICK_SLICE_BYTES)
+            e.scroll_while_dragging(layout)
+        }
+        .Leave | .Focus | .Close => {}
+    }
+    let edits = e.document.take_changes()
+    if !edits.is_empty() {
+        for changes in edits { e.highlighter.apply(changes) }
+        e.highlighter.advance(e.document.buffer, EDIT_SLICE_BYTES)
+        e.clamp_scroll(layout)
+    }
+    if !e.highlighter.is_done() || e.is_dragging_outside(layout) { requests.tick = true }
+}

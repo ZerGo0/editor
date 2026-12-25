@@ -1,0 +1,79 @@
+namespace canvas
+
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub rgb: u32
+    pub alpha: f32 = 1.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+}
+
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+pub fn Rect.inset(r: Rect, by: f32) -> Rect { Rect { x: r.x + by, y: r.y + by, w: r.w - 2.0 * by, h: r.h - 2.0 * by } }
+
+@derive(Copy, Eq, Show)
+pub enum Font { Body, Caption, Code }
+
+@derive(Copy, Eq, Show)
+pub struct Fill {
+    pub at: Rect
+    pub color: Color
+    pub radius: f32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Label {
+    pub at: Rect
+    pub color: Color
+    pub font: Font
+    pub from: u64
+    pub to: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pane {
+    pub at: Rect
+    pub first_fill: u64
+    pub first_label: u64
+}
+
+pub struct Frame {
+    pub content: str = ""
+    pub panes: Vec<Pane> = []
+    pub fills: Vec<Fill> = []
+    pub labels: Vec<Label> = []
+    pub caret: Option<Rect> = .None
+}
+
+pub fn Frame.pane(mut f: Frame, at: Rect, background: Color) {
+    f.panes.push(Pane { at, first_fill: f.fills.len(), first_label: f.labels.len() })
+    f.fill(Rect { x: 0.0, y: 0.0, w: at.w, h: at.h }, background)
+}
+
+pub fn Frame.fill(mut f: Frame, at: Rect, color: Color, radius: f32 = 0.0) { f.fills.push(Fill { at, color, radius }) }
+
+pub fn Frame.label(mut f: Frame, content: str, at: Rect, color: Color, font: Font) {
+    if content.is_empty() { return }
+    let from = f.content.len()
+    f.content.push(content)
+    f.labels.push(Label { at, color, font, from, to: f.content.len() })
+}
+
+pub fn Frame.fills_of(f: Frame, pane: u64) -> [Fill] from { f } {
+    let to = if pane + 1 < f.panes.len() { f.panes[pane + 1].first_fill } else { f.fills.len() }
+    f.fills[f.panes[pane].first_fill..to]
+}
+
+pub fn Frame.labels_of(f: Frame, pane: u64) -> [Label] from { f } {
+    let to = if pane + 1 < f.panes.len() { f.panes[pane + 1].first_label } else { f.labels.len() }
+    f.labels[f.panes[pane].first_label..to]
+}
+
+pub fn Frame.text_of(f: Frame, label: Label) -> str from { f } { f.content[label.from..label.to] }

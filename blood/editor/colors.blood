@@ -1,0 +1,29 @@
+namespace editor
+
+const KEYWORD: canvas.Color = canvas.Color { rgb: 0x569CD6 }
+const TYPE: canvas.Color = canvas.Color { rgb: 0x4EC9B0 }
+const FUNCTION: canvas.Color = canvas.Color { rgb: 0xDCDCAA }
+const PROPERTY: canvas.Color = canvas.Color { rgb: 0x9CDCFE }
+const CONSTANT: canvas.Color = canvas.Color { rgb: 0x4FC1FF }
+const NUMBER: canvas.Color = canvas.Color { rgb: 0xB5CEA8 }
+const STRING: canvas.Color = canvas.Color { rgb: 0xCE9178 }
+const ESCAPE: canvas.Color = canvas.Color { rgb: 0xD7BA7D }
+const COMMENT: canvas.Color = canvas.Color { rgb: 0x6A9955 }
+const META: canvas.Color = canvas.Color { rgb: 0xC586C0 }
+
+priv fn color_of(kind: syntax.Kind) -> canvas.Color {
+    match kind {
+        .Text | .Variable | .Operator => canvas.theme.TEXT
+        .Punctuation => canvas.theme.TEXT_SECONDARY
+        .Comment => COMMENT
+        .Meta => META
+        .String => STRING
+        .Escape => ESCAPE
+        .Number => NUMBER
+        .Keyword => KEYWORD
+        .Type => TYPE
+        .Function => FUNCTION
+        .Property | .Attribute => PROPERTY
+        .Constant => CONSTANT
+    }
+}

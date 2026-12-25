@@ -1,0 +1,45 @@
+namespace shell
+
+const NODE_CAPACITY: u64 = 256
+
+pub struct Session<S> {
+    pub host: Host<S>
+    priv events: Vec<canvas.Event> = []
+}
+
+pub struct Headless<S> {
+    pub session: Session<S>
+    priv scene: ui.Scene<Msg>
+    priv window: ui.Window
+}
+
+pub fn Headless.open<S>(move state: S, width: f32, height: f32) -> Headless<S> {
+    Headless<S> {
+        session: Session<S> { host: Host<S> { state: move state } }
+        scene: ui.Scene.open<Msg>(NODE_CAPACITY, width, height)
+        window: ui.Window.headless(ui.tokens.Theme.Dark)
+    }
+}
+
+priv fn draw<S>(host: Host<S>, mut v: ui.View<Msg>, view: fn(S, canvas.Metrics) -> canvas.Frame) {
+    let metrics = metrics_of(mut v)
+    v.stack(ROOT, ui.Box.fill()) { v => paint(view(host.state, metrics), mut v) }
+    v.on_input() { move e => reply_of(e, metrics) }
+}
+
+pub fn Headless.painted_runs<S>(h: Headless<S>) -> u64 { h.window.core.fb.runs.len() }
+
+pub fn Headless.painted_quads<S>(h: Headless<S>) -> u64 { h.window.core.fb.quads.len() }
+
+pub fn Headless.step<S: std.Storable>(mut h: Headless<S>, view: fn(S, canvas.Metrics) -> canvas.Frame) {
+    h.scene.invalidate()
+    let _ = h.scene.step_with(h.session, mut h.window, ui.OutlineText {}, { s, v => draw(s.host, mut v, view) })
+}
+
+pub fn Headless.input<S: std.Storable>(mut h: Headless<S>, input: ui.Input, view: fn(S, canvas.Metrics) -> canvas.Frame) -> Vec<canvas.Event> {
+    h.scene.input_with(mut h.session, input, { s, v => draw(s.host, mut v, view) }, { s, move msg, move cmds =>
+        s.events.push(s.host.receive(move msg))
+        cmds
+    })
+    std.mem.replace(mut h.session.events, [])
+}

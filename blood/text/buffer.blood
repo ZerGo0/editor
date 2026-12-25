@@ -1,0 +1,184 @@
+namespace text
+
+const CHUNK_MAX: u64 = 16384
+const CHUNK_FILL: u64 = 12288
+const CHUNK_MIN: u64 = 1024
+const NEWLINE: u8 = '\n'
+const RETURN: u8 = '\r'
+
+priv struct Chunk {
+    bytes: std.bytes.Bytes
+    breaks: u64
+}
+
+pub struct Buffer {
+    priv chunks: Vec<Chunk>
+    priv byte_at: Vec<u64>
+    priv break_at: Vec<u64>
+    priv size: u64
+    priv breaks: u64
+}
+
+pub fn Buffer.new() -> Buffer { Buffer.from_text("") }
+
+pub fn Buffer.from_text(content: str) -> Buffer {
+    let b = Buffer { chunks: [], byte_at: [], break_at: [], size: 0, breaks: 0 }
+    push_chunks(mut b.chunks, content)
+    b.index_to(b.chunks.len())
+    b
+}
+
+pub fn Buffer.len(b: Buffer) -> u64 { b.size }
+
+pub fn Buffer.line_count(b: Buffer) -> u64 { b.breaks + 1 }
+
+pub fn Buffer.line_at(b: Buffer, at: u64) -> u64 {
+    let i = b.chunk_at(at)
+    b.break_at[i] + count_breaks(b.chunks[i].bytes.view_of()[0..at - b.byte_at[i]])
+}
+
+pub fn Buffer.line_start(b: Buffer, line: u64) -> u64 {
+    if line == 0 { return 0 }
+    let i = b.break_at.view_of().partition_point({ n => n < line }) - 1
+    let bytes = b.chunks[i].bytes.view_of()
+    let at: u64 = 0
+    for _ in 0..line - b.break_at[i] {
+        at = bytes.find_byte(at, bytes.len(), NEWLINE) + 1
+    }
+    b.byte_at[i] + at
+}
+
+pub fn Buffer.line_end(b: Buffer, line: u64) -> u64 {
+    if line >= b.breaks { return b.size }
+    let end = b.line_start(line + 1) - 1
+    if end > b.line_start(line) && b.byte(end - 1) == RETURN { end - 1 } else { end }
+}
+
+pub fn Buffer.byte(b: Buffer, at: u64) -> u8 {
+    let i = b.chunk_at(at)
+    b.chunks[i].bytes.byte(at - b.byte_at[i])
+}
+
+pub fn Buffer.read_into(b: Buffer, from: u64, to: u64, mut out: std.bytes.Bytes) {
+    if from >= to { return }
+    let i = b.chunk_at(from)
+    let at = from
+    while at < to {
+        let start = b.byte_at[i]
+        let bytes = b.chunks[i].bytes.view_of()
+        let end = std.num.min(to, start + bytes.len())
+        out.push_bytes(bytes[at - start..end - start])
+        at = end
+        i += 1
+    }
+}
+
+pub fn Buffer.slice(b: Buffer, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    b.read_into(from, to, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+pub fn Buffer.line_text(b: Buffer, line: u64) -> str { b.slice(b.line_start(line), b.line_end(line)) }
+
+pub fn Buffer.apply(mut b: Buffer, edits: [Edit]) {
+    let i = edits.len()
+    while i > 0 {
+        i -= 1
+        b.replace(edits[i].from, edits[i].to, edits[i].insert)
+    }
+    b.index_to(b.chunks.len())
+}
+
+priv fn Buffer.chunk_at(b: Buffer, at: u64) -> u64 {
+    b.byte_at.view_of().partition_point({ start => start <= at }) - 1
+}
+
+priv fn Buffer.replace(mut b: Buffer, from: u64, to: u64, insert: str) {
+    let first = b.chunk_at(from)
+    let head = from - b.byte_at[first]
+    let last = first
+    let last_start = b.byte_at[first]
+    while to > last_start + b.chunks[last].bytes.len() {
+        last_start += b.chunks[last].bytes.len()
+        last += 1
+    }
+    let tail = to - last_start
+    let kept = head + b.chunks[last].bytes.len() - tail
+    let size = kept + insert.len()
+    let is_small = size < CHUNK_MIN && last + 1 < b.chunks.len()
+    if first == last && size <= CHUNK_MAX && !is_small {
+        splice(mut b.chunks[first], head, tail, insert)
+        b.trim_index(first + 1)
+        return
+    }
+    let joined = std.bytes.Bytes.with_capacity(size)
+    joined.push_bytes(b.chunks[first].bytes.view_of()[0..head])
+    joined.push_str(insert)
+    joined.push_bytes(b.chunks[last].bytes.view_of()[tail..])
+    if is_small {
+        last += 1
+        joined.push_bytes(b.chunks[last].bytes.view_of())
+    }
+    let old = std.mem.replace(mut b.chunks, [])
+    b.chunks.reserve(old.len() + size / CHUNK_FILL + 1)
+    let i: u64 = 0
+    let next = first
+    for chunk in move old {
+        if i == first {
+            push_chunks(mut b.chunks, joined.view_of())
+            next = b.chunks.len()
+        }
+        if i < first || i > last { b.chunks.push(move chunk) }
+        i += 1
+    }
+    b.trim_index(first + 1)
+    b.index_to(next)
+}
+
+priv fn Buffer.trim_index(mut b: Buffer, count: u64) {
+    b.byte_at.truncate(count)
+    b.break_at.truncate(count)
+}
+
+priv fn Buffer.index_to(mut b: Buffer, count: u64) {
+    let i = b.byte_at.len()
+    let bytes: u64 = 0
+    let breaks: u64 = 0
+    if i > 0 {
+        bytes = b.byte_at[i - 1] + b.chunks[i - 1].bytes.len()
+        breaks = b.break_at[i - 1] + b.chunks[i - 1].breaks
+    }
+    while i < count {
+        b.byte_at.push(bytes)
+        b.break_at.push(breaks)
+        bytes += b.chunks[i].bytes.len()
+        breaks += b.chunks[i].breaks
+        i += 1
+    }
+    b.size = bytes
+    b.breaks = breaks
+}
+
+priv fn push_chunks(mut chunks: Vec<Chunk>, content: [u8]) {
+    let count = std.num.max(1, (content.len() + CHUNK_FILL - 1) / CHUNK_FILL)
+    for i in 0..count {
+        let piece = content[content.len() * i / count..content.len() * (i + 1) / count]
+        let bytes = std.bytes.Bytes.with_capacity(piece.len())
+        bytes.push_bytes(piece)
+        chunks.push(Chunk { bytes, breaks: count_breaks(piece) })
+    }
+}
+
+priv fn splice(mut chunk: Chunk, from: u64, to: u64, insert: str) {
+    let removed = count_breaks(chunk.bytes.view_of()[from..to])
+    let rest = chunk.bytes.len() - to
+    let end = from + insert.len()
+    if end > to { chunk.bytes.resize(end + rest, 0) }
+    chunk.bytes.copy_within(end, to, rest)
+    chunk.bytes.copy_from_str(from, insert, 0, insert.len())
+    chunk.bytes.truncate(end + rest)
+    chunk.breaks = chunk.breaks + count_breaks(insert) - removed
+}
+
+priv fn count_breaks(bytes: [u8]) -> u64 { bytes.count_byte(NEWLINE) }

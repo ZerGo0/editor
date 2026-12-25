@@ -1,0 +1,116 @@
+namespace app
+
+pub fn App.update(mut a: App, event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    let areas = Areas.of(metrics)
+    if a.dialog is .Some(dialog) {
+        if event != .Tick {
+            let open = dialog
+            let answer = open.answer_to(event, metrics)
+            a.dialog = .Some(open)
+            if answer is .Some(given) { a.answer(open.question, given, mut requests) }
+            return
+        }
+    }
+    match event {
+        .Close => if a.is_modified() { a.dialog = .Some(Dialog { question: .Close }) } else { requests.quit = true }
+        .Focus => a.has_focus = true
+        .Blur => {
+            a.has_focus = false
+            a.pressed = .None
+            a.edit(event, areas, mut requests)
+        }
+        .Key { key, mods } => {
+            a.notice = ""
+            if !a.shortcut(key, mods) { a.type_into(event, areas, mut requests) }
+        }
+        .Text(_) | .Composing(_) | .Paste(_) => a.type_into(event, areas, mut requests)
+        .Tick => a.edit(event, areas, mut requests)
+        .Down { x, y, .. } => {
+            let area = areas.area_at(x, y)
+            a.notice = ""
+            a.pressed = .Some(area)
+            if area != .Other { a.focus = area }
+            if area == .Editor { a.edit(event, areas, mut requests) }
+            if area == .Tree {
+                if a.tree.row_at(y - areas.tree.y) is .Some(row) {
+                    a.tree.cursor = row
+                    a.activate(areas, mut requests)
+                }
+            }
+        }
+        .Move { x, y } => {
+            let area = a.pressed ?? areas.area_at(x, y)
+            a.hover = if area == .Tree { a.tree.row_at(y - areas.tree.y) } else { .None }
+            if a.pressed == .Some(.Editor) { a.edit(event, areas, mut requests) }
+        }
+        .Up => {
+            a.pressed = .None
+            a.edit(event, areas, mut requests)
+        }
+        .Leave => a.hover = .None
+        .Wheel { x, y, dy, .. } => match areas.area_at(x, y) {
+            .Tree => a.tree.scroll_by(dy, areas.tree.h)
+            .Editor => a.edit(event, areas, mut requests)
+            .Other => {}
+        }
+    }
+}
+
+priv fn App.edit(mut a: App, event: canvas.Event, areas: Areas, mut requests: canvas.Requests) {
+    if a.active is .Some(i) { a.files[i].editor.update(event, areas.editor, mut requests) }
+}
+
+priv fn App.type_into(mut a: App, event: canvas.Event, areas: Areas, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    if a.focus == .Editor { a.edit(event, areas, mut requests) } else if event is .Key { key, .. } { a.press_in_tree(key, areas, mut requests) }
+}
+
+priv fn App.shortcut(mut a: App, key: canvas.Key, mods: canvas.Mods) -> bool needs { std.sys.Fs } {
+    if !mods.cmd { return false }
+    match key {
+        .Char('s') => if a.active is .Some(i) { let _ = a.save_file(i, false) }
+        .Char('e') if mods.shift => a.focus = .Tree
+        .Char('1') => if a.active is .Some(_) { a.focus = .Editor }
+        _ => return false
+    }
+    true
+}
+
+priv fn App.press_in_tree(mut a: App, key: canvas.Key, areas: Areas, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    let count = a.tree.nodes.len()
+    if count == 0 { return }
+    let at = a.tree.cursor
+    let is_open = a.tree.nodes[at].is_open
+    match key {
+        .Up => if at > 0 { a.tree.cursor -= 1 }
+        .Down => if at + 1 < count { a.tree.cursor += 1 }
+        .Home => a.tree.cursor = 0
+        .End => a.tree.cursor = count - 1
+        .Enter | .Space => a.activate(areas, mut requests)
+        .Right => if is_open { a.tree.cursor = std.num.min(at + 1, count - 1) } else if a.tree.nodes[at].is_dir { a.activate(areas, mut requests) }
+        .Left => if is_open { a.activate(areas, mut requests) } else { a.tree.cursor = a.tree.parent(at) ?? at }
+        _ => return
+    }
+    a.tree.reveal(areas.tree.h)
+}
+
+priv fn App.activate(mut a: App, areas: Areas, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    let node = a.tree.nodes[a.tree.cursor]
+    let (path, name) = (node.path.clone(), node.name.clone())
+    if !node.is_dir {
+        a.open_file(path)
+        a.edit(.Focus, areas, mut requests)
+        return
+    }
+    a.tree.toggle(a.tree.cursor) catch { e => a.notice = "Could not read $name: ${e.kind.message()}" }
+    a.tree.scroll_by(0.0, areas.tree.h)
+}
+
+priv fn App.answer(mut a: App, question: Question, answer: Answer, mut requests: canvas.Requests) needs { std.sys.Fs } {
+    a.dialog = .None
+    match (question, answer) {
+        (_, .Cancel) => {}
+        (_, .Discard) => requests.quit = true
+        (.Close, .Save) => requests.quit = a.save_all()
+        (.Overwrite, .Save) => if a.active is .Some(i) { let _ = a.save_file(i, true) }
+    }
+}

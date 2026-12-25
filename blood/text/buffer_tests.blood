@@ -1,0 +1,37 @@
+namespace text
+
+test "a buffer finds lines and offsets" {
+    let b = text.Buffer.from_text("one\ntwo\r\n\nlast")
+    assert b.line_count() == 4
+    assert b.line_text(0) == "one"
+    assert b.line_text(1) == "two"
+    assert b.line_text(2) == ""
+    assert b.line_text(3) == "last"
+    assert b.line_start(3) == 10
+    assert b.line_at(4) == 1
+    assert b.line_at(b.len()) == 3
+}
+
+test "an empty buffer has one line" {
+    let b = text.Buffer.new()
+    assert b.len() == 0
+    assert b.line_count() == 1
+    assert b.line_text(0) == ""
+}
+
+test "edits in one large chunk use offsets from before the call" {
+    let line = "0123456789abcde\n"
+    let all = ""
+    for _ in 0..4000 { all.push(line) }
+    let b = text.Buffer.from_text(all)
+    let big = all[0..16000].clone()
+    b.apply([
+        text.Edit { from: 100, to: 100, insert: "x" }
+        text.Edit { from: 9000, to: 9005, insert: "" }
+        text.Edit { from: 9100, to: 9100, insert: big.clone() }
+    ])
+    let want = "${all[0..100]}x${all[100..9000]}${all[9005..9100]}$big${all[9100..]}"
+    assert b.slice(0, b.len()) == want
+    b.apply([text.Edit { from: 0, to: b.len(), insert: "" }])
+    assert b.len() == 0 && b.line_count() == 1
+}

@@ -1,0 +1,102 @@
+namespace editor
+
+const GUTTER_DIGITS_MIN: u64 = 4
+const GUTTER_PADDING: f32 = 12.0
+const REVEAL_CELLS: f32 = 2.0
+
+@derive(Copy, Eq, Show)
+pub struct Layout {
+    pub at: canvas.Rect
+    pub cell: f32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Row {
+    pub line: u64
+    pub y: f32
+}
+
+priv fn row_top(line: u64) -> f64 { line.to_f64() * canvas.theme.LINE_HEIGHT.to_f64() }
+
+priv fn digits_of(n: u64) -> u64 {
+    let digits: u64 = 1
+    let rest = n / 10
+    while rest > 0 {
+        digits += 1
+        rest /= 10
+    }
+    digits
+}
+
+fn Editor.gutter_width(e: Editor, layout: Layout) -> f32 {
+    std.num.max(GUTTER_DIGITS_MIN, digits_of(e.document.buffer.line_count())).to_f32() * layout.cell + 2.0 * GUTTER_PADDING
+}
+
+pub fn Editor.rows(e: Editor, layout: Layout) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let height = canvas.theme.LINE_HEIGHT.to_f64()
+    let line = (e.scroll.y / height).to_u64()
+    let bottom = e.scroll.y + layout.at.h.to_f64()
+    while line < e.document.buffer.line_count() && row_top(line) < bottom {
+        rows.push(Row { line, y: (row_top(line) - e.scroll.y).to_f32() })
+        line += 1
+    }
+    rows
+}
+
+priv fn Editor.line_near(e: Editor, y: f32) -> u64 {
+    let row = std.num.max((e.scroll.y + y.to_f64()) / canvas.theme.LINE_HEIGHT.to_f64(), 0.0)
+    std.num.min(row.to_u64(), e.document.buffer.line_count() - 1)
+}
+
+fn Editor.offset_at(e: Editor, x: f32, y: f32, layout: Layout) -> u64 {
+    let cell = std.num.max((x - e.gutter_width(layout) + e.scroll.x) / layout.cell, 0.0)
+    e.document.buffer.offset_in_line(e.line_near(y), cell)
+}
+
+priv fn Editor.content_height(e: Editor) -> f64 { row_top(e.document.buffer.line_count()) }
+
+fn Editor.max_scroll(e: Editor, layout: Layout) -> f64 { std.num.max(e.content_height() - layout.at.h.to_f64(), 0.0) }
+
+fn Editor.clamp_scroll(mut e: Editor, layout: Layout) {
+    e.scroll.y = std.num.max(std.num.min(e.scroll.y, e.max_scroll(layout)), 0.0)
+    e.scroll.x = std.num.max(e.scroll.x, 0.0)
+}
+
+pub fn Editor.scroll_by(mut e: Editor, dx: f32, dy: f32, layout: Layout) {
+    e.scroll.y += dy.to_f64()
+    e.scroll.x += dx
+    if dx > 0.0 {
+        let widest: u64 = 0
+        for row in e.rows(layout) {
+            let line = e.visible_text(row.line)
+            widest = std.num.max(widest, text.cell_of(line, line.len()))
+        }
+        let room = (widest.to_f32() + REVEAL_CELLS) * layout.cell - layout.at.w + e.gutter_width(layout)
+        e.scroll.x = std.num.min(e.scroll.x, std.num.max(room, 0.0))
+    }
+    e.clamp_scroll(layout)
+}
+
+pub fn Editor.reveal(mut e: Editor, layout: Layout) {
+    let head = e.document.selections.main().head
+    let top = row_top(e.document.buffer.line_at(head))
+    let bottom = top + canvas.theme.LINE_HEIGHT.to_f64() - layout.at.h.to_f64()
+    if e.scroll.y > top { e.scroll.y = top }
+    if e.scroll.y < bottom { e.scroll.y = bottom }
+    let left = e.document.buffer.cell_at(head).to_f32() * layout.cell
+    let margin = REVEAL_CELLS * layout.cell
+    let right = left + margin - layout.at.w + e.gutter_width(layout) + canvas.theme.SCROLLBAR_WIDTH
+    if e.scroll.x < right { e.scroll.x = right }
+    if e.scroll.x > left - margin { e.scroll.x = left - margin }
+    e.clamp_scroll(layout)
+}
+
+fn Editor.thumb(e: Editor, layout: Layout) -> Option<canvas.Rect> {
+    let room = e.max_scroll(layout)
+    if room <= 0.0 { return .None }
+    let height = layout.at.h.to_f64()
+    let h = std.num.max((height * height / e.content_height()).to_f32(), canvas.theme.SCROLLBAR_THUMB_MIN)
+    let y = (e.scroll.y / room).to_f32() * (layout.at.h - h)
+    .Some(canvas.Rect { x: layout.at.w - canvas.theme.SCROLLBAR_WIDTH, y, w: canvas.theme.SCROLLBAR_WIDTH, h })
+}

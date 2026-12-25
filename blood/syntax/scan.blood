@@ -1,0 +1,80 @@
+namespace syntax
+
+struct Writer {
+    tokens: Vec<Token>
+    pos: u64 = 0
+}
+
+fn Writer.emit(mut w: Writer, end: u64, kind: Kind) -> u64 {
+    if end <= w.pos { return end }
+    w.pos = end
+    let count = w.tokens.len()
+    if count > 0 && w.tokens[count - 1].kind == kind {
+        w.tokens[count - 1].end = end
+    } else {
+        w.tokens.push(Token { end, kind })
+    }
+    end
+}
+
+priv fn peek(line: str, i: u64) -> u8 { if i < line.len() { line.byte(i) } else { 0 } }
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_name_start(c: u8) -> bool { c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 }
+
+priv fn starts_name(line: str, i: u64) -> bool {
+    let c = line.byte(i)
+    if c < 0x80 { is_name_start(c) } else { std.text.is_alphabetic(std.text.decode_char(line, i).c) }
+}
+
+priv fn name_end(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() {
+        let c = line.byte(i)
+        if c >= 0x80 {
+            let d = std.text.decode_char(line, i)
+            if !std.text.is_alphanumeric(d.c) { break }
+            i += d.len
+        } else {
+            if !(is_name_start(c) || is_digit(c)) { break }
+            i += 1
+        }
+    }
+    i
+}
+
+priv fn skip_blanks(line: str, from: u64) -> u64 {
+    let i = from
+    while peek(line, i) == ' ' || peek(line, i) == '\t' { i += 1 }
+    i
+}
+
+priv fn find_in(line: str, from: u64, to: u64, c: u8) -> u64 {
+    let bytes: [u8] = line
+    bytes.find_byte(from, to, c)
+}
+
+priv fn has_byte(s: str, c: u8) -> bool { find_in(s, 0, s.len(), c) < s.len() }
+
+priv fn is_one_of(words: [str], word: str) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+priv fn has_at(line: str, i: u64, part: str) -> bool {
+    i + part.len() <= line.len() && line[i..].starts_with(part)
+}
+
+priv fn escape_end(line: str, i: u64) -> u64 {
+    let end = match peek(line, i + 1) {
+        'x' => i + 4
+        'u' => if peek(line, i + 2) == '{' { find_in(line, i, line.len(), '}') + 1 } else { i + 6 }
+        _ => if i + 1 < line.len() { i + 1 + char_len(line.byte(i + 1)) } else { i + 1 }
+    }
+    let to = std.num.min(line.len(), end)
+    while !line.is_char_boundary(to) { to -= 1 }
+    to
+}
+
+priv fn char_len(lead: u8) -> u64 { if lead < 0x80 { 1 } else if lead < 0xE0 { 2 } else if lead < 0xF0 { 3 } else { 4 } }

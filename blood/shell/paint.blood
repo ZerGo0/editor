@@ -1,0 +1,49 @@
+namespace shell
+
+const CODE_SIZE: f32 = 16.0
+const BODY_SIZE: f32 = 13.0
+const CAPTION_SIZE: f32 = 12.0
+const CUT_SLACK: f32 = 16.0
+const SAMPLE: str = "0000000000000000"
+const ROOT: str = "root"
+
+priv fn font_of(font: canvas.Font, height: f32) -> ui.Font {
+    let sized = match font {
+        .Body => ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR)
+        .Caption => ui.Font.sized(CAPTION_SIZE, ui.FACE_REGULAR)
+        .Code => ui.Font.sized(CODE_SIZE, ui.FACE_MONO)
+    }
+    ui.Font { line_height: height, trim_line_height: false, ..sized }
+}
+
+priv fn rect_of(r: canvas.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, r.w, r.h) }
+
+priv fn label_rect(l: canvas.Label) -> ui.Rect {
+    ui.Rect.new(l.at.x, l.at.y, if l.font == .Code { l.at.w + CUT_SLACK } else { l.at.w }, l.at.h)
+}
+
+priv fn color_of(c: canvas.Color) -> ui.Color { ui.Color.from_rgb(c.rgb, c.alpha) }
+
+fn metrics_of(mut v: ui.View<Msg>) -> canvas.Metrics {
+    let size = v.vp()
+    let cell = v.measure_text(SAMPLE, font_of(.Code, canvas.theme.LINE_HEIGHT)) / SAMPLE.len().to_f32()
+    canvas.Metrics { width: size.w, height: size.h, cell }
+}
+
+fn paint(frame: canvas.Frame, mut v: ui.View<Msg>) {
+    let clipped = v.style(ui.Style { clip_children: true })
+    for i in 0..frame.panes.len() {
+        let at = frame.panes[i].at
+        let place = ui.Box { w: .Fixed(at.x + at.w), h: .Fixed(at.y + at.h), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }
+        v.stack_ix(i, place) { v =>
+            v.stack("pane", ui.Box { style: clipped, w: .Fixed(at.w), h: .Fixed(at.h) }) { v =>
+                for f in frame.fills_of(i) {
+                    let _ = v.paint_rect(ui.PaintRect { at: rect_of(f.at), fill: color_of(f.color), radius: f.radius })
+                }
+                for l in frame.labels_of(i) {
+                    let _ = v.paint_text(frame.text_of(l), ui.PaintText { at: label_rect(l), color: color_of(l.color), font: font_of(l.font, l.at.h) })
+                }
+            }
+        }
+    }
+}

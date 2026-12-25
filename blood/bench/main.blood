@@ -1,0 +1,125 @@
+namespace bench
+
+const LINE_COUNTS: [u64; 2] = [1000, 1000000]
+const SAMPLES: u64 = 400
+const OPEN_SAMPLES: u64 = 7
+const WIDTH: f32 = 1600.0
+const HEIGHT: f32 = 1000.0
+const CARETS: u64 = 100
+const NS_PER_US: u64 = 1000
+const BLOCK: [str; 10] = [
+    "// Load reads the file at path and returns its lines."
+    "func (w *Workspace) Load(path string, limit int) ([]Line, error) {"
+    "\tdata, err := os.ReadFile(path)"
+    "\tif err != nil {"
+    "\t\treturn nil, fmt.Errorf(\"load %s: %w\", path, err)"
+    "\t}"
+    "\tlines := strings.Split(string(data), \"\\n\")"
+    "\treturn w.parse(lines[:min(limit, 0x1000)]), nil"
+    "}"
+    ""
+]
+
+fn source(lines: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for i in 0..lines - 1 {
+        out.push_str(BLOCK[i % BLOCK.len()])
+        out.push_str("\n")
+    }
+    (move out).into_vec()
+}
+
+fn micros_at(sorted: [u64], percent: u64) -> u64 { sorted[(sorted.len() - 1) * percent / 100] / NS_PER_US }
+
+fn report(name: str, move samples: Vec<u64>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    samples.sort()
+    std.sys.Stdio.write_out("  $name: median ${micros_at(samples, 50)} us, p95 ${micros_at(samples, 95)} us, max ${micros_at(samples, 100)} us\n")?
+}
+
+fn handle(mut h: shell.Headless<app.App>, input: ui.Input) needs { std.sys.Fs } {
+    let requests = canvas.Requests {}
+    for event in h.input(input, app.view) {
+        h.session.host.state.update(event, h.session.host.metrics, mut requests)
+    }
+}
+
+fn time_inputs(mut h: shell.Headless<app.App>, name: str, inputs: [ui.Input]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let samples: Vec<u64> = []
+    for i in 0..SAMPLES {
+        let start = std.perf.now_ns()
+        handle(mut h, inputs[i % inputs.len()])
+        h.step(app.view)
+        samples.push(std.perf.now_ns() - start)
+    }
+    report(name, move samples)?
+}
+
+fn carets_from(h: shell.Headless<app.App>, first_line: u64, count: u64) -> Vec<text.Selection> {
+    let buffer = h.session.host.state.files[0].editor.document.buffer
+    [text.Selection.caret(buffer.line_start(first_line + i)) for i in 0..count]
+}
+
+fn place_carets(mut h: shell.Headless<app.App>, first_line: u64, count: u64) {
+    let carets = carets_from(h, first_line, count)
+    h.session.host.state.files[0].editor.document.select(move carets, 0)
+}
+
+fn finish_colors(mut h: shell.Headless<app.App>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let samples: Vec<u64> = []
+    let requests = canvas.Requests { tick: true }
+    while requests.tick {
+        requests.tick = false
+        let start = std.perf.now_ns()
+        h.session.host.state.update(.Tick, h.session.host.metrics, mut requests)
+        samples.push(std.perf.now_ns() - start)
+    }
+    std.sys.Stdio.write_out("  colors for the whole file: ${samples.len()} ticks\n")?
+    report("one color tick", move samples)?
+}
+
+fn run(dir: str, lines: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "file.go")
+    let bytes = source(lines)
+    std.sys.Stdio.write_out("$lines lines, ${bytes.len()} bytes\n")?
+    std.sys.Fs.write(path, bytes)?
+    let samples: Vec<u64> = []
+    for _ in 0..OPEN_SAMPLES {
+        let state = app.App.open(dir)?
+        let start = std.perf.now_ns()
+        state.open_file(path)
+        let _ = app.view(state, canvas.Metrics { width: WIDTH, height: HEIGHT, cell: 10.0 })
+        samples.push(std.perf.now_ns() - start)
+    }
+    report("open file and describe the first frame", move samples)?
+
+    let state = app.App.open(dir)?
+    state.open_file(path)
+    let h = shell.Headless.open(move state, WIDTH, HEIGHT)
+    h.step(app.view)
+    handle(mut h, .Focus { id: ui.key("root") })
+    h.step(app.view)
+    finish_colors(mut h)?
+    let middle = lines / 2
+    time_inputs(mut h, "type or delete a letter on line 1", [.Commit { text: "x" }, .Key { key: .Backspace }])?
+    place_carets(mut h, middle, 1)
+    time_inputs(mut h, "type or delete a letter in the middle", [.Commit { text: "x" }, .Key { key: .Backspace }])?
+    time_inputs(mut h, "Enter in the middle", [.Key { key: .Enter }])?
+    time_inputs(mut h, "Backspace in the middle", [.Key { key: .Backspace }])?
+    time_inputs(mut h, "arrow down", [.Key { key: .Down }])?
+    time_inputs(mut h, "page up", [.Key { key: .PageUp }])?
+    place_carets(mut h, middle, CARETS)
+    time_inputs(mut h, "type or delete a letter at $CARETS carets", [.Commit { text: "x" }, .Key { key: .Backspace }])?
+    place_carets(mut h, 0, 1)
+    time_inputs(mut h, "open or close a comment on line 1", [.Commit { text: "/*" }, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }])?
+    std.sys.Stdio.write_out("  last frame: ${h.painted_quads()} quads, ${h.painted_runs()} text runs\n")?
+    handle(mut h, .Commit { text: "/*" })
+    finish_colors(mut h)?
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { ui.WindowHost, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        for lines in LINE_COUNTS { run(dir.path(), lines)? }
+    }
+}

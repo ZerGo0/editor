@@ -1,0 +1,62 @@
+namespace shell.shell_tests
+
+struct Notes {
+    typed: str = ""
+    events: Vec<str> = []
+    cell: f32 = 0.0
+}
+
+fn view(n: Notes, metrics: canvas.Metrics) -> canvas.Frame {
+    let frame = canvas.Frame {}
+    frame.pane(canvas.Rect { x: 10.0, y: 20.0, w: metrics.width - 10.0, h: 100.0 }, canvas.theme.EDITOR)
+    let at = canvas.Rect { x: 0.0, y: 0.0, w: 500.0, h: canvas.theme.LINE_HEIGHT }
+    frame.label(n.typed, at, canvas.theme.TEXT, .Code)
+    frame
+}
+
+fn on_event(mut n: Notes, move event: canvas.Event, metrics: canvas.Metrics, mut requests: canvas.Requests) {
+    n.cell = metrics.cell
+    if event is .Text(content) { n.typed.push(content) }
+    if event == (.Key { key: .Char('v'), mods: canvas.Mods { cmd: true } }) { requests.paste = true }
+    n.events.push("$event")
+}
+
+test "window input becomes events, and the frame becomes paint" {
+    let h = shell.Headless.open(Notes {}, 800.0, 600.0)
+    h.step(view)
+    let quads = h.painted_quads()
+    assert quads > 0
+    assert h.painted_runs() == 0
+    let requests = canvas.Requests {}
+    let inputs: Vec<ui.Input> = [
+        .Down { x: 30.0, y: 40.0 }
+        .Up { x: 30.0, y: 40.0 }
+        .Commit { text: "hi" }
+        .Key { key: .Left, mods: ui.Mods { opt: true } }
+        .Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } }
+        .Wheel { x: 30.0, y: 40.0, dy: 12.0 }
+    ]
+    for input in inputs {
+        for event in h.input(input, view) {
+            on_event(mut h.session.host.state, event.clone(), h.session.host.metrics, mut requests)
+        }
+        h.step(view)
+        assert h.painted_runs() == (if h.session.host.state.typed.is_empty() { 0 } else { 1 })
+    }
+    assert requests.paste
+    let notes = h.session.host.state
+    assert notes.typed == "hi"
+    assert notes.cell > 0.0
+    let expected: Vec<canvas.Event> = [
+        .Focus
+        .Down { x: 30.0, y: 40.0, clicks: 1, mods: canvas.Mods {} }
+        .Up
+        .Leave
+        .Text("hi")
+        .Key { key: .Left, mods: canvas.Mods { opt: true } }
+        .Key { key: .Char('v'), mods: canvas.Mods { cmd: true } }
+        .Wheel { x: 30.0, y: 40.0, dx: 0.0, dy: 12.0 }
+    ]
+    assert std.text.join(notes.events, "\n") == std.text.join(["$e" for e in expected], "\n")
+    assert h.painted_runs() == 1
+}

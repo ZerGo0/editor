@@ -1,0 +1,31 @@
+namespace canvas.theme
+
+pub const EDITOR: canvas.Color = canvas.Color { rgb: 0x1F1F1F }
+pub const PANEL: canvas.Color = canvas.Color { rgb: 0x181818 }
+pub const BORDER: canvas.Color = canvas.Color { rgb: 0x2B2B2B }
+pub const TEXT: canvas.Color = canvas.Color { rgb: 0xCCCCCC }
+pub const TEXT_SECONDARY: canvas.Color = canvas.Color { rgb: 0x9D9D9D }
+pub const TEXT_MUTED: canvas.Color = canvas.Color { rgb: 0x989898 }
+pub const TEXT_ON_ACCENT: canvas.Color = canvas.Color { rgb: 0xFFFFFF }
+pub const FOCUS: canvas.Color = canvas.Color { rgb: 0x0078D4 }
+pub const SELECTION: canvas.Color = canvas.Color { rgb: 0x264F78 }
+pub const SELECTION_INACTIVE: canvas.Color = canvas.Color { rgb: 0x3A3D41 }
+pub const CARET: canvas.Color = canvas.Color { rgb: 0xAEAFAD }
+pub const SCROLLBAR: canvas.Color = canvas.Color { rgb: 0x797979, alpha: 0.4 }
+pub const LIST_HOVER: canvas.Color = canvas.Color { rgb: 0x2A2D2E }
+pub const LIST_ACTIVE: canvas.Color = canvas.Color { rgb: 0x04395E }
+pub const LIST_INACTIVE: canvas.Color = canvas.Color { rgb: 0x37373D }
+pub const MODIFIED: canvas.Color = canvas.Color { rgb: 0xE2C08D }
+pub const ERROR: canvas.Color = canvas.Color { rgb: 0xF48771 }
+
+pub const LINE_HEIGHT: f32 = 24.0
+pub const ROW_HEIGHT: f32 = 22.0
+pub const HEADER_HEIGHT: f32 = 35.0
+pub const SIDEBAR_WIDTH: f32 = 240.0
+pub const SCROLLBAR_WIDTH: f32 = 10.0
+pub const SCROLLBAR_THUMB_MIN: f32 = 20.0
+pub const CARET_WIDTH: f32 = 2.0
+pub const BORDER_WIDTH: f32 = 1.0
+pub const INDENT_STEP: f32 = 8.0
+pub const GAP: f32 = 8.0
+pub const RADIUS: f32 = 4.0

@@ -1,0 +1,5 @@
+Package {
+    name: "editor"
+    caps: []
+    deps: [Dep { name: "canvas" }, Dep { name: "syntax" }, Dep { name: "text" }]
+}

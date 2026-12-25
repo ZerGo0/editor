@@ -1,0 +1,45 @@
+namespace syntax
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Text
+    Comment
+    Meta
+    String
+    Escape
+    Number
+    Keyword
+    Type
+    Function
+    Property
+    Constant
+    Variable
+    Attribute
+    Operator
+    Punctuation
+}
+
+@derive(Copy, Eq, Show)
+pub struct Token {
+    pub end: u64
+    pub kind: Kind
+}
+
+@derive(Copy, Eq, Show)
+pub enum Language { PlainText, Go }
+
+pub fn Language.for_file(name: str) -> Language { if name.ends_with(".go") { .Go } else { .PlainText } }
+
+pub fn Language.label(l: Language) -> str {
+    match l {
+        .PlainText => "Plain Text"
+        .Go => "Go"
+    }
+}
+
+pub fn Language.lex(l: Language, line: str, state: u32, mut tokens: Vec<Token>) -> u32 {
+    match l {
+        .PlainText => 0
+        .Go => lex_go(line, state, mut tokens)
+    }
+}

@@ -1,0 +1,110 @@
+namespace syntax
+
+const BLOCK_BYTES: u64 = 65536
+const EDIT_BLOCK_BYTES: u64 = 4096
+
+pub struct Highlighter {
+    pub language: Language
+    priv states: Vec<u32>
+    priv known: u64
+    priv dirty: Vec<u64>
+}
+
+pub fn Highlighter.new(language: Language, line_count: u64) -> Highlighter {
+    Highlighter { language, states: Vec.filled(line_count, 0), known: 1, dirty: [] }
+}
+
+pub fn Highlighter.is_done(h: Highlighter) -> bool { h.dirty.is_empty() && h.known >= h.states.len() }
+
+pub fn Highlighter.state_at(h: Highlighter, line: u64) -> u32 { h.states[line] }
+
+pub fn Highlighter.color(h: Highlighter, line: u64, content: str, mut tokens: Vec<Token>) {
+    tokens.clear()
+    let _ = h.language.lex(content, h.states[line], mut tokens)
+}
+
+pub fn Highlighter.apply(mut h: Highlighter, changes: [text.LineChange]) {
+    h.dirty.reverse()
+    let old = std.mem.replace(mut h.dirty, [])
+    let next: u64 = 0
+    let known = h.known
+    let added: u64 = 0
+    let removed: u64 = 0
+    for c in changes {
+        while next < old.len() && old[next] < c.line {
+            h.dirty.push(old[next] + added - removed)
+            next += 1
+        }
+        while next < old.len() && old[next] <= c.line + c.removed { next += 1 }
+        let line = c.line + added - removed
+        for i in line..=line + c.added {
+            if h.dirty.is_empty() || h.dirty[h.dirty.len() - 1] < i { h.dirty.push(i) }
+        }
+        if c.line + c.removed < h.known {
+            known = known + c.added - c.removed
+        } else if c.line < h.known {
+            known = line + 1
+        }
+        added += c.added
+        removed += c.removed
+    }
+    for line in old[next..] { h.dirty.push(line + added - removed) }
+    h.known = known
+    h.dirty.retain { line => line + 1 < known }
+    h.dirty.reverse()
+    if added > 0 || removed > 0 { h.move_states(changes, h.states.len() + added - removed) }
+}
+
+priv fn Highlighter.move_states(mut h: Highlighter, changes: [text.LineChange], count: u64) {
+    let states: Vec<u32> = Vec.filled(count, 0)
+    let from: u64 = 0
+    let to: u64 = 0
+    for c in changes {
+        let kept = if c.line + 1 > from { c.line + 1 - from } else { 0 }
+        let _ = std.slice.copy_from(mut states.slice_mut(to, to + kept), h.states.view_of()[from..from + kept])
+        from += kept + c.removed
+        to += kept + c.added
+    }
+    let _ = std.slice.copy_from(mut states.slice_mut(to, count), h.states.view_of()[from..])
+    h.states = move states
+}
+
+pub fn Highlighter.advance(mut h: Highlighter, buffer: text.Buffer, max_bytes: u64) {
+    let used: u64 = 0
+    while used < max_bytes && !h.is_done() { used += h.lex_block(buffer) }
+}
+
+priv fn Highlighter.lex_block(mut h: Highlighter, buffer: text.Buffer) -> u64 {
+    let is_edit = !h.dirty.is_empty()
+    let first = if is_edit { h.dirty[h.dirty.len() - 1] } else { h.known - 1 }
+    let start = buffer.line_start(first)
+    let bytes = if is_edit { EDIT_BLOCK_BYTES } else { BLOCK_BYTES }
+    let last = std.num.max(first + 1, buffer.line_at(std.num.min(buffer.len(), start + bytes))) - 1
+    let block = buffer.slice(start, buffer.line_end(last))
+    let tokens: Vec<Token> = []
+    let at: u64 = 0
+    for line in first..=last {
+        let stop = find_in(block, at, block.len(), '\n')
+        let end = if stop > at && block.byte(stop - 1) == '\r' { stop - 1 } else { stop }
+        tokens.clear()
+        let state = h.language.lex(block[at..end], h.states[line], mut tokens)
+        h.settle(line, state)
+        at = stop + 1
+        if is_edit && !h.is_dirty(line + 1) { break }
+    }
+    at
+}
+
+priv fn Highlighter.is_dirty(h: Highlighter, line: u64) -> bool { !h.dirty.is_empty() && h.dirty[h.dirty.len() - 1] == line }
+
+priv fn Highlighter.settle(mut h: Highlighter, line: u64, state: u32) {
+    if h.is_dirty(line) { h.dirty.truncate(h.dirty.len() - 1) }
+    let next = line + 1
+    if next >= h.states.len() { return }
+    if next == h.known {
+        h.known += 1
+    } else if h.states[next] != state && !h.is_dirty(next) && next + 1 < h.known {
+        h.dirty.push(next)
+    }
+    h.states[next] = state
+}

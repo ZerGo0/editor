@@ -1,0 +1,77 @@
+namespace app
+
+pub struct OpenFile {
+    pub path: str
+    pub editor: editor.Editor
+    pub stamp: Stamp
+}
+
+@derive(Copy, Eq, Show)
+pub enum Area { Tree, Editor, Other }
+
+pub struct App {
+    pub root: str
+    pub tree: Tree
+    pub files: Vec<OpenFile> = []
+    pub active: Option<u64> = .None
+    pub focus: Area = .Tree
+    pub has_focus: bool = true
+    pub hover: Option<u64> = .None
+    pub notice: str = ""
+    pub dialog: Option<Dialog> = .None
+    priv pressed: Option<Area> = .None
+}
+
+pub fn App.open(root: str) -> App needs { std.sys.Fs } fails { std.sys.IoError } {
+    App { root: root.clone(), tree: Tree.open(root)? }
+}
+
+pub fn App.is_modified(a: App) -> bool { a.files.any({ f => f.editor.document.is_modified() }) }
+
+pub fn App.file_of(a: App, path: str) -> Option<u64> {
+    for i in 0..a.files.len() { if a.files[i].path == path { return .Some(i) } }
+    .None
+}
+
+pub fn App.open_file(mut a: App, path: str) needs { std.sys.Fs } {
+    let name = name_of(path)
+    if a.file_of(path) is .None {
+        let loaded = load(path) catch {
+            e => {
+                a.notice = "Could not open $name: ${e.message()}"
+                return
+            }
+        }
+        a.files.push(OpenFile { path: path.clone(), editor: editor.Editor.new(loaded.content, syntax.Language.for_file(name)), stamp: loaded.stamp })
+    }
+    a.active = a.file_of(path)
+    a.focus = .Editor
+}
+
+pub fn App.save_file(mut a: App, i: u64, overwrite: bool) -> bool needs { std.sys.Fs } {
+    let buffer = a.files[i].editor.document.buffer
+    let content = std.bytes.Bytes.with_capacity(buffer.len())
+    buffer.read_into(0, buffer.len(), mut content)
+    let bytes = (move content).into_vec()
+    let stamp = save(a.files[i].path, bytes, a.files[i].stamp, overwrite) catch {
+        e => {
+            a.active = .Some(i)
+            if e == .ChangedOnDisk {
+                a.dialog = .Some(Dialog { question: .Overwrite })
+            } else {
+                a.notice = "Could not save ${name_of(a.files[i].path)}: ${e.message()}. Your changes are still open."
+            }
+            return false
+        }
+    }
+    a.files[i].stamp = stamp
+    a.files[i].editor.document.mark_saved()
+    true
+}
+
+pub fn App.save_all(mut a: App) -> bool needs { std.sys.Fs } {
+    for i in 0..a.files.len() {
+        if a.files[i].editor.document.is_modified() && !a.save_file(i, false) { return false }
+    }
+    true
+}
