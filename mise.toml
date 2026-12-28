@@ -1,0 +1,105 @@
+min_version = "2026.12.0"
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
+task.output = "prefix"
+
+[tools]
+go = "1.27"
+
+[tasks.install]
+description = "Install the dependencies"
+run = "go mod download"
+
+[tasks.update]
+description = "Update the dependencies"
+run = "go get -u ./... && go mod tidy"
+
+[tasks.dev]
+description = "Start the app with live reload"
+run = "go tool mygo dev"
+
+[tasks.build]
+description = "Package the app into build/"
+run = "go tool mygo build"
+
+[tasks."install:app"]
+description = "Build the app and install it to /Applications"
+run = [
+  { task = "build" },
+  '''
+src="build/darwin-$(go env GOARCH)/Editor.app"
+dest=/Applications/Editor.app
+process="$dest/Contents/MacOS/Editor"
+quit_timeout_seconds=30
+
+test ! -e "$dest.new" || trash "$dest.new"
+ditto "$src" "$dest.new"
+running=false
+if pgrep -qf "$process"; then
+  running=true
+  osascript -e 'tell application id "com.zergo0.editor" to quit'
+  for _ in $(seq "$quit_timeout_seconds"); do
+    pgrep -qf "$process" || break
+    sleep 1
+  done
+  if pgrep -qf "$process"; then
+    echo "Editor did not quit. Answer its prompts or quit it, then run the install again."
+    exit 1
+  fi
+fi
+test ! -e "$dest" || trash "$dest"
+mv "$dest.new" "$dest"
+if $running; then open "$dest"; fi
+''',
+]
+
+[tasks.icons]
+description = "Generate the Hugeicons SVG files listed in internal/icons/icons.txt"
+dir = "internal/icons"
+run = "go run ./gen"
+
+[tasks.fmt]
+description = "Format the Go code"
+run = "go fmt ./..."
+
+[tasks.check]
+description = "Run vet, MyGo vet, format and unit test checks"
+run = [
+  "go tool mygo vet .",
+  "go vet -tags e2e ./...",
+  'test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)',
+  { task = "test" },
+]
+
+[tasks.test]
+description = "Run the unit and view tests"
+env = { CGO_ENABLED = "0" }
+run = "go test ./..."
+
+[tasks.preview]
+description = "Capture the README preview into docs/preview.png"
+env = { EDITOR_PREVIEW_OUT = "{{config_root}}/docs/preview.png" }
+run = "go test -tags e2e -count=1 -run TestReadmePreview ./e2e/"
+
+[tasks."test:e2e"]
+description = "Run the end-to-end tests against a built app, then the stress and latency tests"
+run = ["go test -tags e2e -count=1 ./e2e/...", { task = "test:perf" }]
+
+[tasks."test:perf"]
+description = "Run the stress scenarios and latency budgets against a built app (needs an idle machine and visible windows)"
+env = { EDITOR_E2E_PERF = "1" }
+run = "go test -tags e2e -count=1 -timeout 30m -run TestInputLatencyBudget ./e2e/"
+
+[tasks.aislop]
+description = "Run agent quality gates on current changes"
+run = "quality-gates run"
+
+[tasks.ai-cleanup]
+description = "Replace AI typography in repository files with plain ASCII"
+run = "quality-gates cleanup"
+
+[tasks."aislop:setup"]
+description = "Download the SlopO embedding model"
+run = "quality-gates setup"
