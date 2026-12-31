@@ -1,0 +1,12 @@
+[package]
+name = "coffee-editor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+editor-text = { path = "../text" }
+instant-coffee = { path = "../vendor/coffee/crates/coffee" }
+
+[lints]
+workspace = true

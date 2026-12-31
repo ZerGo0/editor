@@ -1,0 +1,91 @@
+name: Coffee spike
+
+on:
+  pull_request:
+    paths:
+      - spike/coffee/**
+      - .github/workflows/coffee-spike.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coffee-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: spike/coffee
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install && rustc --version
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: cargo fmt --check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+      - name: Build and measure the builds
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: python3 bench/measure.py build
+      - name: Bundle the app
+        if: ${{ !cancelled() }}
+        run: python3 bench/measure.py bundle
+      - name: Take screenshots
+        if: ${{ !cancelled() }}
+        run: python3 bench/measure.py screenshots
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: spike/coffee/out/screenshots/*.png
+          if-no-files-found: error
+      - name: Check typing, input methods, clipboard, open and save in the real app
+        if: ${{ !cancelled() }}
+        run: python3 bench/measure.py checks
+      - name: Measure latency
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: python3 bench/measure.py latency
+      - name: Measure start, memory and idle CPU
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: python3 bench/measure.py launch
+      - name: Install Go
+        id: go
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and measure the Go app
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: python3 bench/measure.py go
+      - name: Print the results
+        if: ${{ !cancelled() }}
+        run: python3 bench/measure.py table && cat out/results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results
+          path: |
+            spike/coffee/out/*.json
+            spike/coffee/out/*.md
+            spike/coffee/out/*.txt

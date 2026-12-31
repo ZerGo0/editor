@@ -1,0 +1,116 @@
+use coffee::{Color, rgb, rgba};
+use editor_text::Kind;
+
+pub struct Palette {
+    pub chrome: Color,
+    pub editor: Color,
+    pub border: Color,
+    pub text: Color,
+    pub strong: Color,
+    pub muted: Color,
+    pub accent: Color,
+    pub error: Color,
+    pub hover: Color,
+    pub row: Color,
+    pub selection: Color,
+    pub current_line: Color,
+    pub guide: Color,
+    pub scrollbar: Color,
+    pub command: Color,
+    pub command_border: Color,
+    pub tab: Color,
+    pub folder: Color,
+    pub go: Color,
+    keyword: Color,
+    kind: Color,
+    function: Color,
+    property: Color,
+    constant: Color,
+    number: Color,
+    string: Color,
+    escape: Color,
+    comment: Color,
+}
+
+static DARK: Palette = Palette {
+    chrome: rgb(0x181818),
+    editor: rgb(0x1f1f1f),
+    border: rgb(0x2b2b2b),
+    text: rgb(0xcccccc),
+    strong: rgb(0xffffff),
+    muted: rgb(0x989898),
+    accent: rgb(0x0078d4),
+    error: rgb(0xf48771),
+    hover: rgb(0x2a2d2e),
+    row: rgb(0x37373d),
+    selection: rgb(0x264f78),
+    current_line: rgb(0x2a2d2e),
+    guide: rgba(0x58585880),
+    scrollbar: rgba(0x79797966),
+    command: rgba(0xcccccc0d),
+    command_border: rgba(0xcccccc33),
+    tab: rgb(0x37373d),
+    folder: rgb(0x90a4ae),
+    go: rgb(0x00acc1),
+    keyword: rgb(0x569cd6),
+    kind: rgb(0x4ec9b0),
+    function: rgb(0xdcdcaa),
+    property: rgb(0x9cdcfe),
+    constant: rgb(0x4fc1ff),
+    number: rgb(0xb5cea8),
+    string: rgb(0xce9178),
+    escape: rgb(0xd7ba7d),
+    comment: rgb(0x6a9955),
+};
+
+static LIGHT: Palette = Palette {
+    chrome: rgb(0xf8f8f8),
+    editor: rgb(0xffffff),
+    border: rgb(0xe5e5e5),
+    text: rgb(0x3b3b3b),
+    strong: rgb(0x1f1f1f),
+    muted: rgb(0x6e6e6e),
+    accent: rgb(0x005fb8),
+    error: rgb(0xb3261e),
+    hover: rgb(0xf2f2f2),
+    row: rgb(0xe4e6f1),
+    selection: rgb(0xadd6ff),
+    current_line: rgb(0xf2f2f2),
+    guide: rgba(0xa9a9a980),
+    scrollbar: rgba(0x64646466),
+    command: rgba(0x1e1e1e0d),
+    command_border: rgba(0x1e1e1e33),
+    tab: rgb(0xe4e6f1),
+    folder: rgb(0x78909c),
+    go: rgb(0x00838f),
+    keyword: rgb(0x0000ff),
+    kind: rgb(0x267f99),
+    function: rgb(0x795e26),
+    property: rgb(0x001080),
+    constant: rgb(0x0070c1),
+    number: rgb(0x098658),
+    string: rgb(0xa31515),
+    escape: rgb(0xee0000),
+    comment: rgb(0x008000),
+};
+
+impl Palette {
+    pub fn of(dark: bool) -> &'static Self {
+        if dark { &DARK } else { &LIGHT }
+    }
+
+    pub fn syntax(&self, kind: Kind) -> Color {
+        match kind {
+            Kind::Keyword => self.keyword,
+            Kind::Type => self.kind,
+            Kind::Function => self.function,
+            Kind::Property => self.property,
+            Kind::Constant => self.constant,
+            Kind::Number => self.number,
+            Kind::String => self.string,
+            Kind::Escape => self.escape,
+            Kind::Comment => self.comment,
+            Kind::Variable => self.text,
+        }
+    }
+}
